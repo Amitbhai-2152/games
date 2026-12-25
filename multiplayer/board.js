@@ -1,6 +1,7 @@
 import {
   advanceAiTurn,
   getCurrentUserId,
+  readMatchHistoryPage,
   readPlayerView,
   submitMatchAction,
   subscribeToPlayerView
@@ -9,6 +10,7 @@ import {
   canSubmitBoardAction,
   confirmedRollTransition,
   createAiAdvanceController,
+  createMatchHistoryController,
   mapPlayerView,
   turnStatus
 } from './board-state.mjs';
@@ -71,6 +73,36 @@ if (roomId) {
   let stickyError = '';
   let currentView;
   let shownAuctionKey = '';
+  const historyController = createMatchHistoryController({
+    loadPage: readMatchHistoryPage,
+    onError: error => setStatus(`History could not be loaded: ${error.message}. Retry when connected.`, true)
+  });
+  historyController.setRoom(roomId);
+  function historyButton(containerId, label) {
+    const container = document.getElementById(containerId);
+    if (!container || container.parentElement.querySelector('[data-royal-history-button]')) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.royalHistoryButton = 'true';
+    button.textContent = label;
+    button.className = 'mt-2 px-3 py-1 rounded-lg border border-teal-400/50 text-teal-200 text-xs font-bold';
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        const added = await historyController.loadMore();
+        if (added.length) window.royalAppendMultiplayerHistory?.(added);
+        const snapshot = historyController.snapshot();
+        button.textContent = snapshot.hasMore ? 'Load older history' : 'All history loaded';
+        button.disabled = !snapshot.hasMore;
+      } catch {
+        button.textContent = 'Retry loading history';
+        button.disabled = false;
+      }
+    });
+    container.parentElement.append(button);
+  }
+  historyButton('ledgerTransactionsContainer', 'Load older history');
+  historyButton('cryptoRollHistoryTable', 'Load older history');
   window.__royalMultiplayerActive = true;
 
   const panel = document.createElement('aside');

@@ -386,3 +386,60 @@ export function createAiAdvanceController({
 
   return { request, update, retry, reconnect, dispose };
 }
+
+export function createMatchHistoryController({ loadPage, onPage = () => {}, onError = () => {}, pageSize = 50 }) {
+  let roomId = null;
+  let generation = 0;
+  let cursor = null;
+  let hasMore = true;
+  let pending = false;
+  let rows = [];
+  const keys = new Set();
+
+  function setRoom(nextRoomId) {
+    if (nextRoomId === roomId) return;
+    roomId = nextRoomId;
+    generation += 1;
+    cursor = null;
+    hasMore = true;
+    pending = false;
+    rows = [];
+    keys.clear();
+  }
+
+  async function loadMore() {
+    if (!roomId || pending || !hasMore) return [];
+    const requestedRoom = roomId;
+    const requestedGeneration = generation;
+    const requestedCursor = cursor;
+    pending = true;
+    try {
+      const page = await loadPage(requestedRoom, requestedCursor, pageSize);
+      if (requestedGeneration !== generation || requestedRoom !== roomId) return [];
+      if (!Array.isArray(page) || page.length > pageSize) throw new Error('History page response is invalid');
+      const added = [];
+      for (const row of page) {
+        if (!Number.isSafeInteger(row.applied_revision) || !Number.isSafeInteger(row.event_index) ||
+          !['ledger', 'dice'].includes(row.event_type)) throw new Error('History row is invalid');
+        const key = `${row.applied_revision}:${row.event_index}`;
+        if (!keys.has(key)) { keys.add(key); rows.push(row); added.push(row); }
+      }
+      rows.sort((a, b) => b.applied_revision - a.applied_revision || b.event_index - a.event_index);
+      if (page.length) {
+        const oldest = page[page.length - 1];
+        cursor = { appliedRevision: oldest.applied_revision, eventIndex: oldest.event_index };
+      }
+      hasMore = page.length === pageSize;
+      onPage(added, rows.slice());
+      return added;
+    } catch (error) {
+      if (requestedGeneration === generation) onError(error);
+      throw error;
+    } finally {
+      if (requestedGeneration === generation) pending = false;
+    }
+  }
+
+  function snapshot() { return { roomId, cursor, hasMore, pending, rows: rows.slice() }; }
+  return { setRoom, loadMore, snapshot };
+}

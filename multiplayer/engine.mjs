@@ -2150,6 +2150,10 @@ export function applyAction(current, {
 
 export function buildPlayerView(state, playerId) {
   const copy = clone(state);
+  // Archive rows retain the complete ledger and dice history. Player views carry
+  // only a small recent window; older records are read through the member RPC.
+  copy.ledger = copy.ledger.slice(0, 5);
+  copy.rollAuditLog = copy.rollAuditLog.slice(0, 5);
   copy.serverAiPending = Boolean(getAiActorForPhase(state) &&
     ['PRE_ROLL', 'ACTION_DECISION', 'POST_ROLL', 'AUCTION', 'RBI_WORKOUT', 'DEBT_SETTLEMENT', 'TRADE_RESPONSE'].includes(state.phase));
   copy.actionLog = copy.actionLog.slice(-50).map(entry => ({

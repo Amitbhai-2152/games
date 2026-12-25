@@ -60,17 +60,15 @@ export async function readPlayerView(roomId){
  return data;
 }
 
-export async function readMatchHistory(roomId,from=0,to=99){
- if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<0||to<from||to-from>99)throw new Error('Invalid history range');
- await authenticate();
- const {data,error}=await client.from('royal_match_history')
-  .select('applied_revision,event_index,event_type,event_data')
-  .eq('room_id',roomId)
-  .order('applied_revision',{ascending:false})
-  .order('event_index',{ascending:false})
-  .range(from,to);
- if(error)throw error;
- return data;
+export async function readMatchHistoryPage(roomId,cursor=null,pageSize=50){
+ if(typeof roomId!=='string'||!roomId)throw new Error('Invalid history room');
+ if(!Number.isSafeInteger(pageSize)||pageSize<1||pageSize>50)throw new Error('Invalid history page size');
+ if(cursor!==null&&(!Number.isSafeInteger(cursor.appliedRevision)||cursor.appliedRevision<1||
+  !Number.isSafeInteger(cursor.eventIndex)||cursor.eventIndex<0||cursor.eventIndex>255))throw new Error('Invalid history cursor');
+ return await rpc('royal_read_match_history',{
+  p_room_id:roomId,p_before_revision:cursor?.appliedRevision??null,
+  p_before_event_index:cursor?.eventIndex??null,p_page_size:pageSize
+ });
 }
 
 export async function submitMatchAction(roomId,action){

@@ -5,6 +5,7 @@ import {
   canSubmitBoardAction,
   confirmedRollTransition,
   createAiAdvanceController,
+  createMatchHistoryController,
   mapPlayerView,
   turnStatus
 } from '../multiplayer/board-state.mjs';
@@ -41,6 +42,50 @@ test('maps authorized server player IDs and ownership onto board seat indices', 
   assert.equal(state.players[1].id, 1);
   assert.equal(state.ownership[6].ownerId, 0);
   assert.deepEqual(state.lastDice, [2, 4]);
+});
+
+test('history pagination deduplicates rows, preserves cursor after errors, and retries', async () => {
+  const calls = [];
+  let fail = true;
+  const controller = createMatchHistoryController({
+    pageSize: 2,
+    loadPage: async (roomId, cursor, size) => {
+      calls.push({ roomId, cursor, size });
+      if (fail) { fail = false; throw new Error('temporary network failure'); }
+      return cursor ? [
+        { applied_revision: 2, event_index: 0, event_type: 'ledger', event_data: { id: 1 } }
+      ] : [
+        { applied_revision: 3, event_index: 1, event_type: 'dice', event_data: { id: 2 } },
+        { applied_revision: 3, event_index: 0, event_type: 'ledger', event_data: { id: 1 } }
+      ];
+    }
+  });
+  controller.setRoom('room-a');
+  await assert.rejects(controller.loadMore(), /temporary network failure/);
+  assert.equal(controller.snapshot().cursor, null);
+  const first = await controller.loadMore();
+  assert.equal(first.length, 2);
+  assert.deepEqual(controller.snapshot().cursor, { appliedRevision: 3, eventIndex: 0 });
+  const older = await controller.loadMore();
+  assert.equal(older.length, 1);
+  assert.deepEqual(controller.snapshot().rows.map(row => row.applied_revision), [3, 3, 2]);
+  assert.deepEqual(calls.map(call => call.roomId), ['room-a', 'room-a', 'room-a']);
+  assert.equal(calls[1].cursor, null);
+  assert.equal(calls[2].cursor.appliedRevision, 3);
+});
+
+test('history pagination drops stale results after a room change', async () => {
+  let resolvePage;
+  const controller = createMatchHistoryController({
+    loadPage: () => new Promise(resolve => { resolvePage = resolve; })
+  });
+  controller.setRoom('old-room');
+  const pending = controller.loadMore();
+  controller.setRoom('new-room');
+  resolvePage([{ applied_revision: 1, event_index: 0, event_type: 'ledger', event_data: {} }]);
+  assert.deepEqual(await pending, []);
+  assert.equal(controller.snapshot().roomId, 'new-room');
+  assert.deepEqual(controller.snapshot().rows, []);
 });
 
 test('maps AI seats as non-human and requests their turn only through the server operation', () => {

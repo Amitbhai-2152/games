@@ -128,7 +128,7 @@ test('match initialization preserves 2–8 seats and starting-cash options', () 
   assert.throws(() => createMatch({ memberIds: ['a'.repeat(36), 'b'.repeat(36)], hostId: 'x', startingCash: 123 }), /starting cash/i);
 });
 
-test('capacity stress: eight human views expose the combined-view database limit', () => {
+test('capacity stress: eight human views retain recent history with at least 30% combined-view headroom', () => {
   const ids = Array.from({ length: 8 }, (_, index) =>
     `10000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
   const state = createMatch({ memberIds: ids, hostId: ids[0], playerCount: 8 });
@@ -186,8 +186,11 @@ test('capacity stress: eight human views expose the combined-view database limit
   assert.ok(measurements.stateBytes <= BACKEND_CAPACITY.privateStateBytes);
   assert.ok(measurements.historyBytes <= BACKEND_CAPACITY.historyBytes);
   assert.ok(measurements.historyEntries <= BACKEND_CAPACITY.historyEntries);
-  assert.ok(measurements.combinedPlayerViewsBytes > BACKEND_CAPACITY.combinedPlayerViewsBytes,
-    'reproduces the authoritative RPC combined private-view byte rejection');
+  assert.ok(measurements.combinedPlayerViewsBytes <= BACKEND_CAPACITY.combinedPlayerViewsBytes * 0.7);
+  assert.equal(views[0].view.ledger.length, 5);
+  assert.equal(views[0].view.rollAuditLog.length, 5);
+  assert.equal(committedState.ledger.length, 100, 'private state keeps the complete in-match ledger');
+  assert.equal(committedState.rollAuditLog.length, 100, 'private state keeps complete in-match dice history');
 });
 
 test('server dice are committed once and stale or conflicting requests are rejected', () => {
@@ -2001,7 +2004,7 @@ test('AI debt liquidation exceeds 96 actions without losing idempotency or credi
   assert.ok(Object.values(transition.state.ownership).some(property => property.ownerId === humanIds[0]));
 });
 
-test('capacity stress: legal maximum construction debt liquidation reproduces combined-view limit', () => {
+test('capacity stress: legal maximum construction debt liquidation fits compact-view limit', () => {
   const humanIds = Array.from({ length: 7 }, (_, index) =>
     `51000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
   const state = createMatch({
@@ -2036,8 +2039,7 @@ test('capacity stress: legal maximum construction debt liquidation reproduces co
   assert.ok(measurements.actions > 96);
   assert.equal(transition.state.players[0].bankrupt, true);
   assert.ok(measurements.stateBytes <= BACKEND_CAPACITY.privateStateBytes);
-  assert.ok(measurements.combinedPlayerViewsBytes > BACKEND_CAPACITY.combinedPlayerViewsBytes,
-    'legal liquidation history exceeds the combined private-view RPC byte cap');
+  assert.ok(measurements.combinedPlayerViewsBytes <= BACKEND_CAPACITY.combinedPlayerViewsBytes * 0.7);
   assert.ok(measurements.historyBytes <= BACKEND_CAPACITY.historyBytes);
   assert.ok(measurements.historyEntries <= BACKEND_CAPACITY.historyEntries);
 });
@@ -2117,7 +2119,7 @@ test('AI resolves its RBI workout using the original fee and report sequence', (
   };
   console.log(`CAPACITY rbi-workout ${JSON.stringify(rbiCapacity)}`);
   assert.ok(rbiCapacity.stateBytes <= BACKEND_CAPACITY.privateStateBytes);
-  assert.ok(rbiCapacity.combinedPlayerViewsBytes <= BACKEND_CAPACITY.combinedPlayerViewsBytes);
+  assert.ok(rbiCapacity.combinedPlayerViewsBytes <= BACKEND_CAPACITY.combinedPlayerViewsBytes * 0.7);
   assert.ok(rbiCapacity.historyBytes <= BACKEND_CAPACITY.historyBytes);
   assert.ok(rbiCapacity.historyEntries <= BACKEND_CAPACITY.historyEntries);
   assert.ok(liquidation.actionLog.filter(entry => entry.actionType === 'SELL_STRUCTURE').length > 60);

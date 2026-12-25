@@ -11598,6 +11598,7 @@
 
         let royalMultiplayerBoardInitialized = false;
         let multiplayerMovementCleanup = null;
+        const multiplayerArchivedHistory = { ledger: [], dice: [] };
         window.royalStartMultiplayerBoard = function (state) {
             if (multiplayerMovementCleanup) multiplayerMovementCleanup();
             if (!royalMultiplayerBoardInitialized) {
@@ -11666,6 +11667,10 @@
                 afterBal: entry.after,
                 counterparty: entry.counterparty || 'बैंक'
             }));
+            gameState.ledger = [...new Map([...gameState.ledger, ...multiplayerArchivedHistory.ledger].map(entry => [entry.id, entry])).values()]
+                .sort((a, b) => b.id - a.id);
+            gameState.rollAuditLog = [...new Map([...gameState.rollAuditLog, ...multiplayerArchivedHistory.dice].map(entry => [entry.id, entry])).values()]
+                .sort((a, b) => b.id - a.id);
             gameState.selectedSpaceId = state.players[state.currentPlayerIndex].position;
             renderAll();
             selectSpace(gameState.selectedSpaceId);
@@ -11704,6 +11709,26 @@
             }
         };
 
+        window.royalAppendMultiplayerHistory = function (rows) {
+            rows.forEach(row => {
+                const event = row.event_data;
+                const player = gameState.players.find(candidate => candidate.serverId === event.playerId);
+                if (row.event_type === 'ledger') multiplayerArchivedHistory.ledger.push({
+                    ...event, playerId: gameState.players.indexOf(player), playerName: player?.name || 'Player',
+                    playerColor: player?.color || '#FACC15', beforeBal: event.before, afterBal: event.after,
+                    counterparty: event.counterparty || 'Bank'
+                });
+                if (row.event_type === 'dice') multiplayerArchivedHistory.dice.push({
+                    ...event, rollNum: event.id, playerName: player?.name || 'Player', time: ''
+                });
+            });
+            gameState.ledger = [...new Map([...gameState.ledger, ...multiplayerArchivedHistory.ledger].map(entry => [entry.id, entry])).values()]
+                .sort((a, b) => b.id - a.id);
+            gameState.rollAuditLog = [...new Map([...gameState.rollAuditLog, ...multiplayerArchivedHistory.dice].map(entry => [entry.id, entry])).values()]
+                .sort((a, b) => b.id - a.id);
+            renderLedgerModalContent();
+            renderCryptoRollHistory();
+        };
         window.royalBoardSpace = function (spaceId) {
             return BOARD_SPACES[spaceId];
         };

@@ -9,6 +9,9 @@ const aiMigration = fs.readFileSync(path.join(root, 'multiplayer', '008_server_a
 const timestampedAiMigration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261225000800_royal_server_authoritative_ai.sql'), 'utf8');
 const client = fs.readFileSync(path.join(root, 'multiplayer', 'client.js'), 'utf8');
 const engine = fs.readFileSync(path.join(root, 'multiplayer', 'engine.mjs'), 'utf8');
+const board = fs.readFileSync(path.join(root, 'multiplayer', 'board.js'), 'utf8');
+const historyMigration = fs.readFileSync(path.join(root, 'multiplayer', '009_match_history_pagination.sql'), 'utf8');
+const timestampedHistoryMigration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261225000900_royal_match_history_pagination.sql'), 'utf8');
 
 function test(name, fn) {
   try {
@@ -117,9 +120,23 @@ test('service-role secret is server-only and client uses edge actions rather tha
   assert.match(client, /functions\.invoke\('royal-action'/);
   assert.match(client, /operation:'room-create'/);
   assert.match(client, /operation:'room-join'/);
-  assert.match(client, /from\('royal_match_history'\)/);
+  assert.match(client, /royal_read_match_history/);
+  assert.doesNotMatch(client, /from\('royal_match_history'\)/);
   assert.match(migration, /royal_member_history_read/);
   assert.doesNotMatch(client, /\.from\('royal_matches'\)\.(insert|update|upsert)/);
+});
+
+test('history RPC is member-authenticated, cursor-stable, and capped at fifty rows', () => {
+  assert.match(historyMigration, /auth\.uid\(\) is null/);
+  assert.match(historyMigration, /m\.room_id=p_room_id and m\.user_id=auth\.uid\(\)/);
+  assert.match(historyMigration, /p_page_size > 50/);
+  assert.match(historyMigration, /p_before_revision,p_before_event_index/);
+  assert.match(historyMigration, /order by h\.applied_revision desc,h\.event_index desc/);
+  assert.match(historyMigration, /grant execute on function public\.royal_read_match_history[\s\S]*to authenticated/);
+  assert.equal(timestampedHistoryMigration, historyMigration);
+  assert.match(client, /p_page_size:pageSize/);
+  assert.match(board, /readMatchHistoryPage/);
+  assert.match(board, /royalAppendMultiplayerHistory/);
 });
 
 test('room creation, joining and actions are IP-rate-limited through the authenticated Edge path', () => {
