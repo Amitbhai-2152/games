@@ -15,7 +15,7 @@ import {
   historyControlState,
   mapPlayerView
 } from './board-state.mjs';
-import { collectPresentationEvents, createConfirmedRollPresenter, createPresentationEventGate, withTimeout } from './presentation-events.mjs';
+import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, withTimeout } from './presentation-events.mjs';
 import { createManualDialogueReceiver } from './manual-dialogue.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
@@ -64,6 +64,10 @@ if (roomId) {
 
   let revision = -1;
   const acceptPresentationEvent = createPresentationEventGate(256);
+  const broadcastHistory = createMultiplayerBroadcastHistory(100);
+  broadcastHistory.setMatch(roomId);
+  window.__royalBroadcastHistory = broadcastHistory;
+  window.__royalResetPresentationEventGate = () => acceptPresentationEvent.reset();
   const receiveManualDialogue = createManualDialogueReceiver({
     roomId,
     isSuppressed: () => window.__royalCinematicActive === true || currentView?.phase === 'GAME_OVER',
@@ -520,7 +524,10 @@ if (roomId) {
     if (mapped.revision !== row.revision) throw new Error('Player view revision mismatch');
     const previous = currentView;
     const transition = confirmedRollTransition(previous, mapped);
-    const presentationEvents = collectPresentationEvents(previous, mapped).filter(acceptPresentationEvent);
+    const isConsecutiveView = previous && mapped.revision === previous.revision + 1;
+    const presentationEvents = (isConsecutiveView
+      ? collectPresentationEvents(previous, mapped)
+      : collectPresentationSnapshot(mapped)).filter(acceptPresentationEvent);
     revision = row.revision;
     currentView = mapped;
     historyController.observeRevision(mapped.revision);
