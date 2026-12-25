@@ -370,3 +370,65 @@ test('AI recovery after network reconnection can retry an exhausted revision', a
   assert.equal(attempts, 5);
   controller.dispose();
 });
+
+test('AI recovery retries when a successful advance is followed by a same-revision read', async () => {
+  let attempts = 0;
+  let current = { revision: 20, aiActionPending: true };
+  const scheduled = [];
+  const controller = createAiAdvanceController({
+    advance: async () => {
+      attempts += 1;
+      if (attempts === 2) current = { revision: 21, aiActionPending: false };
+    },
+    recover: async () => {},
+    getView: () => current,
+    schedule: (fn, delay) => {
+      const task = { fn, delay };
+      scheduled.push(task);
+      return task;
+    },
+    cancel: () => {}
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+
+  await controller.update(current);
+  assert.equal(attempts, 1);
+  assert.equal(scheduled[0].delay, 500, 'same-revision recovery schedules bounded retry');
+  scheduled[0].fn();
+  await tick();
+  await tick();
+  assert.equal(attempts, 2, 'retry is allowed after successful response with stale view');
+  assert.equal(scheduled.length, 1, 'advanced authoritative revision stops further retries');
+  controller.dispose();
+});
+
+test('AI recovery schedules retry when recovery itself rejects after an AI request failure', async () => {
+  let attempts = 0;
+  const current = { revision: 30, aiActionPending: true };
+  const scheduled = [];
+  const failures = [];
+  const controller = createAiAdvanceController({
+    advance: async () => { attempts += 1; throw new Error('AI request failed'); },
+    recover: async () => { throw new Error('recovery request failed'); },
+    getView: () => current,
+    onFailure: (error, retry) => failures.push({ message: error.message, retry }),
+    schedule: (fn, delay) => {
+      const task = { fn, delay };
+      scheduled.push(task);
+      return task;
+    },
+    cancel: () => {}
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+
+  await controller.update(current);
+  assert.equal(attempts, 1);
+  assert.equal(scheduled[0].delay, 500, 'failed recovery does not strand the controller');
+  assert.equal(failures[0].retry.recoveryFailed, true);
+  scheduled[0].fn();
+  await tick();
+  await tick();
+  assert.equal(attempts, 2, 'retry remains live after a rejected recovery request');
+  assert.equal(scheduled[1].delay, 1000);
+  controller.dispose();
+});

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { performance } from 'node:perf_hooks';
 import {
   createMatch,
   applyAction,
@@ -23,6 +24,55 @@ import {
 } from '../multiplayer/engine.mjs';
 
 const html = fs.readFileSync(path.join(process.cwd(), 'bharatiya_vyapari_FINAL (2).html'), 'utf8');
+const BACKEND_CAPACITY = {
+  privateStateBytes: 262144,
+  combinedPlayerViewsBytes: 262144,
+  historyBytes: 65536,
+  historyEntries: 256,
+  actionPayloadBytes: 2048,
+  maxAiSteps: BOARD_SPACES.length * 5 + 20
+};
+
+const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
+function jsonbTextBytes(value) {
+  const json = JSON.stringify(value);
+  let separators = 0;
+  let inString = false;
+  let escaped = false;
+  for (const character of json) {
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') inString = false;
+    } else if (character === '"') inString = true;
+    else if (character === ',' || character === ':') separators += 1;
+  }
+  return Buffer.byteLength(json) + separators;
+}
+
+function fillLegalMaxPortfolio(state, ownerId) {
+  const groups = [...new Set(BOARD_SPACES.filter(space => space.type === 'city').map(space => space.group))];
+  const hotelGroups = new Set(groups.slice(0, 4));
+  const threeHouseGroups = new Set(groups.slice(4, 7));
+  for (const space of BOARD_SPACES) {
+    if (space.type !== 'city' && space.type !== 'utility') continue;
+    let houses = 0;
+    if (space.type === 'city' && hotelGroups.has(space.group)) houses = 4;
+    else if (space.type === 'city' && threeHouseGroups.has(space.group)) houses = 3;
+    else if (space.type === 'city' && space.group === groups[7]) {
+      const inGroup = BOARD_SPACES.filter(item => item.type === 'city' && item.group === space.group);
+      houses = inGroup.indexOf(space) < 2 ? 2 : 1;
+    }
+    state.ownership[space.id] = {
+      ownerId,
+      houses,
+      buildCosts: Array(houses).fill(space.houseCost || 0),
+      mortgaged: false,
+      mortgageTransferInterestDue: 0
+    };
+  }
+  return getBuildingStock(state);
+}
 
 function extractOriginalFunction(name) {
   const marker = `        function ${name}(`;
@@ -76,6 +126,68 @@ test('match initialization preserves 2–8 seats and starting-cash options', () 
   }
   assert.throws(() => createMatch({ memberIds: ['a'], hostId: 'a' }), /Player count/);
   assert.throws(() => createMatch({ memberIds: ['a'.repeat(36), 'b'.repeat(36)], hostId: 'x', startingCash: 123 }), /starting cash/i);
+});
+
+test('capacity stress: eight human views expose the combined-view database limit', () => {
+  const ids = Array.from({ length: 8 }, (_, index) =>
+    `10000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
+  const state = createMatch({ memberIds: ids, hostId: ids[0], playerCount: 8 });
+  state.revision = 128;
+  state.round = 13;
+  const purchasableSpaces = BOARD_SPACES.filter(space => space.type === 'city' || space.type === 'utility');
+  purchasableSpaces.forEach((space, index) => {
+    state.ownership[space.id] = {
+      ownerId: ids[index % ids.length], houses: 0, buildCosts: [],
+      mortgaged: false, mortgageTransferInterestDue: 0
+    };
+  });
+  state.ledgerSequence = 100;
+  state.ledger = Array.from({ length: 100 }, (_, index) => ({
+    id: 100 - index,
+    round: 13 - Math.floor(index / 8),
+    playerId: ids[index % ids.length],
+    description: `Deterministic financial capacity event ${index}: rent and property payment recorded`,
+    delta: -500,
+    before: 15000,
+    after: 14500,
+    counterparty: 'भारतीय रिज़र्व बैंक'
+  }));
+  state.rollSequence = 100;
+  state.rollAuditLog = Array.from({ length: 100 }, (_, index) => ({
+    id: 100 - index, playerId: ids[index % ids.length], d1: 3, d2: 4, sum: 7, serverRandom: true
+  }));
+  state.actionLog = Array.from({ length: 128 }, (_, index) => ({
+    actionId: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, '0')}`,
+    actorId: ids[index % ids.length], actionType: 'ROLL_DICE',
+    payload: { expectedRevision: index }, appliedRevision: index + 1
+  }));
+
+  const started = performance.now();
+  const transition = applyAction(state, {
+    actionId: '99999999-9999-4999-8999-999999999999',
+    actorId: ids[0],
+    actionType: 'ROLL_DICE',
+    payload: { expectedRevision: state.revision },
+    rng: () => 0.1
+  });
+  const elapsedMs = performance.now() - started;
+  const committedState = transition.state;
+  const views = ids.map(userId => ({ userId, view: buildPlayerView(committedState, userId) }));
+  const measurements = {
+    players: committedState.players.length,
+    elapsedMs: Number(elapsedMs.toFixed(2)),
+    stateBytes: jsonbTextBytes(committedState),
+    combinedPlayerViewsBytes: jsonbTextBytes(views),
+    historyBytes: jsonbTextBytes(transition.historyEntries),
+    historyEntries: transition.historyEntries.length,
+    retainedFinancialAndDiceBytes: jsonBytes({ ledger: committedState.ledger, rollAuditLog: committedState.rollAuditLog })
+  };
+  console.log(`CAPACITY eight-human ${JSON.stringify(measurements)}`);
+  assert.ok(measurements.stateBytes <= BACKEND_CAPACITY.privateStateBytes);
+  assert.ok(measurements.historyBytes <= BACKEND_CAPACITY.historyBytes);
+  assert.ok(measurements.historyEntries <= BACKEND_CAPACITY.historyEntries);
+  assert.ok(measurements.combinedPlayerViewsBytes > BACKEND_CAPACITY.combinedPlayerViewsBytes,
+    'reproduces the authoritative RPC combined private-view byte rejection');
 });
 
 test('server dice are committed once and stale or conflicting requests are rejected', () => {
@@ -1497,6 +1609,57 @@ test('consecutive AI seats are processed in bounded, recoverable revisions', () 
   assert.ok(state.actionLog.some(entry => entry.actorId === 'ai:1' && entry.actionType === 'ROLL_DICE'));
 });
 
+test('capacity stress: seven consecutive AI seats finish within authoritative limits', () => {
+  const humanId = '82000000-0000-4000-8000-000000000001';
+  let state = createMatch({
+    memberIds: [humanId], hostId: humanId, playerCount: 8,
+    aiSeats: [0, 1, 2, 3, 4, 5, 6]
+  });
+  let elapsedMs = 0;
+  let committedActions = 0;
+  let maxStateBytes = 0;
+  let maxViewsBytes = 0;
+  let maxHistoryBytes = 0;
+  let maxHistoryEntries = 0;
+  for (let index = 0; index < 7; index += 1) {
+    const actorId = state.players[state.currentPlayerIndex].id;
+    assert.equal(state.players[state.currentPlayerIndex].isAI, true);
+    const started = performance.now();
+    const transition = applyAction(state, {
+      actionId: `83000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+      actorId,
+      actionType: 'RUN_AI_TURN',
+      payload: { expectedRevision: state.revision },
+      trustedSystemAction: true,
+      rng: () => 0.1
+    });
+    elapsedMs += performance.now() - started;
+    state = transition.state;
+    committedActions += state.actionLog.filter(entry => entry.appliedRevision === state.revision).length;
+    const views = [{ userId: humanId, view: buildPlayerView(state, humanId) }];
+    maxStateBytes = Math.max(maxStateBytes, jsonbTextBytes(state));
+    maxViewsBytes = Math.max(maxViewsBytes, jsonbTextBytes(views));
+    maxHistoryBytes = Math.max(maxHistoryBytes, jsonbTextBytes(transition.historyEntries));
+    maxHistoryEntries = Math.max(maxHistoryEntries, transition.historyEntries.length);
+  }
+  const measurements = {
+    seats: state.players.length,
+    consecutiveAiTurns: state.revision,
+    committedActions,
+    elapsedMs: Number(elapsedMs.toFixed(2)),
+    maxStateBytes,
+    maxCombinedPlayerViewsBytes: maxViewsBytes,
+    maxHistoryBytes,
+    maxHistoryEntries
+  };
+  console.log(`CAPACITY mixed-ai ${JSON.stringify(measurements)}`);
+  assert.equal(state.currentPlayerIndex, 7);
+  assert.ok(maxStateBytes <= BACKEND_CAPACITY.privateStateBytes);
+  assert.ok(maxViewsBytes <= BACKEND_CAPACITY.combinedPlayerViewsBytes);
+  assert.ok(maxHistoryBytes <= BACKEND_CAPACITY.historyBytes);
+  assert.ok(maxHistoryEntries <= BACKEND_CAPACITY.historyEntries);
+});
+
 test('AI sealed bids are validated, committed only after human bids, and hidden before reveal', () => {
   const humanId = '20000000-0000-4000-8000-000000000002';
   let state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
@@ -1808,7 +1971,22 @@ test('AI debt liquidation exceeds 96 actions without losing idempotency or credi
     trustedSystemAction: true,
     rng: () => 0.5
   };
+  const started = performance.now();
   const transition = applyAction(state, request);
+  const elapsedMs = performance.now() - started;
+  const views = humanIds.map(userId => ({ userId, view: buildPlayerView(transition.state, userId) }));
+  const capacity = {
+    seats: transition.state.players.length,
+    elapsedMs: Number(elapsedMs.toFixed(2)),
+    stateBytes: jsonbTextBytes(transition.state),
+    combinedPlayerViewsBytes: jsonbTextBytes(views),
+    historyBytes: jsonbTextBytes(transition.historyEntries),
+    historyEntries: transition.historyEntries.length
+  };
+  console.log(`CAPACITY debt-liquidation ${JSON.stringify(capacity)}`);
+  assert.ok(capacity.stateBytes <= BACKEND_CAPACITY.privateStateBytes);
+  assert.ok(capacity.historyBytes <= BACKEND_CAPACITY.historyBytes);
+  assert.ok(capacity.historyEntries <= BACKEND_CAPACITY.historyEntries);
   assert.ok(transition.historyEntries.length > 100, 'nested AI ledger history survives more than 100 generated entries');
   const historyKeys = transition.historyEntries.map(entry => '{0}:{1}'.replace('{0}', entry.eventType).replace('{1}', entry.eventData.id));
   assert.equal(new Set(historyKeys).size, historyKeys.length, 'each ledger or dice event is archived once');
@@ -1821,6 +1999,47 @@ test('AI debt liquidation exceeds 96 actions without losing idempotency or credi
   assert.equal(transition.state.actionLog.length, 128);
   assert.equal(applyAction(transition.state, request).repeated, true);
   assert.ok(Object.values(transition.state.ownership).some(property => property.ownerId === humanIds[0]));
+});
+
+test('capacity stress: legal maximum construction debt liquidation reproduces combined-view limit', () => {
+  const humanIds = Array.from({ length: 7 }, (_, index) =>
+    `51000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
+  const state = createMatch({
+    memberIds: humanIds, hostId: humanIds[0], playerCount: 8, aiSeats: [0]
+  });
+  state.phase = 'DEBT_SETTLEMENT';
+  state.players[0].cash = 0;
+  state.pendingDebt = {
+    playerId: 'ai:0', creditorId: humanIds[0], amount: 999999,
+    reason: 'capacity stress debt', jackpotShareRate: 0.5
+  };
+  assert.deepEqual(fillLegalMaxPortfolio(state, 'ai:0'), {
+    housesLeft: 0, hotelsLeft: 0, usedHouses: 32, usedHotels: 12
+  });
+  const started = performance.now();
+  const transition = applyAction(state, {
+    actionId: '51515151-5151-4151-8151-515151515151',
+    actorId: 'ai:0', actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 }, trustedSystemAction: true, rng: () => 0.5
+  });
+  const views = humanIds.map(userId => ({ userId, view: buildPlayerView(transition.state, userId) }));
+  const measurements = {
+    seats: transition.state.players.length,
+    elapsedMs: Number((performance.now() - started).toFixed(2)),
+    actions: transition.state.actionLog.length,
+    stateBytes: jsonbTextBytes(transition.state),
+    combinedPlayerViewsBytes: jsonbTextBytes(views),
+    historyBytes: jsonbTextBytes(transition.historyEntries),
+    historyEntries: transition.historyEntries.length
+  };
+  console.log(`CAPACITY legal-debt ${JSON.stringify(measurements)}`);
+  assert.ok(measurements.actions > 96);
+  assert.equal(transition.state.players[0].bankrupt, true);
+  assert.ok(measurements.stateBytes <= BACKEND_CAPACITY.privateStateBytes);
+  assert.ok(measurements.combinedPlayerViewsBytes > BACKEND_CAPACITY.combinedPlayerViewsBytes,
+    'legal liquidation history exceeds the combined private-view RPC byte cap');
+  assert.ok(measurements.historyBytes <= BACKEND_CAPACITY.historyBytes);
+  assert.ok(measurements.historyEntries <= BACKEND_CAPACITY.historyEntries);
 });
 
 test('AI resolves its RBI workout using the original fee and report sequence', () => {
@@ -1874,25 +2093,33 @@ test('AI resolves its RBI workout using the original fee and report sequence', (
     initialNetWorthByPlayer: { 'ai:0': 50000 },
     finalized: false
   };
-  for (const space of BOARD_SPACES) {
-    if (space.type === 'city' || space.type === 'utility') {
-      liquidationState.ownership[space.id] = {
-        ownerId: 'ai:0',
-        houses: space.type === 'city' ? 4 : 0,
-        buildCosts: space.type === 'city' ? Array(4).fill(space.houseCost) : [],
-        mortgaged: false,
-        mortgageTransferInterestDue: 0
-      };
-    }
-  }
-  const liquidation = applyAction(liquidationState, {
+  assert.deepEqual(fillLegalMaxPortfolio(liquidationState, 'ai:0'), {
+    housesLeft: 0, hotelsLeft: 0, usedHouses: 32, usedHotels: 12
+  });
+  const rbiStarted = performance.now();
+  const rbiTransition = applyAction(liquidationState, {
     actionId: 'bcbcbcbc-bcbc-4bcb-8bcb-bcbcbcbcbcbc',
     actorId: 'ai:0',
     actionType: 'RUN_AI_TURN',
     payload: { expectedRevision: 0 },
     trustedSystemAction: true,
     rng: () => 0.5
-  }).state;
+  });
+  const liquidation = rbiTransition.state;
+  const rbiViews = humanIds.map(userId => ({ userId, view: buildPlayerView(liquidation, userId) }));
+  const rbiCapacity = {
+    seats: liquidation.players.length,
+    elapsedMs: Number((performance.now() - rbiStarted).toFixed(2)),
+    stateBytes: jsonbTextBytes(liquidation),
+    combinedPlayerViewsBytes: jsonbTextBytes(rbiViews),
+    historyBytes: jsonbTextBytes(rbiTransition.historyEntries),
+    historyEntries: rbiTransition.historyEntries.length
+  };
+  console.log(`CAPACITY rbi-workout ${JSON.stringify(rbiCapacity)}`);
+  assert.ok(rbiCapacity.stateBytes <= BACKEND_CAPACITY.privateStateBytes);
+  assert.ok(rbiCapacity.combinedPlayerViewsBytes <= BACKEND_CAPACITY.combinedPlayerViewsBytes);
+  assert.ok(rbiCapacity.historyBytes <= BACKEND_CAPACITY.historyBytes);
+  assert.ok(rbiCapacity.historyEntries <= BACKEND_CAPACITY.historyEntries);
   assert.ok(liquidation.actionLog.filter(entry => entry.actionType === 'SELL_STRUCTURE').length > 60);
   assert.equal(liquidation.players[0].bankrupt, false);
   assert.equal(liquidation.rbiAudit.reportRows[0].paidFee, 35000);

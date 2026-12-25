@@ -292,21 +292,50 @@ export function createAiAdvanceController({
     const requested = view.revision;
     pending = true;
     requestedRevision = requested;
+    let failure = null;
+    let recoveryCompleted = false;
     try {
-      await advance(requested);
-      retryCount = 0;
-      clearRetry();
-      onSuccess();
-      await recover();
-    } catch (error) {
+      try {
+        await advance(requested);
+      } catch (error) {
+        failure = error;
+      }
+      if (!failure) {
+        try {
+          await recover();
+          recoveryCompleted = true;
+        } catch (error) {
+          failure = error;
+        }
+        const latest = getView();
+        if (!failure && (latest?.revision > requested || !latest?.aiActionPending)) {
+          retryCount = 0;
+          clearRetry();
+          onSuccess();
+          return;
+        }
+        if (!failure) failure = new Error('AI advance returned without a newer authoritative revision');
+      }
+
       requestedRevision = -1;
-      await recover();
+      if (!recoveryCompleted) {
+        try {
+          await recover();
+          recoveryCompleted = true;
+        } catch (recoveryError) {
+          if (failure && recoveryError !== failure) {
+            failure = new AggregateError([failure, recoveryError], 'AI advance and match recovery both failed');
+          } else {
+            failure = recoveryError;
+          }
+        }
+      }
       const latest = getView();
-      if (disposed || latest?.revision !== requested || !latest.aiActionPending) return;
+      if (disposed || latest?.revision > requested || !latest?.aiActionPending) return;
       retryCount += 1;
       if (retryCount <= maxRetries) {
         const delay = Math.min(8000, 500 * (2 ** (retryCount - 1)));
-        onFailure(error, { retrying: true, attempt: retryCount, delay });
+        onFailure(failure, { retrying: true, attempt: retryCount, delay, recoveryFailed: !recoveryCompleted });
         clearRetry();
         retryTimer = schedule(() => {
           retryTimer = null;
@@ -315,7 +344,7 @@ export function createAiAdvanceController({
         }, delay);
       } else {
         exhaustedRevision = requested;
-        onFailure(error, { retrying: false, attempt: retryCount, delay: 0 });
+        onFailure(failure, { retrying: false, attempt: retryCount, delay: 0, recoveryFailed: !recoveryCompleted });
       }
     } finally {
       pending = false;
