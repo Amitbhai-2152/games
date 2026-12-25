@@ -20,6 +20,7 @@ on:
       - 'tests/multiplayer-board-integration.test.mjs'
       - 'tests/multiplayer-backend-hardening.test.mjs'
       - 'tests/cinematic-lifecycle.test.mjs'
+      - 'tests/manual-dialogue.test.mjs'
       - 'scripts/prepare-release-site.mjs'
       - '.github/workflows/rbi-workout-regression.yml'
   pull_request:
@@ -41,6 +42,7 @@ on:
       - 'tests/multiplayer-board-integration.test.mjs'
       - 'tests/multiplayer-backend-hardening.test.mjs'
       - 'tests/cinematic-lifecycle.test.mjs'
+      - 'tests/manual-dialogue.test.mjs'
       - 'scripts/prepare-release-site.mjs'
       - '.github/workflows/rbi-workout-regression.yml'
 
@@ -76,6 +78,8 @@ jobs:
         run: node tests/multiplayer-engine.test.mjs
       - name: Run multiplayer board integration regression tests
         run: node tests/multiplayer-board-integration.test.mjs
+      - name: Run authenticated manual dialogue regression tests
+        run: node tests/manual-dialogue.test.mjs
       - name: Prepare allowlisted release site
         run: node scripts/prepare-release-site.mjs
       - name: Run multiplayer backend hardening regression tests

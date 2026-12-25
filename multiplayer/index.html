@@ -95,4 +95,4 @@ el('back').onclick=async()=>{clearInterval(timer);clearInterval(heartbeatTimer);
 window.addEventListener('pagehide',()=>{clearInterval(timer);clearInterval(heartbeatTimer);if(unsubscribe)unsubscribe();},{once:true});
 el('copy').onclick=async()=>{try{const url=new URL(location.href);url.searchParams.set('room',el('inviteCode').textContent);await navigator.clipboard.writeText(url.href);status('Invitation copied.');}catch{status('Copy the invitation code manually.',true);}};
 </script></html>
-<script>window.ROYAL_TURNSTILE_SITE_KEY = '';</script>
+<script>window.ROYAL_TURNSTILE_SITE_KEY = '0x4AAAAAAHBJXJuf7Q_9KhQ0';</script>

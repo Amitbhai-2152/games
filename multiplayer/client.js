@@ -1,4 +1,5 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { isFreshManualDialogueEvent } from './manual-dialogue.mjs';
 const client = createClient('https://rbpplsyftqzojpvloezz.supabase.co','sb_publishable__Jbh2PPbxQCh5756gJsmRg_gXtUlbmM');
 let authPending;
 let turnstileScript;
@@ -120,6 +121,14 @@ export async function submitMatchAction(roomId,action){
  return data;
 }
 
+export async function sendManualDialogue(roomId,dialogueId,eventId=crypto.randomUUID()){
+ if(typeof roomId!=='string'||!roomId||!Number.isInteger(dialogueId)||dialogueId<0||dialogueId>5||
+  typeof eventId!=='string'||!/^[0-9a-f-]{36}$/i.test(eventId))throw new Error('Invalid manual dialogue');
+ const result=await invokeAction({operation:'manual-dialogue',roomId,dialogueId,eventId});
+ if(!result?.event||result.event.room_id!==roomId||result.event.event_id!==eventId)throw new Error('Manual dialogue response is invalid');
+ return result.event;
+}
+
 export async function advanceAiTurn(roomId,expectedRevision){
  if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new Error('Invalid AI turn revision');
  await authenticate();
@@ -150,18 +159,34 @@ export function subscribeToRoom(roomId,onChange){
  return ()=>client.removeChannel(channel);
 }
 
-export async function subscribeToPlayerView(roomId,onChange,onStatus=()=>{}){
+export async function subscribeToPlayerView(roomId,onChange,onStatus=()=>{},onDialogue=()=>{}){
  await authenticate();
  const {data,error}=await client.auth.getSession();
  if(error)throw error;
  const userId=data.session?.user?.id;
  if(!userId)throw new Error('Authentication required');
- const channel=client.channel(`royal-player-view:${roomId}:${userId}`)
+ let dialogueReady=false;
+ let dialogueSubscribedAt=0;
+ const channel=client.channel(`royal-player-view:${roomId}:${userId}:${crypto.randomUUID()}`)
   .on('postgres_changes',{
    event:'*',schema:'public',table:'royal_player_views',filter:`room_id=eq.${roomId}`
   },payload=>{
    if(payload.new?.user_id===userId)onChange(payload.new);
+  })
+  .on('postgres_changes',{
+   event:'INSERT',schema:'public',table:'royal_match_dialogues',filter:`room_id=eq.${roomId}`
+  },payload=>{
+   const row=payload.new;
+   if(!dialogueReady||row?.room_id!==roomId)return;
+   if(!isFreshManualDialogueEvent(row,dialogueSubscribedAt))return;
+   onDialogue(row);
   });
- channel.subscribe(status=>onStatus(status));
+ channel.subscribe(status=>{
+  if(status==='SUBSCRIBED'){
+   dialogueReady=true;
+   dialogueSubscribedAt=Date.now();
+  }else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status))dialogueReady=false;
+  onStatus(status);
+ });
  return ()=>client.removeChannel(channel);
 }

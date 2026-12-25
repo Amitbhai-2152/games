@@ -3,6 +3,7 @@ import {
   getCurrentUserId,
   readMatchHistoryPage,
   readPlayerView,
+  sendManualDialogue,
   submitMatchAction,
   subscribeToPlayerView
 } from './client.js';
@@ -16,6 +17,7 @@ import {
   turnStatus
 } from './board-state.mjs';
 import { collectPresentationEvents, createConfirmedRollPresenter, createPresentationEventGate } from './presentation-events.mjs';
+import { createManualDialogueReceiver } from './manual-dialogue.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
 if (roomId) {
@@ -63,6 +65,11 @@ if (roomId) {
 
   let revision = -1;
   const acceptPresentationEvent = createPresentationEventGate(256);
+  const receiveManualDialogue = createManualDialogueReceiver({
+    roomId,
+    isSuppressed: () => window.__royalCinematicActive === true || currentView?.phase === 'GAME_OVER',
+    render: (dialogueId, senderName) => window.royalPlayManualDialogue?.(dialogueId, senderName)
+  });
   const confirmedRollPresenter = createConfirmedRollPresenter({
     begin: () => window.royalBeginMultiplayerRoll(),
     finish: (dice, confirmedRevision, rollId) => window.royalFinishMultiplayerRoll(dice, confirmedRevision, rollId)
@@ -671,6 +678,18 @@ if (roomId) {
 
   window.royalMultiplayerRequest = (actionType, payload = {}) => void dispatch(actionType, payload);
   window.royalMultiplayerUnsupported = showUnsupported;
+  window.royalSendManualDialogue = async dialogueId => {
+    if (!currentView || currentView.phase === 'GAME_OVER' || window.__royalCinematicActive ||
+      !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 5) return false;
+    try {
+      const event = await sendManualDialogue(roomId, dialogueId, crypto.randomUUID());
+      receiveManualDialogue(event);
+      return true;
+    } catch (error) {
+      setStatus(`Dialogue could not be sent: ${error.message}`, true);
+      return false;
+    }
+  };
   window.addEventListener('online', () => {
     clearTimeout(recoveryTimer);
     recoveryTimer = null;
@@ -706,7 +725,7 @@ if (roomId) {
           setStatus('Realtime interrupted. Reconnecting to the match…', true);
           scheduleRecoveryFallback();
         }
-      });
+      }, row => receiveManualDialogue(row));
       await recover().catch(() => scheduleRecoveryFallback());
     } catch (error) {
       setStatus(`Could not restore multiplayer match: ${error.message}`, true);
@@ -719,5 +738,6 @@ if (roomId) {
     aiController.dispose();
     controlObserver.disconnect();
     if (unsubscribe) unsubscribe();
+    delete window.royalSendManualDialogue;
   }, { once: true });
 }

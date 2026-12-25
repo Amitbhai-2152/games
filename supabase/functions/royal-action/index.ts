@@ -195,6 +195,29 @@ Deno.serve(async request => {
     return respond({ roomId: room.id, revision: data });
   }
 
+  if (body.operation === 'manual-dialogue') {
+    if (typeof body.roomId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.roomId) ||
+      typeof body.eventId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.eventId) ||
+      !Number.isInteger(body.dialogueId) || (body.dialogueId as number) < 0 || (body.dialogueId as number) > 5 ||
+      ['actorId', 'senderId', 'senderName', 'userId'].some(key => Object.prototype.hasOwnProperty.call(body, key))) {
+      return respond({ error: 'Invalid manual dialogue' }, 400);
+    }
+    const { data: event, error } = await admin.rpc('royal_send_manual_dialogue', {
+      p_room_id: body.roomId,
+      p_actor_id: user.id,
+      p_event_id: body.eventId,
+      p_dialogue_id: body.dialogueId
+    });
+    if (error) {
+      if (error.message.includes('Rate limit exceeded')) return respond({ error: 'Dialogue rate limit reached' }, 429);
+      if (error.message.includes('membership')) return respond({ error: 'Not a room member' }, 403);
+      if (error.message.includes('inactive')) return respond({ error: 'Match is not active' }, 409);
+      if (error.message.includes('Conflicting dialogue retry')) return respond({ error: 'Conflicting dialogue retry' }, 409);
+      return respond({ error: 'Manual dialogue was rejected' }, 400);
+    }
+    return respond({ event });
+  }
+
   const aiAdvance = body.operation === 'ai-turn';
   const actionType = aiAdvance ? 'RUN_AI_TURN' : body.actionType;
   const actionPayload = aiAdvance ? {} : body.payload;

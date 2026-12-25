@@ -13,6 +13,7 @@ const allowlistedFiles = [
   'multiplayer/board.js',
   'multiplayer/board-state.mjs',
   'multiplayer/presentation-events.mjs',
+  'multiplayer/manual-dialogue.mjs',
   'multiplayer/engine.mjs',
   'multiplayer/room-config.mjs',
   'multiplayer/cinematic.js',

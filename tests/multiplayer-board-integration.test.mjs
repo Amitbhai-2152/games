@@ -584,6 +584,8 @@ test('multiplayer dice and audiovisual hooks preserve server authority, remote s
   const animationEnd = originalGameHtml.indexOf('window.royalPlayMultiplayerPresentation = function', finish);
   const diceSource = originalGameHtml.slice(start, animationEnd);
   const presentationSource = originalGameHtml.slice(animationEnd, originalGameHtml.indexOf('window.royalAnimateMultiplayerMovement', animationEnd));
+  const tauntStart = originalGameHtml.indexOf('function triggerTauntReaction(');
+  const tauntSource = originalGameHtml.slice(tauntStart, originalGameHtml.indexOf('function renderPowerCardsPanel()', tauntStart));
   assert.match(diceSource, /die\.animate\(/, '3D die roll uses frame-synchronized Web Animations when available');
   assert.match(diceSource, /performance\.now\(\)/, 'fallback animation derives rotation from elapsed time');
   assert.match(diceSource, /await landing\.finished/, 'authoritative landing waits for the easing animation');
@@ -594,7 +596,8 @@ test('multiplayer dice and audiovisual hooks preserve server authority, remote s
   assert.match(presentationSource, /multiplayerPresentationSeen\.has\(key\)/, 'duplicate Realtime events cannot repeat dialogue or effects');
   assert.match(presentationSource, /triggerAutomaticTaunt\(5/, 'confirmed doubles reuse the original dialogue');
   assert.match(originalGameHtml, /if \(window\.__royalCinematicActive\) return;/, 'gameplay tones stop while the ending cinematic owns audio');
-  assert.match(originalGameHtml, /if \(window\.__royalCinematicActive\) return;\s*ensureAudio\(\);/, 'dialogue does not overlap the ending cinematic');
+  assert.match(tauntSource, /if \(window\.__royalCinematicActive\) return;/, 'dialogue does not overlap the ending cinematic');
+  assert.match(tauntSource, /sfxTaunt\(taunt\.id\)/, 'the original taunt renderer and sound remain intact');
   assert.match(boardClientSource, /collectPresentationEvents\(previous, mapped\)\.filter\(acceptPresentationEvent\)/, 'only new consecutive confirmed events reach presentation hooks');
 });
 

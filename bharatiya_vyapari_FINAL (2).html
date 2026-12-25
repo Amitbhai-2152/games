@@ -6183,7 +6183,7 @@
                 pendingAutoTauntTimer = null;
                 if (!autoTauntsEnabled || !gameState.started ||
                     (gameState.phase === 'GAME_OVER' && !isFinalVictory)) return;
-                triggerTauntReaction(tauntIndex, speakerName);
+                triggerTauntReaction(tauntIndex, speakerName, 'automatic');
             }, 120);
             return true;
         }
@@ -8114,8 +8114,12 @@
             setTimeout(() => pop.remove(), 2150);
         }
 
-        function triggerTauntReaction(tauntIndex, customSpeakerName = null) {
+        function triggerTauntReaction(tauntIndex, customSpeakerName = null, presentationSource = 'manual') {
             if (window.__royalCinematicActive) return;
+            if (presentationSource === 'manual' && window.__royalMultiplayerActive) {
+                void window.royalSendManualDialogue?.(tauntIndex);
+                return;
+            }
             ensureAudio();
             const taunt = HINDI_TAUNTS[tauntIndex] || HINDI_TAUNTS[0];
             const currentPlayer = gameState.players[gameState.currentPlayerIndex];
@@ -11618,6 +11622,11 @@
         const multiplayerFinishedRolls = new Map();
         const multiplayerPresentationSeen = new Set();
         const multiplayerArchivedHistory = { ledger: [], dice: [] };
+        window.royalPlayManualDialogue = function (dialogueId, senderName) {
+            if (window.__royalCinematicActive || !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 5) return false;
+            triggerTauntReaction(dialogueId, senderName, 'remote');
+            return true;
+        };
         window.royalStartMultiplayerBoard = function (state) {
             if (multiplayerMovementCleanup) multiplayerMovementCleanup();
             if (!royalMultiplayerBoardInitialized) {
