@@ -191,6 +191,54 @@ export function canSubmitBoardAction(actionType, view, userId, pending = false) 
   return ownsTurn;
 }
 
+const POWER_CARD_ACTIONS = {
+  RENT_SHIELD: 'USE_RENT_SHIELD',
+  IT_RAID: 'USE_IT_RAID',
+  VANDE_BHARAT: 'USE_VANDE_BHARAT',
+  MAGNET_TRAP: 'USE_MAGNET_TRAP'
+};
+
+/** UI eligibility mirrors public card conditions and the same turn/phase gate as dispatch. */
+export function powerCardPermission(cardIndex, cardType, view, userId, pending = false) {
+  const denied = reason => ({ allowed: false, reason });
+  const actionType = POWER_CARD_ACTIONS[cardType];
+  if (!actionType || !view || !Number.isInteger(cardIndex) || cardIndex < 0) return denied('यह कार्ड उपलब्ध नहीं है।');
+  const player = view.players?.[view.currentUserIndex];
+  if (!player || player.serverId !== userId) return denied('केवल आपके अपने गुप्त कार्ड उपलब्ध हैं।');
+  if (player.bankrupt) return denied('दिवालिया खिलाड़ी कार्ड नहीं चला सकता।');
+  if (player.isAI) return denied('AI के कार्ड सर्वर नियंत्रित करता है।');
+  const card = player.powerCards?.[cardIndex];
+  if (!card || card.type !== cardType) return denied('यह कार्ड आपके हाथ में उपलब्ध नहीं है।');
+  if (card.used) return denied('यह कार्ड पहले ही इस्तेमाल हो चुका है।');
+  const requiredPhase = ACTION_PHASES[actionType];
+  if (!(Array.isArray(requiredPhase) ? requiredPhase.includes(view.phase) : requiredPhase === view.phase)) {
+    return denied('यह कार्ड इस खेल चरण में उपलब्ध नहीं है।');
+  }
+  if (pending) return denied('सर्वर की मौजूदा कार्रवाई की पुष्टि की प्रतीक्षा करें।');
+  if (view.players?.[view.currentPlayerIndex]?.serverId !== userId) return denied('कार्ड केवल आपकी सक्रिय बारी में चल सकता है।');
+
+  if (cardType === 'RENT_SHIELD' && player.rentShieldActive) {
+    return denied('रेंट शील्ड पहले से सक्रिय है।');
+  }
+  if (cardType === 'IT_RAID' && !view.players.some(item =>
+    item.serverId !== userId && !item.bankrupt && item.cash >= 10)) {
+    return denied('छापे के लिए किसी सक्रिय विरोधी के पास पर्याप्त नकदी नहीं है।');
+  }
+  if (cardType === 'MAGNET_TRAP') {
+    const ownsProperty = Object.values(view.ownership || {}).some(property =>
+      property?.ownerId === view.currentUserIndex && property.mortgaged === false);
+    if (!ownsProperty) return denied('मैग्नेट ट्रैप के लिए बिना गिरवी की शहर या सेवा संपत्ति चाहिए।');
+    const hasVictim = view.players.some(item =>
+      item.serverId !== userId && !item.bankrupt && !item.inJail && item.cash >= 200);
+    if (!hasVictim) return denied('मैग्नेट ट्रैप के लिए नकदी वाला सक्रिय विरोधी उपलब्ध नहीं है।');
+  }
+
+  if (!canSubmitBoardAction(actionType, view, userId, pending)) {
+    return denied('यह कार्ड अभी सर्वर की अनुमति के अनुसार उपलब्ध नहीं है।');
+  }
+  return { allowed: true, reason: '' };
+}
+
 export function turnStatus(view, userId, { pending = false, activity = '' } = {}) {
   const activePlayer = view?.players?.[view.currentPlayerIndex];
   const ownTurn = activePlayer?.serverId === userId;

@@ -8,6 +8,7 @@ import {
   createMatchHistoryController,
   historyControlState,
   mapPlayerView,
+  powerCardPermission,
   turnStatus
 } from '../multiplayer/board-state.mjs';
 import { validateReadyRoomRoster, validateRoomConfiguration } from '../multiplayer/room-config.mjs';
@@ -84,6 +85,88 @@ test('maps authorized server player IDs and ownership onto board seat indices', 
   assert.equal(state.players[1].id, 1);
   assert.equal(state.ownership[6].ownerId, 0);
   assert.deepEqual(state.lastDice, [2, 4]);
+});
+
+test('multiplayer power-card buttons follow private ownership, original phases, and server action eligibility', () => {
+  const cardTypes = ['RENT_SHIELD', 'IT_RAID', 'VANDE_BHARAT', 'MAGNET_TRAP'];
+  const phaseRules = {
+    RENT_SHIELD: ['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION'],
+    IT_RAID: ['PRE_ROLL', 'POST_ROLL'],
+    VANDE_BHARAT: ['PRE_ROLL'],
+    MAGNET_TRAP: ['PRE_ROLL', 'POST_ROLL']
+  };
+  const makeView = (phase, { cardType = 'RENT_SHIELD', used = false, currentPlayerIndex = 1, guestOverrides = {}, ownership } = {}) =>
+    mapPlayerView(view({
+      phase,
+      currentPlayerIndex,
+      players: [
+        { ...view().players[0], isAI: false, bankrupt: false, powerCards: null, cash: 12000 },
+        {
+          ...view().players[1], isAI: false, bankrupt: false,
+          powerCards: [{ type: cardType, used }],
+          rentShieldActive: false,
+          ...guestOverrides
+        }
+      ],
+      ownership: ownership ?? { 6: { ownerId: 'guest-id', houses: 0, mortgaged: false } }
+    }), 'guest-id');
+
+  for (const type of cardTypes) {
+    const active = makeView('PRE_ROLL', { cardType: type });
+    assert.equal(active.players[0].powerCards, null, 'opponent cards remain redacted in the player view');
+    assert.equal(powerCardPermission(0, type, active, 'guest-id').allowed, true, `${type} can be used in PRE_ROLL`);
+    for (const phase of ['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION', 'DEBT_SETTLEMENT', 'RBI_WORKOUT', 'AUCTION', 'TRADE_RESPONSE']) {
+      const state = makeView(phase, { cardType: type });
+      assert.equal(powerCardPermission(0, type, state, 'guest-id').allowed, phaseRules[type].includes(phase), `${type} eligibility matches the original ${phase} rule`);
+    }
+    const used = makeView('PRE_ROLL', { cardType: type, used: true });
+    const usedPermission = powerCardPermission(0, type, used, 'guest-id');
+    assert.equal(usedPermission.allowed, false, `${type} cannot be reused`);
+    assert.match(usedPermission.reason, /इस्तेमाल/, `${type} explains why a used card is disabled`);
+    assert.equal(powerCardPermission(1, type, active, 'guest-id').allowed, false, `${type} cannot be dispatched from a nonexistent card slot`);
+  }
+
+  const opponentTurn = makeView('PRE_ROLL', { cardType: 'VANDE_BHARAT', currentPlayerIndex: 0 });
+  const turnPermission = powerCardPermission(0, 'VANDE_BHARAT', opponentTurn, 'guest-id');
+  assert.equal(turnPermission.allowed, false);
+  assert.match(turnPermission.reason, /सक्रिय बारी/);
+  assert.equal(powerCardPermission(0, 'VANDE_BHARAT', makeView('PRE_ROLL', { cardType: 'VANDE_BHARAT' }), 'outsider-id').allowed, false);
+  assert.equal(powerCardPermission(0, 'VANDE_BHARAT', makeView('PRE_ROLL', { cardType: 'VANDE_BHARAT' }), 'guest-id', true).allowed, false);
+  assert.equal(powerCardPermission(0, 'IT_RAID', makeView('PRE_ROLL', { cardType: 'VANDE_BHARAT' }), 'guest-id').allowed, false);
+  assert.equal(powerCardPermission(0, 'VANDE_BHARAT', makeView('PRE_ROLL', {
+    cardType: 'VANDE_BHARAT', guestOverrides: { isAI: true }
+  }), 'guest-id').allowed, false, 'AI card use remains server controlled');
+
+  const noRaidTarget = mapPlayerView(view({
+    phase: 'PRE_ROLL', currentPlayerIndex: 1,
+    players: [
+      { ...view().players[0], cash: 0, bankrupt: true, powerCards: null },
+      { ...view().players[1], powerCards: [{ type: 'IT_RAID', used: false }] }
+    ]
+  }), 'guest-id');
+  assert.equal(powerCardPermission(0, 'IT_RAID', noRaidTarget, 'guest-id').allowed, false);
+  const noMagnetProperty = makeView('PRE_ROLL', { cardType: 'MAGNET_TRAP', ownership: {} });
+  assert.equal(powerCardPermission(0, 'MAGNET_TRAP', noMagnetProperty, 'guest-id').allowed, false);
+  const noMagnetVictim = mapPlayerView(view({
+    phase: 'PRE_ROLL', currentPlayerIndex: 1,
+    players: [
+      { ...view().players[0], cash: 0, bankrupt: true, powerCards: null },
+      { ...view().players[1], powerCards: [{ type: 'MAGNET_TRAP', used: false }] }
+    ],
+    ownership: { 6: { ownerId: 'guest-id', houses: 0, mortgaged: false } }
+  }), 'guest-id');
+  assert.equal(powerCardPermission(0, 'MAGNET_TRAP', noMagnetVictim, 'guest-id').allowed, false);
+  const activeShield = makeView('PRE_ROLL', { cardType: 'RENT_SHIELD', guestOverrides: { rentShieldActive: true } });
+  assert.equal(powerCardPermission(0, 'RENT_SHIELD', activeShield, 'guest-id').allowed, false);
+
+  assert.match(originalGameHtml, /const playerIndex = isMultiplayer \? gameState\.multiplayerUserIndex : gameState\.currentPlayerIndex/);
+  assert.match(originalGameHtml, /royalMultiplayerPowerCardPermission\?\.\(idx, cardObj\.type\)/);
+  assert.match(originalGameHtml, /isMultiplayer && !canActivateNow \? `<div class="text-\[9px\][\s\S]{0,140}\$\{disabledReason\}/);
+  assert.match(boardClientSource, /powerCardPermission\(payload\.cardIndex, powerCardTypeByAction\[actionType\], currentView, userId, pending\)/);
+  assert.match(boardClientSource, /executeVandeBharatMove: 'USE_VANDE_BHARAT'/);
+  assert.match(boardClientSource, /window\.openVandeBharatModal\(cardIndex, unowned\)/);
+  assert.match(originalGameHtml, /btn\.onclick = \(\) => executeVandeBharatMove\(cardIndex, sp\.id\)/);
+  assert.match(boardClientSource, /targetSpaceId = Number\(args\[1\]\)/);
 });
 
 test('configuration validator preserves each supported player count and rule option', () => {

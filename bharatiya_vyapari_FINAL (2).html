@@ -8253,7 +8253,9 @@
         }
 
         function renderPowerCardsPanel() {
-            const p = gameState.players[gameState.currentPlayerIndex];
+            const isMultiplayer = Boolean(window.__royalAuthoritativeRoomId);
+            const playerIndex = isMultiplayer ? gameState.multiplayerUserIndex : gameState.currentPlayerIndex;
+            const p = gameState.players[playerIndex];
             const container = document.getElementById('playerPowerCardsContainer');
             const badge = document.getElementById('powerCardOwnerBadge');
             if (!p || !container) return;
@@ -8267,7 +8269,16 @@
             (p.powerCards || []).forEach((cardObj, idx) => {
                 const meta = POWER_CARDS_CATALOG[cardObj.type];
                 if (!meta) return;
-                const canActivateNow = !cardObj.used && !p.isAI && meta.phaseAllowed.includes(gameState.phase);
+                const permission = isMultiplayer
+                    ? window.royalMultiplayerPowerCardPermission?.(idx, cardObj.type)
+                    : {
+                        allowed: !cardObj.used && !p.isAI && meta.phaseAllowed.includes(gameState.phase),
+                        reason: cardObj.used ? 'यह कार्ड पहले ही इस्तेमाल हो चुका है।' : 'यह कार्ड इस खेल चरण में उपलब्ध नहीं है।'
+                    };
+                const canActivateNow = !p.isAI && permission?.allowed === true;
+                const disabledReason = p.isAI
+                    ? 'AI के कार्ड सर्वर नियंत्रित करता है।'
+                    : (permission?.reason || 'यह कार्ड अभी उपलब्ध नहीं है।');
                 const isShieldActive = cardObj.type === 'RENT_SHIELD' && p.rentShieldActive;
 
                 const cardEl = document.createElement('div');
@@ -8284,6 +8295,7 @@
                                 ${isShieldActive ? '<span class="text-[9px] bg-emerald-500 text-wood-950 px-1.5 rounded font-black">सक्रिय कवच</span>' : ''}
                             </div>
                             <div class="text-[10px] text-purple-100/85 leading-snug">${meta.shortDesc}</div>
+                            ${isMultiplayer && !canActivateNow ? `<div class="text-[9px] text-amber-200/80 leading-snug mt-0.5">${disabledReason}</div>` : ''}
                         </div>
                     </div>
                     <button type="button" onclick="activatePowerCard(${idx})" ${!canActivateNow ? 'disabled' : ''}

@@ -13,7 +13,8 @@ import {
   createAiAdvanceController,
   createMatchHistoryController,
   historyControlState,
-  mapPlayerView
+  mapPlayerView,
+  powerCardPermission
 } from './board-state.mjs';
 import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, withTimeout } from './presentation-events.mjs';
 import { createManualDialogueReceiver } from './manual-dialogue.mjs';
@@ -218,6 +219,16 @@ if (roomId) {
     return currentView?.players[currentView.currentUserIndex];
   }
 
+  const powerCardTypeByAction = {
+    USE_RENT_SHIELD: 'RENT_SHIELD',
+    USE_IT_RAID: 'IT_RAID',
+    USE_VANDE_BHARAT: 'VANDE_BHARAT',
+    USE_MAGNET_TRAP: 'MAGNET_TRAP'
+  };
+
+  window.royalMultiplayerPowerCardPermission = (cardIndex, cardType) =>
+    powerCardPermission(cardIndex, cardType, currentView, userId, busy);
+
   function actionAllowed(actionType, payload = {}, pending = busy) {
     if (!canSubmitBoardAction(actionType, currentView, userId, pending)) return false;
     const player = ownPlayer();
@@ -229,7 +240,7 @@ if (roomId) {
     }
     if (actionType === 'USE_RENT_SHIELD' || actionType === 'USE_IT_RAID' ||
       actionType === 'USE_VANDE_BHARAT' || actionType === 'USE_MAGNET_TRAP') {
-      return window.royalPowerCardAllowed(payload.cardIndex, currentView.phase);
+      return powerCardPermission(payload.cardIndex, powerCardTypeByAction[actionType], currentView, userId, pending).allowed;
     }
     return true;
   }
@@ -437,9 +448,11 @@ if (roomId) {
           VANDE_BHARAT: 'USE_VANDE_BHARAT',
           MAGNET_TRAP: 'USE_MAGNET_TRAP'
         }[card?.type];
-        const allowed = Boolean(actionType && actionAllowed(actionType, { cardIndex }) &&
-          window.royalPowerCardAllowed(cardIndex, mapped.phase));
-        lockButton(button, allowed, 'This card can only be used by its owner during an allowed phase.');
+        const permission = card
+          ? powerCardPermission(cardIndex, card.type, mapped, userId, busy)
+          : { allowed: false, reason: 'यह कार्ड आपके हाथ में उपलब्ध नहीं है।' };
+        const allowed = Boolean(actionType && permission.allowed && actionAllowed(actionType, { cardIndex }));
+        lockButton(button, allowed, permission.reason || 'यह कार्ड अभी उपलब्ध नहीं है।');
         return;
       }
       const actionType = HANDLER_ACTIONS[name];
