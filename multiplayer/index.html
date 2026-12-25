@@ -1,11 +1,69 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Royal Multiplayer Lobby Preview</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#42321f,#10131d 65%);color:#f7e5bd;font:16px system-ui;padding:24px}main{width:min(100%,520px);border:1px solid #8e7144;border-radius:24px;padding:28px;background:#151923;box-shadow:0 24px 80px #0008;animation:enter .6s ease-out}h1{font-family:Georgia,serif;font-size:clamp(28px,6vw,42px);margin:12px 0}small{letter-spacing:2px;color:#d5ad68}p{color:#c7c4bc;line-height:1.5}label{display:block;margin:18px 0 6px}input,button{width:100%;font:inherit;padding:14px;border-radius:12px;border:1px solid #786340}input{background:#10131d;color:white}button{margin-top:12px;background:#e5c07c;color:#241a0c;font-weight:700;cursor:pointer}button:disabled{opacity:.5}button.secondary{background:transparent;color:#e5c07c}#status{min-height:24px;overflow-wrap:anywhere}#inviteCode{overflow-wrap:anywhere;user-select:all}li{padding:10px;border-bottom:1px solid #ffffff20}a{color:#e5c07c}@keyframes enter{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){*{animation:none!important}}
-</style><main><small>♛ ROYAL MULTIPLAYER · DEVELOPMENT PREVIEW</small><h1>भारतीय व्यापारी</h1><p>Gather your friends in a private royal chamber. Lobby only — gameplay is not connected yet.</p><section id="setup"><label for="name">Player name</label><input id="name" maxlength="40" autocomplete="nickname"><button id="create">Create private room</button><label for="code">Invitation code</label><input id="code" maxlength="32" autocomplete="off"><button class="secondary" id="join">Join room</button></section><section id="room" hidden><h2>Royal chamber</h2><p id="inviteCode"></p><button id="copy">Copy invitation link</button><h3>Players</h3><ul id="players"></ul><button class="secondary" id="back">Return to lobby</button></section><p id="status" role="status" aria-live="polite"></p><a href="../index.html">Return to original game</a></main><script type="module">
-import {createRoom,joinRoom,readRoom} from './client.js';
+</style><main><small>♛ ROYAL MULTIPLAYER · DEVELOPMENT PREVIEW</small><h1>भारतीय व्यापारी</h1><p>Create a private room, ready both players, and the existing 3D board opens when the host starts the match.</p><section id="setup"><label for="name">Player name</label><input id="name" maxlength="40" autocomplete="nickname"><button id="create">Create private room</button><label for="code">Invitation code</label><input id="code" maxlength="32" autocomplete="off"><button class="secondary" id="join">Join room</button></section><section id="room" hidden><h2>Royal chamber</h2><p id="inviteCode"></p><button id="copy">Copy invitation link</button><h3>Players</h3><ul id="players"></ul><section id="hostConfig" hidden><h3>Host configuration</h3><label for="playerCount">Players</label><input id="playerCount" type="number" min="2" max="8" value="2"><label for="startingCash">Starting cash</label><select id="startingCash"><option value="15000">₹15,000</option><option value="25000">₹25,000</option><option value="40000">₹40,000</option></select><button id="saveConfig" type="button">Save host configuration</button></section><button id="ready">Ready</button><button id="start" hidden>Start match</button><button class="secondary" id="back">Leave room</button></section><p id="status" role="status" aria-live="polite"></p><a href="../index.html">Return to original game</a></main><script type="module">
+import {createRoom,joinRoom,readRoom,setReady,setRoomConfig,leaveRoom,heartbeat,startMatch,subscribeToRoom} from './client.js';
 const el=id=>document.getElementById(id);
-let current=null,timer=null,busy=false;
+let current=null,timer=null,heartbeatTimer=null,busy=false,unsubscribe=null,selfReady=false,persistentError='',launchedRoom=null;
 const invite=new URL(location.href).searchParams.get('room');if(invite)el('code').value=invite;
-async function refresh(){const id=current;if(!id)return;try{const r=await readRoom(id);if(current!==id)return;el('inviteCode').textContent=r.code;el('players').replaceChildren(...r.members.map(m=>{const li=document.createElement('li');li.textContent=m.display_name+(m.user_id===r.host_id?' · Host':'');return li}));el('status').textContent='Room connected · roster refreshed';}catch(e){if(current===id)el('status').textContent='Connection interrupted: '+e.message;}}
-async function enter(join){if(busy)return;const name=el('name').value.trim();if(!name){el('status').textContent='Enter your player name.';return;}const code=el('code').value.trim();if(join&&!/^[a-f0-9]{32}$/i.test(code)){el('status').textContent='Enter a valid invitation code.';return;}busy=true;el('create').disabled=el('join').disabled=true;el('status').textContent='Connecting…';try{current=join?await joinRoom(code,name):await createRoom(name);el('setup').hidden=true;el('room').hidden=false;await refresh();timer=setInterval(refresh,5000);}catch(e){el('status').textContent=e.message||'Connection failed';}finally{busy=false;el('create').disabled=el('join').disabled=false;}}
-el('create').onclick=()=>enter(false);el('join').onclick=()=>enter(true);el('back').onclick=()=>{clearInterval(timer);current=null;el('room').hidden=true;el('setup').hidden=false;el('status').textContent='Returned to lobby (membership retained).';};el('copy').onclick=async()=>{try{const url=new URL(location.href);url.searchParams.set('room',el('inviteCode').textContent);await navigator.clipboard.writeText(url.href);el('status').textContent='Invitation copied.';}catch{el('status').textContent='Copy the invitation code manually.';}};
+function status(message,error=false){
+ if(error)persistentError=message;
+ else persistentError='';
+ el('status').textContent=persistentError||message;
+}
+function launchBoard(roomId){
+ if(launchedRoom===roomId)return;
+ launchedRoom=roomId;
+ const board=new URL('../bharatiya_vyapari_FINAL%20(2).html',location.href);
+ board.searchParams.set('multiplayerRoom',roomId);
+ location.assign(board.href);
+}
+async function refresh(){
+ const id=current;if(!id)return;
+ try{
+  const r=await readRoom(id);if(current!==id)return;
+  if(r.status==='IN_MATCH'||r.status==='FINISHED'){launchBoard(id);return;}
+  el('inviteCode').textContent=r.code;
+  const host=r.host_id===r.currentUserId;
+  const ownMember=r.members.find(m=>m.user_id===r.currentUserId);
+  selfReady=Boolean(ownMember&&ownMember.ready);
+  el('hostConfig').hidden=!host||r.status!=='LOBBY';
+  el('ready').hidden=r.status!=='LOBBY';
+  el('ready').textContent=selfReady?'Cancel ready':'Ready';
+  const requiredHumans=r.config.playerCount-(r.config.aiSeats||[]).length;
+  const readyToStart=r.status==='LOBBY'&&r.members.length===requiredHumans&&r.members.every(m=>m.ready);
+  el('start').hidden=!host||r.status!=='LOBBY';
+  el('start').disabled=!readyToStart;
+  el('players').replaceChildren(...r.members.map(m=>{
+   const li=document.createElement('li');
+   const connected=m.connected&&Date.now()-Date.parse(m.last_seen_at)<45000;
+   li.textContent=m.display_name+(m.user_id===r.host_id?' · Host':'')+(m.ready?' · Ready':' · Not ready')+(connected?'':' · Disconnected');
+   return li;
+  }));
+  if(!persistentError)el('status').textContent='Room connected · roster refreshed';
+ }catch(e){if(current===id)status('Connection interrupted: '+e.message,true);}
+}
+async function enter(join){
+ if(busy)return;
+ const name=el('name').value.trim();
+ if(!name){status('Enter your player name.',true);return;}
+ const code=el('code').value.trim();
+ if(join&&!/^[a-f0-9]{32}$/i.test(code)){status('Enter a valid invitation code.',true);return;}
+ busy=true;el('create').disabled=el('join').disabled=true;status('Connecting…');
+ try{
+  current=join?await joinRoom(code,name):await createRoom(name);
+  el('setup').hidden=true;el('room').hidden=false;
+  await refresh();
+  unsubscribe=subscribeToRoom(current,()=>refresh());
+  timer=setInterval(refresh,15000);
+  heartbeatTimer=setInterval(()=>heartbeat(current).catch(e=>{if(current)status('Connection interrupted: '+e.message,true);}),20000);
+ }catch(e){status(e.message||'Connection failed',true);}
+ finally{busy=false;el('create').disabled=el('join').disabled=false;}
+}
+el('create').onclick=()=>enter(false);
+el('join').onclick=()=>enter(true);
+el('ready').onclick=async()=>{if(!current)return;try{selfReady=!selfReady;await setReady(current,selfReady);el('ready').textContent=selfReady?'Cancel ready':'Ready';status('Ready state updated.');await refresh();}catch(e){status(e.message||'Ready update failed',true);}};
+el('saveConfig').onclick=async()=>{if(!current)return;const count=Number(el('playerCount').value);if(!Number.isInteger(count)||count<2||count>8){status('Player count must be between 2 and 8.',true);return;}try{await setRoomConfig(current,{playerCount:count,startingCash:Number(el('startingCash').value),jailRentAllowed:true,progressiveElimination:true,aiSeats:[]});status('Host configuration saved.');await refresh();}catch(e){status(e.message||'Configuration failed',true);}};
+el('start').onclick=async()=>{if(!current||el('start').disabled)return;el('start').disabled=true;status('Starting match…');try{await startMatch(current);launchBoard(current);}catch(e){status(e.message||'Match start failed',true);}};
+el('back').onclick=async()=>{clearInterval(timer);clearInterval(heartbeatTimer);if(unsubscribe)unsubscribe();let leaveFailed=false;if(current)try{await leaveRoom(current);}catch(e){status(e.message||'Leave failed',true);leaveFailed=true;}current=null;el('room').hidden=true;el('setup').hidden=false;if(!leaveFailed)status('Returned to lobby.');};
+el('copy').onclick=async()=>{try{const url=new URL(location.href);url.searchParams.set('room',el('inviteCode').textContent);await navigator.clipboard.writeText(url.href);status('Invitation copied.');}catch{status('Copy the invitation code manually.',true);}};
 </script></html>

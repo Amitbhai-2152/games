@@ -3781,6 +3781,11 @@
         .board-token.hopping {
             animation: tokenHop3D 0.24s ease-in-out;
         }
+        button.royal-multiplayer-disabled {
+            opacity: 0.48 !important;
+            filter: saturate(0.55);
+            cursor: not-allowed !important;
+        }
         @keyframes tokenHop3D {
             0%   { transform: translateY(0) scale(1); }
             50%  { transform: translateY(-14px) scale(1.42); box-shadow: 0 14px 14px rgba(0,0,0,0.65); }
@@ -5887,6 +5892,11 @@
             // Never intercept text entry or native controls; board tiles are keyboard controls too.
             if (tag === 'input' || tag === 'select' || tag === 'textarea' || target?.isContentEditable ||
                 (target?.closest && target.closest('button, a, [role="button"], [contenteditable="true"]'))) return;
+            if (window.__royalMultiplayerActive && ['t', 'T'].includes(e.key)) {
+                e.preventDefault();
+                window.royalMultiplayerUnsupported('Player trading');
+                return;
+            }
 
             const anyModalOpen = [
                 'setupModal', 'deedModal', 'auctionModal', 'tradeModal', 'tradeResponseModal',
@@ -6816,6 +6826,10 @@
             populateLuckFortuneModalTables();
             renderSetupModalUI();
             buildBoardDOM();
+            if (new URLSearchParams(location.search).has('multiplayerRoom')) {
+                document.getElementById('setupModal').classList.add('hidden');
+                return;
+            }
             initializeGamePersistence();
         };
 
@@ -7178,7 +7192,7 @@
             const jpCenter = document.getElementById('centerJackpotAmount');
             if (jpHeader) jpHeader.textContent = formatRupee(gameState.jackpotPot);
             if (jpCenter) jpCenter.textContent = formatRupee(gameState.jackpotPot);
-            queueGameSave();
+            if (!window.__royalMultiplayerActive) queueGameSave();
         }
 
         function renderRbiEliminationTracker() {
@@ -9039,6 +9053,10 @@
         }
 
         function handleRollDice() {
+            if (window.__royalMultiplayerActive) {
+                window.royalMultiplayerRequest('ROLL_DICE');
+                return;
+            }
             if (gameState.phase !== 'PRE_ROLL') return;
             const p = gameState.players[gameState.currentPlayerIndex];
             if (!p || p.bankrupt) return;
@@ -9388,6 +9406,10 @@
         }
 
         function handleBuyProperty() {
+            if (window.__royalMultiplayerActive) {
+                window.royalMultiplayerRequest('BUY_PROPERTY');
+                return;
+            }
             const p = gameState.players[gameState.currentPlayerIndex];
             const space = BOARD_SPACES[p.position];
             if (!space || gameState.ownership[space.id] || p.cash < space.price) return;
@@ -9421,6 +9443,10 @@
            सीलबंद मल्टी-प्लेयर नीलामी इंजन (TRANSPARENT SEALED AUCTION)
            ============================================================== */
         function handlePassProperty() {
+            if (window.__royalMultiplayerActive) {
+                window.royalMultiplayerUnsupported('Sealed auction');
+                return;
+            }
             const p=gameState.players[gameState.currentPlayerIndex];
             const space=BOARD_SPACES[p.position];
             closeDeedModal();
@@ -10731,6 +10757,10 @@
         }
 
         function handleEndTurn() {
+            if (window.__royalMultiplayerActive) {
+                window.royalMultiplayerRequest('END_TURN');
+                return;
+            }
             if (checkWinCondition()) return;
             gameState.doublesStreak = 0;
 
@@ -11545,6 +11575,141 @@
         }
         function closeRulesModal() {
             document.getElementById('rulesModal').classList.add('hidden');
+        }
+
+        let royalMultiplayerBoardInitialized = false;
+        let multiplayerMovementCleanup = null;
+        window.royalStartMultiplayerBoard = function (state) {
+            if (multiplayerMovementCleanup) multiplayerMovementCleanup();
+            if (!royalMultiplayerBoardInitialized) {
+                setupConfig.playerCount = state.players.length;
+                setupConfig.startingCash = state.config.startingCash;
+                setupConfig.jailRentAllowed = state.config.jailRentAllowed;
+                setupConfig.progressiveElimination = state.config.progressiveElimination;
+                setupConfig.slots = state.players.map((player, index) => ({
+                    ...setupConfig.slots[index],
+                    name: player.name,
+                    isAI: false
+                }));
+                royalMultiplayerBoardInitialized = true;
+            }
+
+            gameState.started = true;
+            gameState.round = state.round;
+            gameState.currentPlayerIndex = state.currentPlayerIndex;
+            gameState.phase = state.phase;
+            gameState.lastDice = state.lastDice;
+            gameState.doublesStreak = state.doublesStreak;
+            gameState.players = state.players;
+            gameState.ownership = state.ownership;
+            gameState.jackpotPot = state.jackpotPot;
+            gameState.activeWorldEvent = WORLD_EVENTS_POOL.find(event => event.id === state.activeWorldEventId) || null;
+            gameState.inflationMultiplier = state.inflationMultiplier;
+            gameState.pendingBonusTurn = state.pendingBonusTurn;
+            gameState.pendingDebt = state.pendingDebt;
+            gameState.auction = state.auction;
+            gameState.pendingTradeOffer = null;
+            gameState.rngMode = 'Server-authoritative secure RNG';
+            gameState.activeTimers = [];
+            gameState.actionLog = [];
+            gameState.finalShowdownAnnounced = state.players.filter(player => !player.bankrupt).length === 2;
+            gameState.lastEventRoundTriggered = state.round;
+            const actionLog = document.getElementById('actionLogContainer');
+            if (actionLog) actionLog.replaceChildren();
+            gameState.rollAuditLog = state.rollAuditLog.map(entry => ({
+                ...entry,
+                rollNum: entry.id,
+                playerName: state.players.find(player => player.serverId === entry.playerId)?.name || 'खिलाड़ी',
+                time: ''
+            }));
+            gameState.diceSumCounts = { 2:0, 3:0, 4:0, 5:0, 6:0, 7:0, 8:0, 9:0, 10:0, 11:0, 12:0 };
+            gameState.rollAuditLog.forEach(entry => {
+                gameState.diceSumCounts[entry.sum] = (gameState.diceSumCounts[entry.sum] || 0) + 1;
+            });
+            gameState.ledger = state.ledger.map(entry => ({
+                ...entry,
+                playerId: state.players.findIndex(player => player.serverId === entry.playerId),
+                playerName: state.players.find(player => player.serverId === entry.playerId)?.name || 'खिलाड़ी',
+                playerColor: state.players.find(player => player.serverId === entry.playerId)?.color || '#FACC15',
+                beforeBal: entry.before,
+                afterBal: entry.after,
+                counterparty: entry.counterparty || 'बैंक'
+            }));
+            gameState.selectedSpaceId = state.players[state.currentPlayerIndex].position;
+            renderAll();
+            selectSpace(gameState.selectedSpaceId);
+        };
+
+        window.royalBoardSpace = function (spaceId) {
+            return BOARD_SPACES[spaceId];
+        };
+        window.royalBeginMultiplayerRoll = function () {
+            sfxDiceRoll();
+            document.getElementById('die1')?.classList.add('die-rolling');
+            document.getElementById('die2')?.classList.add('die-rolling');
+        };
+        window.royalFinishMultiplayerRoll = function (dice, revision) {
+            document.getElementById('die1')?.classList.remove('die-rolling');
+            document.getElementById('die2')?.classList.remove('die-rolling');
+            updateDieDOM('die1', dice[0]);
+            updateDieDOM('die2', dice[1]);
+            document.getElementById('diceResultText').textContent =
+                `Server dice: ${dice[0]} + ${dice[1]} = ${dice[0] + dice[1]} · revision ${revision}`;
+        };
+        window.royalAnimateMultiplayerMovement = async function (playerIndex, from, steps) {
+            if (!steps || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+            const player = gameState.players[playerIndex];
+            const landedToken = document.getElementById(`token_player_${playerIndex}`);
+            const startBox = document.getElementById(`tokens_${from}`);
+            if (!player || !landedToken || !startBox) return;
+
+            let cancelled = false;
+            const clone = landedToken.cloneNode(true);
+            clone.id = 'royalMultiplayerMovingToken';
+            clone.setAttribute('aria-hidden', 'true');
+            const originalVisibility = landedToken.style.visibility;
+            landedToken.style.visibility = 'hidden';
+            const cleanup = () => {
+                if (cancelled) return;
+                cancelled = true;
+                clone.remove();
+                landedToken.style.visibility = originalVisibility;
+                if (multiplayerMovementCleanup === cleanup) multiplayerMovementCleanup = null;
+            };
+            multiplayerMovementCleanup = cleanup;
+            startBox.appendChild(clone);
+
+            try {
+                let position = from;
+                for (let step = 0; step < steps; step += 1) {
+                    position = (position + 1) % BOARD_SPACES.length;
+                    const nextBox = document.getElementById(`tokens_${position}`);
+                    if (!nextBox) break;
+                    nextBox.appendChild(clone);
+                    clone.classList.remove('hopping');
+                    void clone.offsetWidth;
+                    clone.classList.add('hopping');
+                    sfxStep();
+                    await new Promise(resolve => setTimeout(resolve, 175));
+                    if (cancelled) return;
+                }
+            } finally {
+                cleanup();
+            }
+        };
+        if (new URLSearchParams(location.search).has('multiplayerRoom')) {
+            import('./multiplayer/board.js').catch(error => {
+                const notice = document.createElement('div');
+                notice.setAttribute('role', 'alert');
+                notice.textContent = `Multiplayer interface failed to load: ${error.message}`;
+                Object.assign(notice.style, {
+                    position: 'fixed', zIndex: '10000', top: '12px', left: '50%',
+                    transform: 'translateX(-50%)', padding: '10px 14px',
+                    background: '#111827', color: '#fecdd3', border: '1px solid #fb7185',
+                    borderRadius: '12px', font: '600 14px system-ui'
+                });
+                document.body.append(notice);
+            });
         }
     </script>
 </body>

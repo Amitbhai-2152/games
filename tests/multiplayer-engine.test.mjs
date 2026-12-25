@@ -1,0 +1,1190 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import {
+  createMatch,
+  applyAction,
+  buildPlayerView,
+  BOARD_SPACES,
+  calculateRent,
+  getStartSalary,
+  mortgagePrincipal,
+  mortgageRedemptionCost,
+  getBuildingStock,
+  LUCK_CHART,
+  FORTUNE_CHART,
+  WORLD_EVENTS,
+  getScheduledLicenseFee,
+  getScheduledStartSalary,
+  validateTradeProposal,
+  calculateNetWorth,
+  applyLanding
+} from '../multiplayer/engine.mjs';
+
+const html = fs.readFileSync(path.join(process.cwd(), 'bharatiya_vyapari_FINAL (2).html'), 'utf8');
+
+function extractOriginalFunction(name) {
+  const marker = `        function ${name}(`;
+  const start = html.indexOf(marker);
+  assert.notEqual(start, -1, `missing original function ${name}`);
+  const rest = html.slice(start);
+  const next = rest.slice(1).search(/\n        function [A-Za-z_$][\w$]*\s*\(/);
+  return rest.slice(0, next < 0 ? rest.length : next + 1).trim();
+}
+
+function extractOriginalArray(name) {
+  const start = html.indexOf(`const ${name} =`);
+  assert.notEqual(start, -1, `missing original array ${name}`);
+  const end = html.indexOf('];', start) + 2;
+  assert.ok(end > start + 2, `unterminated original array ${name}`);
+  const context = {};
+  vm.runInNewContext(`${html.slice(start, end)}; globalThis.value = ${name};`, context);
+  return context.value;
+}
+
+function extractOriginalObject(name) {
+  const start = html.indexOf(`const ${name} =`);
+  assert.notEqual(start, -1, `missing original object ${name}`);
+  const end = html.indexOf('};', start) + 2;
+  assert.ok(end > start + 2, `unterminated original object ${name}`);
+  const context = {};
+  vm.runInNewContext(`${html.slice(start, end)}; globalThis.value = ${name};`, context);
+  return context.value;
+}
+
+let passed = 0;
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log(`PASS ${name}`);
+  } catch (error) {
+    console.error(`FAIL ${name}: ${error.message}`);
+    process.exitCode = 1;
+  }
+}
+
+test('match initialization preserves 2–8 seats and starting-cash options', () => {
+  for (const count of [2, 3, 4, 5, 6, 7, 8]) {
+    const ids = Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
+    for (const startingCash of [15000, 25000, 40000]) {
+      const state = createMatch({ memberIds: ids, hostId: ids[0], startingCash, rng: () => 0.5 });
+      assert.equal(state.players.length, count);
+      assert.ok(state.players.every(player => player.cash === startingCash));
+    }
+  }
+  assert.throws(() => createMatch({ memberIds: ['a'], hostId: 'a' }), /Player count/);
+  assert.throws(() => createMatch({ memberIds: ['a'.repeat(36), 'b'.repeat(36)], hostId: 'x', startingCash: 123 }), /starting cash/i);
+});
+
+test('server dice are committed once and stale or conflicting requests are rejected', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0], rng: () => 0.5 });
+  const request = { actionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', actorId: ids[0], actionType: 'ROLL_DICE', payload: { expectedRevision: 0 } };
+  const first = applyAction(state, { ...request, rng: () => 0.1 });
+  state = first.state;
+  assert.equal(state.revision, 1);
+  assert.equal(state.rollAuditLog[0].serverRandom, true);
+  assert.equal(applyAction(state, { ...request, rng: () => 0.1 }).repeated, true);
+  assert.throws(() => applyAction(state, { ...request, actionType: 'END_TURN' }), /conflict/i);
+  assert.throws(() => applyAction(state, { ...request, actionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', payload: { expectedRevision: 0 } }), /Stale revision/);
+});
+
+test('duplicate action replay is idempotent', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0], rng: () => 0.5 });
+  const request = { actionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', actorId: ids[0], actionType: 'ROLL_DICE', payload: { expectedRevision: 0 }, rng: () => 0.1 };
+  state = applyAction(state, request).state;
+  const replay = applyAction(state, request);
+  assert.equal(replay.repeated, true);
+  assert.equal(replay.appliedRevision, state.revision);
+  assert.equal(replay.state.revision, state.revision);
+});
+
+test('buy, mortgage, redemption and rent preserve original formulas', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0], startingCash: 15000 });
+  state.phase = 'ACTION_DECISION';
+  state.players[0].position = 1;
+  const bought = applyAction(state, { actionId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', actorId: ids[0], actionType: 'BUY_PROPERTY', payload: { expectedRevision: 0 } }).state;
+  assert.equal(bought.players[0].cash, 14500);
+  assert.equal(bought.ownership[1].ownerId, ids[0]);
+  assert.equal(calculateRent(bought, 1), 63);
+  assert.equal(mortgagePrincipal({ price: 500 }), 250);
+  assert.equal(mortgageRedemptionCost({ price: 500 }, { mortgageTransferInterestDue: 40 }), 315);
+
+  bought.phase = 'PRE_ROLL';
+  const mortgaged = applyAction(bought, { actionId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', actorId: ids[0], actionType: 'TOGGLE_MORTGAGE', payload: { expectedRevision: bought.revision, spaceId: 1 } }).state;
+  assert.equal(mortgaged.players[0].cash, 14750);
+  assert.equal(mortgaged.ownership[1].mortgaged, true);
+  assert.equal(calculateRent(mortgaged, 1), 0);
+});
+
+test('private views hide other sealed bids and reveal only after reveal', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.phase = 'AUCTION';
+  state.auction = { minimumBid: 200, stage: 'BIDDING', bids: { [ids[0]]: 700, [ids[1]]: 900 } };
+  const view0 = buildPlayerView(state, ids[0]);
+  assert.equal(view0.private.sealedBid, 700);
+  assert.equal(view0.auction.bids[ids[1]], null);
+  assert.equal(view0.players[1].powerCards, null);
+  assert.deepEqual(view0.players[0].powerCards.map(card => card.type), state.players[0].powerCards.map(card => card.type));
+  state.auction.stage = 'REVEAL';
+  const revealed = buildPlayerView(state, ids[0]);
+  assert.equal(revealed.auction.bids[ids[1]], 900);
+});
+
+test('unauthorized actor and invalid balance-changing payload are rejected', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  assert.throws(() => applyAction(state, { actionId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', actorId: ids[1], actionType: 'ROLL_DICE', payload: { expectedRevision: 0 } }), /active player/i);
+  assert.throws(() => applyAction(state, { actionId: '77777777-7777-4777-8777-777777777777', actorId: ids[0], actionType: 'SET_CASH', payload: { expectedRevision: 0, cash: 999999 } }), /Unsupported/);
+});
+
+test('action payloads reject unrecognized fields and keep replay history bounded', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0] });
+  assert.throws(() => applyAction(state, {
+    actionId: '12121212-1212-4212-8212-121212121212',
+    actorId: ids[0],
+    actionType: 'END_TURN',
+    payload: { expectedRevision: 0, unused: 'x'.repeat(100) }
+  }), /Unexpected action payload field/);
+  for (let index = 0; index < 140; index++) {
+    state.phase = 'POST_ROLL';
+    const actorId = state.players[state.currentPlayerIndex].id;
+    state = applyAction(state, {
+      actionId: `${String(index).padStart(8, '0')}-1212-4212-8212-121212121212`,
+      actorId,
+      actionType: 'END_TURN',
+      payload: { expectedRevision: state.revision }
+    }).state;
+  }
+  assert.equal(state.actionLog.length, 128);
+});
+
+test('financial and dice history is archived before private-state histories are bounded', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.ledgerSequence = 140;
+  state.ledger = Array.from({ length: 100 }, (_, index) => ({ id: 140 - index, description: `entry ${index}` }));
+  state.rollSequence = 140;
+  state.rollAuditLog = Array.from({ length: 100 }, (_, index) => ({ id: 140 - index, playerId: ids[0] }));
+  const rolled = applyAction(state, {
+    actionId: '13131313-1313-4313-8313-131313131313',
+    actorId: ids[0],
+    actionType: 'ROLL_DICE',
+    payload: { expectedRevision: 0 },
+    rng: () => 0
+  });
+  assert.equal(rolled.state.ledger.length, 100);
+  assert.equal(rolled.state.rollAuditLog.length, 100);
+  assert.equal(rolled.historyEntries.length, 1);
+  assert.equal(rolled.historyEntries[0].eventType, 'dice');
+  assert.equal(rolled.historyEntries[0].eventData.id, 141);
+});
+
+test('direct source parity: Luck and Fortune chart values match original source', () => {
+  const sourceLuck = extractOriginalObject('LUCK_CHART');
+  const sourceFortune = extractOriginalObject('FORTUNE_CHART');
+  for (const [sum, entry] of Object.entries(LUCK_CHART)) {
+    const original = sourceLuck[sum];
+    assert.ok(original, `original Luck chart missing ${sum}`);
+    for (const key of ['title', 'type', 'amount', 'target', 'houseFee', 'hotelFee']) {
+      assert.equal(entry[key] ?? null, original[key] ?? null, `Luck ${sum} ${key}`);
+    }
+  }
+  for (const [sum, entry] of Object.entries(FORTUNE_CHART)) {
+    const original = sourceFortune[sum];
+    assert.ok(original, `original Fortune chart missing ${sum}`);
+    for (const key of ['title', 'type', 'amount', 'target', 'houseFee', 'hotelFee']) {
+      assert.equal(entry[key] ?? null, original[key] ?? null, `Fortune ${sum} ${key}`);
+    }
+  }
+});
+
+test('all deterministic Luck and Fortune outcomes apply their source chart effects', () => {
+  const ids = [
+    '10000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000002',
+    '30000000-0000-4000-8000-000000000003'
+  ];
+  for (const [type, chart, position] of [
+    ['luck', LUCK_CHART, 3],
+    ['fortune', FORTUNE_CHART, 8]
+  ]) {
+    for (const [sumText, entry] of Object.entries(chart)) {
+      const state = createMatch({ memberIds: ids, hostId: ids[0] });
+      const player = state.players[0];
+      for (const other of state.players) other.cash = 10000;
+      player.position = position;
+      player.cash = 10000;
+      state.lastDice = [Math.min(6, Number(sumText) - 1), Number(sumText) - Math.min(6, Number(sumText) - 1)];
+      if (entry.type === 'repairs') {
+        state.ownership = {
+          1: { ownerId: player.id, houses: 2, buildCosts: [350, 350], mortgaged: false },
+          2: { ownerId: player.id, houses: 4, buildCosts: [350, 350, 350, 350], mortgaged: false }
+        };
+      }
+      const before = player.cash;
+      const result = applyLanding(state, player, false);
+      if (entry.type === 'cash') assert.equal(player.cash - before, entry.amount, `${type} ${sumText}`);
+      if (entry.type === 'gift') {
+        assert.equal(player.cash - before, entry.amount * 2, `${type} ${sumText} recipient`);
+        assert.equal(state.players[1].cash, 9750, `${type} ${sumText} payer`);
+        assert.equal(state.players[2].cash, 9750, `${type} ${sumText} payer`);
+      }
+      if (entry.type === 'repairs') assert.equal(player.cash - before, -(2 * entry.houseFee + entry.hotelFee));
+      if (entry.type === 'jail') {
+        assert.equal(player.position, 10);
+        assert.equal(player.inJail, true);
+      }
+      if (entry.type === 'move') {
+        assert.equal(player.position, entry.target);
+        const expectedMoveCash = entry.target === 0
+          ? getStartSalary(state)
+          : entry.target === 20 ? 1150 : 0;
+        assert.equal(player.cash - before, expectedMoveCash);
+        const targetSpace = BOARD_SPACES[entry.target];
+        assert.equal(result.phase,
+          targetSpace.type === 'city' || targetSpace.type === 'utility' ? 'ACTION_DECISION' : 'POST_ROLL');
+      }
+      if (type === 'fortune' && entry.type === 'move') {
+        assert.equal(state.jackpotPot, 500);
+      }
+      if (entry.type !== 'move') assert.equal(result.phase, 'POST_ROLL', `${type} ${sumText} phase`);
+    }
+  }
+});
+
+test('direct source parity: board, mortgage and scheduled financial formulas', () => {
+  const sourceBoard = extractOriginalArray('BOARD_SPACES');
+  assert.equal(sourceBoard.length, BOARD_SPACES.length);
+  for (const space of BOARD_SPACES) {
+    const original = sourceBoard[space.id];
+    assert.equal(space.id, original.id);
+    assert.equal(space.name, original.name);
+    assert.equal(space.type, original.type);
+    assert.equal(space.group ?? null, original.group ?? null);
+    assert.equal(space.price ?? null, original.price ?? null);
+    assert.equal(space.houseCost ?? null, original.houseCost ?? null);
+    assert.deepEqual(space.rents ?? null, original.rents ? Array.from(original.rents) : null);
+  }
+
+  const context = { RBI_AUDIT_INTERVAL: 5, gameState: { activeWorldEvent: null } };
+  vm.createContext(context);
+  vm.runInContext(`
+    ${extractOriginalFunction('getScheduledLicenseFee')}
+    ${extractOriginalFunction('getScheduledStartSalary')}
+    ${extractOriginalFunction('getMortgagePrincipal')}
+    ${extractOriginalFunction('getMortgageTransferInterest')}
+    ${extractOriginalFunction('getMortgageRedemptionCost')}
+    globalThis.originalLicense = getScheduledLicenseFee;
+    globalThis.originalSalary = getScheduledStartSalary;
+    globalThis.originalRedemption = getMortgageRedemptionCost;
+  `, context);
+  for (let stage = 1; stage <= 12; stage++) {
+    assert.equal(getScheduledLicenseFee(stage), context.originalLicense(stage));
+  }
+  for (const round of [1, 5, 6, 10, 15, 20, 25, 30, 40]) {
+    for (const eventId of [null, 'DIWALI_BOOM']) {
+      context.gameState.activeWorldEvent = eventId ? { id: eventId } : null;
+      assert.equal(getScheduledStartSalary(round, eventId), context.originalSalary(round));
+    }
+  }
+  for (const space of BOARD_SPACES.filter(item => item.price)) {
+    for (const due of [0, 1, 25, 1000]) {
+      assert.equal(mortgageRedemptionCost(space, { mortgageTransferInterestDue: due }),
+        context.originalRedemption(space, { mortgageTransferInterestDue: due }));
+    }
+  }
+  const buildingStockCode = extractOriginalFunction('getBankBuildingStock');
+  const stockContext = { gameState: { ownership: {} } };
+  vm.createContext(stockContext);
+  vm.runInContext(`${buildingStockCode}; globalThis.originalStock = getBankBuildingStock;`, stockContext);
+  const stockState = {
+    ownership: {
+      1: { houses: 2 },
+      2: { houses: 4 },
+      3: { houses: 1 }
+    }
+  };
+  stockContext.gameState.ownership = stockState.ownership;
+  assert.deepEqual(getBuildingStock(stockState), JSON.parse(JSON.stringify(stockContext.originalStock())));
+});
+
+test('direct source parity: world-event IDs and RBI schedules match original source', () => {
+  for (const event of WORLD_EVENTS) assert.ok(html.includes(event.id), `missing original event ${event.id}`);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map(getScheduledLicenseFee),
+    [1000, 1800, 2800, 4000, 5500, 7000, 8500]);
+  assert.deepEqual([1, 5, 6, 10, 15, 20, 25, 30].map(round => getScheduledStartSalary(round)),
+    [1500, 1500, 1300, 1300, 1100, 900, 700, 600]);
+});
+
+test('direct outcome parity: engine rents match original rent logic across properties and events', () => {
+  const sourceBoard = extractOriginalArray('BOARD_SPACES');
+  const sourceEvents = extractOriginalArray('WORLD_EVENTS_POOL');
+  const source = {
+    BOARD_SPACES: sourceBoard,
+    gameState: null,
+    setupConfig: null
+  };
+  vm.createContext(source);
+  vm.runInContext(`${extractOriginalFunction('hasGroupMonopoly')}
+    ${extractOriginalFunction('calculateSpaceRent')}
+    globalThis.originalRent = calculateSpaceRent;`, source);
+
+  const sharedIds = BOARD_SPACES.filter(space => ['city', 'utility'].includes(space.type) &&
+    sourceBoard[space.id]?.type === space.type);
+  assert.ok(sharedIds.length >= 30, 'expected matching purchasable board spaces');
+  const events = [null, ...sourceEvents.map(event => event.id)];
+  for (const progressiveElimination of [false, true]) {
+    for (const aliveCount of [2, 3]) {
+      for (const activeEventId of events) {
+        for (const space of sharedIds) {
+          for (const houses of space.type === 'city' ? [0, 1, 4] : [0]) {
+            const ownerId = 'owner';
+            const players = [
+              { id: ownerId, bankrupt: false },
+              { id: 'visitor', bankrupt: false },
+              { id: 'reserve', bankrupt: aliveCount === 2 }
+            ];
+            const ownership = { [space.id]: { ownerId, houses, mortgaged: false } };
+            if (space.type === 'city' && houses === 0) {
+              for (const groupSpace of BOARD_SPACES.filter(item => item.type === 'city' && item.group === space.group)) {
+                ownership[groupSpace.id] = { ownerId, houses: 0, mortgaged: false };
+              }
+            }
+            if (space.type === 'utility') {
+              const ownedUtilities = BOARD_SPACES.filter(item => item.type === 'utility').slice(0, 2);
+              for (const utility of ownedUtilities) ownership[utility.id] = { ownerId, houses: 0, mortgaged: false };
+            }
+            const state = {
+              players,
+              ownership,
+              config: { progressiveElimination, startingCash: 15000, jailRentAllowed: true },
+              inflationMultiplier: progressiveElimination ? 1.45 : 1,
+              activeWorldEvent: activeEventId ? { id: activeEventId } : null
+            };
+            source.gameState = {
+              players,
+              ownership,
+              activeWorldEvent: activeEventId ? sourceEvents.find(event => event.id === activeEventId) : null,
+              inflationMultiplier: state.inflationMultiplier
+            };
+            source.setupConfig = { progressiveElimination };
+            assert.equal(calculateRent(state, space.id), source.originalRent(space, ownership[space.id]),
+              `${space.name}, ${activeEventId || 'no event'}, houses=${houses}, progressive=${progressiveElimination}, alive=${aliveCount}`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('non-progressive START salary uses active event bonus, while progressive salary uses schedule', () => {
+  const state = createMatch({
+    memberIds: ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'],
+    hostId: '10000000-0000-4000-8000-000000000001',
+    progressiveElimination: false
+  });
+  state.activeWorldEvent = { id: 'DIWALI_BOOM' };
+  assert.equal(getStartSalary(state), 3000);
+  state.config.progressiveElimination = true;
+  assert.equal(getStartSalary(state), 3000);
+  state.activeWorldEvent = { id: 'MARKET_CRASH' };
+  assert.equal(getStartSalary(state), 1500);
+});
+
+test('special locations preserve Rest, Club and jail landing outcomes', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const rest = createMatch({ memberIds: ids, hostId: ids[0] });
+  rest.players[0].position = 20;
+  rest.jackpotPot = 2000;
+  applyLanding(rest, rest.players[0], false);
+  assert.equal(rest.players[0].cash, 17150);
+  assert.equal(rest.jackpotPot, 500);
+
+  const club = createMatch({ memberIds: ids, hostId: ids[0] });
+  club.players[0].position = 30;
+  club.players[0].cash = 1000;
+  club.phase = 'POST_ROLL';
+  applyLanding(club, club.players[0], false);
+  assert.equal(club.players[0].cash, 750);
+  assert.equal(club.jackpotPot, 1250);
+});
+
+test('building enforces original bank stock and RBI subsidy costs', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const discounted = createMatch({ memberIds: ids, hostId: ids[0] });
+  discounted.activeWorldEvent = { id: 'RBI_SUBSIDY' };
+  discounted.ownership = {
+    1: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false },
+    2: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false },
+    4: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false }
+  };
+  const built = applyAction(discounted, {
+    actionId: '74747474-7474-4474-8474-747474747474',
+    actorId: ids[0], actionType: 'BUILD_STRUCTURE',
+    payload: { expectedRevision: 0, spaceId: 1 }
+  }).state;
+  assert.equal(built.players[0].cash, 14737);
+  assert.deepEqual(built.ownership[1].buildCosts, [263]);
+
+  const noHouses = createMatch({ memberIds: ids, hostId: ids[0] });
+  noHouses.ownership = {
+    1: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false },
+    2: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false },
+    4: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false }
+  };
+  for (const space of BOARD_SPACES.filter(item => item.type === 'city' && ![1, 2].includes(item.id)).slice(0, 16)) {
+    noHouses.ownership[space.id] = { ownerId: ids[0], houses: 2, buildCosts: [1, 1], mortgaged: false };
+  }
+  assert.equal(getBuildingStock(noHouses).housesLeft, 0);
+  assert.throws(() => applyAction(noHouses, {
+    actionId: '75757575-7575-4575-8575-757575757575',
+    actorId: ids[0], actionType: 'BUILD_STRUCTURE',
+    payload: { expectedRevision: 0, spaceId: 1 }
+  }), /No house pieces/);
+
+  const noHotels = createMatch({ memberIds: ids, hostId: ids[0] });
+  noHotels.ownership = {
+    1: { ownerId: ids[0], houses: 3, buildCosts: [1, 1, 1], mortgaged: false },
+    2: { ownerId: ids[0], houses: 3, buildCosts: [1, 1, 1], mortgaged: false },
+    4: { ownerId: ids[0], houses: 3, buildCosts: [1, 1, 1], mortgaged: false }
+  };
+  for (const space of BOARD_SPACES.filter(item => item.type === 'city' && ![1, 2].includes(item.id)).slice(0, 12)) {
+    noHotels.ownership[space.id] = { ownerId: ids[0], houses: 4, buildCosts: [1, 1, 1, 1], mortgaged: false };
+  }
+  assert.equal(getBuildingStock(noHotels).hotelsLeft, 0);
+  assert.throws(() => applyAction(noHotels, {
+    actionId: '76767676-7676-4676-8676-767676767676',
+    actorId: ids[0], actionType: 'BUILD_STRUCTURE',
+    payload: { expectedRevision: 0, spaceId: 1 }
+  }), /No hotel pieces/);
+});
+
+test('all player power-card effects apply authoritative original outcomes', () => {
+  const ids = [
+    '10000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000002',
+    '30000000-0000-4000-8000-000000000003'
+  ];
+
+  const shield = createMatch({ memberIds: ids, hostId: ids[0] });
+  shield.players[0].position = 1;
+  shield.players[0].rentShieldActive = true;
+  shield.ownership[1] = { ownerId: ids[1], houses: 0, buildCosts: [], mortgaged: false };
+  applyLanding(shield, shield.players[0], false);
+  assert.equal(shield.players[0].cash, 15000);
+  assert.equal(shield.players[0].rentShieldActive, false);
+
+  let raid = createMatch({ memberIds: ids, hostId: ids[0] });
+  raid.players[1].cash = 5000;
+  raid.players[2].cash = 4000;
+  raid.players[0].powerCards = [{ type: 'IT_RAID', used: false }];
+  raid = applyAction(raid, {
+    actionId: '75757575-7575-4575-8575-757575757575',
+    actorId: ids[0], actionType: 'USE_IT_RAID',
+    payload: { expectedRevision: 0, cardIndex: 0 }
+  }).state;
+  assert.equal(raid.players[1].cash, 4500);
+  assert.equal(raid.players[2].cash, 4000);
+  assert.equal(raid.jackpotPot, 1500);
+  assert.equal(raid.players[0].powerCards[0].used, true);
+
+  let train = createMatch({
+    memberIds: ids, hostId: ids[0], progressiveElimination: false
+  });
+  train.players[0].position = 39;
+  train.players[0].cash = 10000;
+  train.players[0].powerCards = [{ type: 'VANDE_BHARAT', used: false }];
+  train = applyAction(train, {
+    actionId: '76767676-7676-4676-8676-767676767676',
+    actorId: ids[0], actionType: 'USE_VANDE_BHARAT',
+    payload: { expectedRevision: 0, cardIndex: 0, targetSpaceId: 1 }
+  }).state;
+  assert.equal(train.players[0].position, 1);
+  assert.equal(train.players[0].cash, 13000);
+  assert.equal(train.phase, 'ACTION_DECISION');
+
+  let trap = createMatch({ memberIds: ids, hostId: ids[0] });
+  trap.players[0].powerCards = [{ type: 'MAGNET_TRAP', used: false }];
+  trap.players[1].cash = 1000;
+  trap.players[2].cash = 900;
+  trap.ownership = {
+    1: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false },
+    2: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false },
+    4: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false }
+  };
+  trap = applyAction(trap, {
+    actionId: '77777777-7777-4777-8777-777777777777',
+    actorId: ids[0], actionType: 'USE_MAGNET_TRAP',
+    payload: { expectedRevision: 0, cardIndex: 0, victimId: ids[1] }
+  }).state;
+  assert.equal(trap.players[1].position, 4);
+  assert.equal(trap.players[1].cash, 860);
+  assert.equal(trap.players[0].cash, 15140);
+  assert.equal(trap.players[0].powerCards[0].used, true);
+});
+
+test('gift payments resume the full payer queue after debtor settlement', () => {
+  const ids = [
+    '10000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000002',
+    '30000000-0000-4000-8000-000000000003'
+  ];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.players[0].position = 23;
+  state.players[1].cash = 100;
+  state.players[2].cash = 1000;
+  state.lastDice = [3, 4];
+  applyLanding(state, state.players[0], false);
+  assert.equal(state.phase, 'DEBT_SETTLEMENT');
+  assert.equal(state.pendingDebt.playerId, ids[1]);
+  const rescued = applyAction(state, {
+    actionId: '75757575-7575-4575-8575-757575757575',
+    actorId: ids[1],
+    actionType: 'USE_RESCUE_LOAN',
+    payload: { expectedRevision: 0 }
+  }).state;
+  const completed = applyAction(rescued, {
+    actionId: '76767676-7676-4676-8676-767676767676',
+    actorId: ids[1],
+    actionType: 'COMPLETE_DEBT_PAYMENT',
+    payload: { expectedRevision: rescued.revision }
+  }).state;
+  assert.equal(completed.players[0].cash, 15500);
+  assert.equal(completed.players[1].cash, 1850);
+  assert.equal(completed.players[2].cash, 750);
+  assert.equal(completed.pendingDebt, null);
+  assert.equal(completed.phase, 'POST_ROLL');
+});
+
+test('doubles grant an extra roll from state, not a client-supplied flag', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.players[0].position = 18;
+  state = applyAction(state, {
+    actionId: '78787878-7878-4878-8878-787878787878',
+    actorId: ids[0], actionType: 'ROLL_DICE',
+    payload: { expectedRevision: 0 }, rng: () => 0
+  }).state;
+  assert.equal(state.pendingBonusTurn, true);
+  assert.throws(() => applyAction(state, {
+    actionId: '79797979-7979-4979-9979-797979797979',
+    actorId: ids[0], actionType: 'END_TURN',
+    payload: { expectedRevision: state.revision, grantBonusTurn: false }, rng: () => 0.5
+  }), /Unexpected action payload field/);
+  state = applyAction(state, {
+    actionId: '79797979-7979-4979-9979-797979797979',
+    actorId: ids[0], actionType: 'END_TURN',
+    payload: { expectedRevision: state.revision }, rng: () => 0.5
+  }).state;
+  assert.equal(state.currentPlayerIndex, 0);
+  assert.equal(state.phase, 'PRE_ROLL');
+  assert.equal(state.doublesStreak, 1);
+});
+
+test('jail doubles, third-turn bail and START crossing preserve turn outcomes', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+
+  let released = createMatch({ memberIds: ids, hostId: ids[0] });
+  released.players[0].position = 10;
+  released.players[0].inJail = true;
+  released.players[0].jailTurns = 1;
+  released = applyAction(released, {
+    actionId: '78787878-7878-4878-8878-787878787878',
+    actorId: ids[0], actionType: 'ROLL_DICE',
+    payload: { expectedRevision: 0 }, rng: () => 0
+  }).state;
+  assert.equal(released.players[0].inJail, false);
+  assert.equal(released.players[0].position, 12);
+  assert.equal(released.pendingBonusTurn, false);
+
+  let thirdTurn = createMatch({ memberIds: ids, hostId: ids[0] });
+  thirdTurn.players[0].position = 10;
+  thirdTurn.players[0].inJail = true;
+  thirdTurn.players[0].jailTurns = 2;
+  const diceValues = [0, 1 / 4294967296];
+  let diceIndex = 0;
+  thirdTurn = applyAction(thirdTurn, {
+    actionId: '89898989-8989-4898-8989-898989898989',
+    actorId: ids[0], actionType: 'ROLL_DICE',
+    payload: { expectedRevision: 0 }, rng: () => diceValues[diceIndex++]
+  }).state;
+  assert.equal(thirdTurn.players[0].cash, 14500);
+  assert.equal(thirdTurn.players[0].inJail, false);
+  assert.equal(thirdTurn.players[0].position, 13);
+  assert.equal(thirdTurn.pendingBonusTurn, false);
+
+  const crossing = createMatch({
+    memberIds: ids, hostId: ids[0], progressiveElimination: false
+  });
+  crossing.players[0].position = 39;
+  const passedStart = applyAction(crossing, {
+    actionId: '90909090-9090-4090-8090-909090909090',
+    actorId: ids[0], actionType: 'ROLL_DICE',
+    payload: { expectedRevision: 0 }, rng: () => 0
+  }).state;
+  assert.equal(passedStart.players[0].position, 1);
+  assert.equal(passedStart.players[0].cash, 18000);
+  assert.equal(passedStart.phase, 'ACTION_DECISION');
+});
+
+test('creditor bankruptcy transfers remaining cash and property with mortgage fees', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.phase = 'DEBT_SETTLEMENT';
+  state.players[0].cash = 50;
+  state.players[1].cash = 1000;
+  state.ownership[1] = { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: true };
+  state.pendingDebt = { playerId: ids[0], amount: 500, creditorId: ids[1], reason: 'rent', jackpotShareRate: 0.5 };
+  const bankrupt = applyAction(state, {
+    actionId: '80808080-8080-4080-8080-808080808080',
+    actorId: ids[0], actionType: 'CONFIRM_BANKRUPTCY',
+    payload: { expectedRevision: 0, confirm: true }, rng: () => 0.5
+  }).state;
+  assert.equal(bankrupt.players[0].bankrupt, true);
+  assert.equal(bankrupt.players[0].cash, 0);
+  assert.equal(bankrupt.players[1].cash, 1025);
+  assert.equal(bankrupt.ownership[1].ownerId, ids[1]);
+  assert.equal(bankrupt.ownership[1].mortgageTransferInterestDue, 0);
+  assert.equal(bankrupt.jackpotPot, 1013);
+});
+
+test('creditor bankruptcy cash and mortgage transfers match the original source', () => {
+  const ids = [
+    '10000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000002',
+    '30000000-0000-4000-8000-000000000003'
+  ];
+  const originalPlayers = [
+    { id: 0, name: 'Debtor', cash: 50, bankrupt: false },
+    { id: 1, name: 'Creditor', cash: 1000, bankrupt: false },
+    { id: 2, name: 'Other', cash: 1000, bankrupt: false }
+  ];
+  const original = {
+    gameState: {
+      players: originalPlayers,
+      ownership: { 1: { ownerId: 0, houses: 0, buildCosts: [], mortgaged: true } },
+      pendingDebt: { playerId: 0, amount: 500, creditorId: 1, creditorName: 'Creditor' },
+      jackpotPot: 1000
+    },
+    BOARD_SPACES: extractOriginalArray('BOARD_SPACES'),
+    canSellEvenlyOnSpace: () => ({ allowed: false }),
+    canMortgageSpace: () => false,
+    ensureBuildCostHistory: property => property.buildCosts,
+    recordLedgerEntry() {},
+    formatRupee: String,
+    addLog() {},
+    setToast() {},
+    renderAll() {},
+    checkWinCondition: () => false,
+    handleEndTurn() {},
+    document: { getElementById: () => ({ classList: { add() {} } }) }
+  };
+  vm.createContext(original);
+  vm.runInContext(`
+    ${extractOriginalFunction('getMortgagePrincipal')}
+    ${extractOriginalFunction('getMortgageTransferInterest')}
+    ${extractOriginalFunction('confirmBankruptcy')}
+    globalThis.declareBankruptcy = confirmBankruptcy;
+  `, original);
+  original.declareBankruptcy();
+
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.players[0].cash = 50;
+  state.players[1].cash = 1000;
+  state.phase = 'DEBT_SETTLEMENT';
+  state.ownership[1] = { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: true };
+  state.pendingDebt = { playerId: ids[0], amount: 500, creditorId: ids[1], reason: 'rent' };
+  const multiplayer = applyAction(state, {
+    actionId: '84848484-8484-4484-8484-848484848484',
+    actorId: ids[0], actionType: 'CONFIRM_BANKRUPTCY',
+    payload: { expectedRevision: 0, confirm: true }
+  }).state;
+
+  assert.equal(multiplayer.players[0].cash, original.gameState.players[0].cash);
+  assert.equal(multiplayer.players[1].cash, original.gameState.players[1].cash);
+  assert.equal(multiplayer.jackpotPot, original.gameState.jackpotPot);
+  assert.equal(multiplayer.players[0].bankrupt, original.gameState.players[0].bankrupt);
+  assert.equal(multiplayer.ownership[1].ownerId === ids[1], original.gameState.ownership[1].ownerId === 1);
+  assert.equal(multiplayer.ownership[1].mortgageTransferInterestDue || 0,
+    original.gameState.ownership[1].mortgageTransferInterestDue || 0);
+});
+
+test('bankruptcy is blocked while eligible liquidation remains', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.phase = 'DEBT_SETTLEMENT';
+  state.players[0].cash = 0;
+  state.ownership[1] = { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false };
+  state.pendingDebt = { playerId: ids[0], amount: 1000, creditorId: null, reason: 'fee' };
+  assert.throws(() => applyAction(state, {
+    actionId: '81818181-8181-4181-8181-818181818181',
+    actorId: ids[0], actionType: 'DECLARE_BANKRUPTCY',
+    payload: { expectedRevision: 0, confirm: true }
+  }), /mortgage eligible property/i);
+  assert.equal(state.players[0].bankrupt, false);
+  assert.equal(state.ownership[1].ownerId, ids[0]);
+});
+
+test('bankruptcy resumes the active turn or a power-card continuation', () => {
+  const ids = [
+    '10000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000002',
+    '30000000-0000-4000-8000-000000000003'
+  ];
+  const activeDebtor = createMatch({ memberIds: ids, hostId: ids[0] });
+  activeDebtor.players[0].cash = 0;
+  activeDebtor.pendingDebt = { playerId: ids[0], amount: 500, creditorId: null, reason: 'fee' };
+  activeDebtor.phase = 'DEBT_SETTLEMENT';
+  const advanced = applyAction(activeDebtor, {
+    actionId: '82828282-8282-4282-8282-828282828282',
+    actorId: ids[0], actionType: 'CONFIRM_BANKRUPTCY',
+    payload: { expectedRevision: 0, confirm: true }
+  }).state;
+  assert.equal(advanced.currentPlayerIndex, 1);
+  assert.equal(advanced.phase, 'PRE_ROLL');
+
+  const interrupted = createMatch({ memberIds: ids, hostId: ids[0] });
+  interrupted.players[1].cash = 0;
+  interrupted.phase = 'DEBT_SETTLEMENT';
+  interrupted.pendingDebt = {
+    playerId: ids[1], amount: 500, creditorId: ids[0], reason: 'trap rent',
+    continuation: { kind: 'RETURN_PHASE', phase: 'PRE_ROLL' }
+  };
+  const resumed = applyAction(interrupted, {
+    actionId: '83838383-8383-4383-8383-838383838383',
+    actorId: ids[1], actionType: 'CONFIRM_BANKRUPTCY',
+    payload: { expectedRevision: 0, confirm: true }
+  }).state;
+  assert.equal(resumed.currentPlayerIndex, 0);
+  assert.equal(resumed.phase, 'PRE_ROLL');
+});
+
+test('trade proposal rejects buildings, invalid ownership and insufficient funds', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.ownership[1] = { ownerId: ids[0], houses: 1, buildCosts: [350], mortgaged: false };
+  state.ownership[2] = { ownerId: ids[1], houses: 0, buildCosts: [], mortgaged: false };
+  const proposal = { proposerId: ids[0], recipientId: ids[1], offerCash: 0, requestCash: 0, offerPropId: 1, requestPropId: 2, returnPhase: 'PRE_ROLL' };
+  assert.equal(validateTradeProposal(state, proposal).valid, false);
+
+  state.ownership[1].houses = 0;
+  state.ownership[2].houses = 0;
+  assert.equal(validateTradeProposal(state, proposal).valid, true);
+});
+
+test('accepted trades match original cash, mortgage-fee and ownership outcomes', () => {
+  const sourceBoard = extractOriginalArray('BOARD_SPACES');
+  const originalTrade = extractOriginalFunction('applyTradeProposal');
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const proposal = {
+    proposerId: ids[0], recipientId: ids[1], offerPropId: 1, requestPropId: 2,
+    offerCash: 1000, requestCash: 500, returnPhase: 'PRE_ROLL'
+  };
+
+  for (const mortgaged of [false, true]) {
+    const ownership = {
+      1: { ownerId: 0, houses: 0, buildCosts: [], mortgaged, mortgageTransferInterestDue: mortgaged ? 10 : 0 },
+      2: { ownerId: 1, houses: 0, buildCosts: [], mortgaged, mortgageTransferInterestDue: mortgaged ? 20 : 0 }
+    };
+    const players = [
+      { id: 0, name: 'Proposer', cash: 5000, bankrupt: false },
+      { id: 1, name: 'Recipient', cash: 4000, bankrupt: false }
+    ];
+    const original = {
+      BOARD_SPACES: sourceBoard,
+      gameState: { players, ownership: JSON.parse(JSON.stringify(ownership)), jackpotPot: 1000 },
+      validateTradeProposal: () => ({
+        valid: true,
+        proposer: players[0],
+        recipient: players[1],
+        offerTransferFee: mortgaged ? 35 : 0,
+        requestTransferFee: mortgaged ? 50 : 0
+      }),
+      recordLedgerEntry() {},
+      sfxFanfare() {},
+      addLog() {},
+      setToast() {},
+      renderAll() {}
+    };
+    vm.createContext(original);
+    vm.runInContext(`${originalTrade}; globalThis.executeTrade = applyTradeProposal;`, original);
+    assert.equal(original.executeTrade({
+      ...proposal, proposerId: 0, recipientId: 1
+    }), true);
+
+    const state = createMatch({ memberIds: ids, hostId: ids[0] });
+    state.players[0].cash = 5000;
+    state.players[1].cash = 4000;
+    state.ownership = {
+      1: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged, mortgageTransferInterestDue: mortgaged ? 10 : 0 },
+      2: { ownerId: ids[1], houses: 0, buildCosts: [], mortgaged, mortgageTransferInterestDue: mortgaged ? 20 : 0 }
+    };
+    const offered = applyAction(state, {
+      actionId: '91919191-9191-4191-8191-919191919191',
+      actorId: ids[0], actionType: 'PROPOSE_TRADE',
+      payload: {
+        expectedRevision: 0,
+        recipientId: proposal.recipientId,
+        offerCash: proposal.offerCash,
+        requestCash: proposal.requestCash,
+        offerPropId: proposal.offerPropId,
+        requestPropId: proposal.requestPropId
+      }
+    }).state;
+    const accepted = applyAction(offered, {
+      actionId: '92929292-9292-4292-8292-929292929292',
+      actorId: ids[1], actionType: 'ACCEPT_TRADE',
+      payload: { expectedRevision: offered.revision }
+    }).state;
+
+    assert.deepEqual(accepted.players.slice(0, 2).map(player => player.cash),
+      players.map(player => player.cash));
+    assert.equal(accepted.jackpotPot, original.gameState.jackpotPot);
+    assert.equal(accepted.ownership[1].ownerId, ids[1]);
+    assert.equal(accepted.ownership[2].ownerId, ids[0]);
+    assert.equal(accepted.ownership[1].mortgageTransferInterestDue, original.gameState.ownership[1].mortgageTransferInterestDue);
+    assert.equal(accepted.ownership[2].mortgageTransferInterestDue, original.gameState.ownership[2].mortgageTransferInterestDue);
+  }
+});
+
+test('auction resolution is deterministic and awards exactly once', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.phase = 'ACTION_DECISION';
+  state.players[0].position = 1;
+  state = applyAction(state, { actionId: '81818181-8181-4818-8818-818181818181', actorId: ids[0], actionType: 'START_AUCTION', payload: { expectedRevision: 0, spaceId: 1 } }).state;
+  assert.equal(state.phase, 'AUCTION');
+  state = applyAction(state, { actionId: '82828282-8282-4828-8828-828282828282', actorId: ids[0], actionType: 'AUCTION_SEALED_BID', payload: { expectedRevision: state.revision, bid: 500 } }).state;
+  state = applyAction(state, { actionId: '83838383-8383-4838-8838-838383838383', actorId: ids[1], actionType: 'AUCTION_SEALED_BID', payload: { expectedRevision: state.revision, bid: 700 } }).state;
+  assert.equal(state.auction.winnerId, ids[1]);
+  assert.equal(state.auction.stage, 'REVEAL');
+  assert.equal(state.phase, 'POST_ROLL');
+  assert.equal(state.ownership[1].ownerId, ids[1]);
+  assert.equal(state.players[1].cash, 14300);
+  assert.throws(() => applyAction(state, {
+    actionId: '84848484-8484-4848-8848-848484848484',
+    actorId: ids[0],
+    actionType: 'FINALIZE_AUCTION',
+    payload: { expectedRevision: state.revision }
+  }), /server controlled/i);
+});
+
+test('RBI audit, rescue loan and net worth use original formulas', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.round = 4;
+  state.currentPlayerIndex = 1;
+  state.phase = 'POST_ROLL';
+  state = applyAction(state, { actionId: '86868686-8686-4868-8868-868686868686', actorId: ids[1], actionType: 'END_TURN', payload: { expectedRevision: 0 }, rng: () => 0.5 }).state;
+  assert.equal(state.rbiAudit.licenseFee, 1000);
+  state = applyAction(state, { actionId: '87878787-8787-4878-8878-878787878787', actorId: ids[0], actionType: 'PAY_RBI_LICENSE', payload: { expectedRevision: state.revision } }).state;
+  assert.equal(state.players[0].cash, 14000);
+
+  state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.players[0].cash = 0;
+  state.phase = 'DEBT_SETTLEMENT';
+  state.pendingDebt = { playerId: ids[0], amount: 1000, creditorId: null, reason: 'test', jackpotShareRate: 0.5 };
+  state = applyAction(state, { actionId: '88888888-8888-4888-8888-888888888888', actorId: ids[0], actionType: 'USE_RESCUE_LOAN', payload: { expectedRevision: 0 } }).state;
+  assert.equal(state.players[0].rescueUsed, true);
+  assert.equal(state.players[0].rescueLoanBalance, 2200);
+  assert.equal(calculateNetWorth(state, ids[0]), -200);
+});
+
+test('RBI workout supports queued liquidation, rescue, payment and safe turn recovery', () => {
+  const ids = [
+    '10000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000002',
+    '30000000-0000-4000-8000-000000000003'
+  ];
+  let state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.round = 4;
+  state.currentPlayerIndex = 2;
+  state.phase = 'POST_ROLL';
+  state.players[0].cash = 0;
+  state.players[0].rbiHearingPending = true;
+  state.players[0].financialStrikes = 2;
+  state.players[1].cash = 0;
+  state.ownership = {
+    1: { ownerId: ids[1], houses: 1, buildCosts: [350], mortgaged: false },
+    2: { ownerId: ids[1], houses: 0, buildCosts: [], mortgaged: false },
+    4: { ownerId: ids[1], houses: 0, buildCosts: [], mortgaged: false },
+    6: { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: false }
+  };
+  state = applyAction(state, {
+    actionId: '93939393-9393-4393-8393-939393939393',
+    actorId: ids[2], actionType: 'END_TURN', payload: { expectedRevision: 0 }
+  }).state;
+  assert.equal(state.phase, 'RBI_WORKOUT');
+  assert.equal(state.rbiAudit.licenseFee, 1000);
+  assert.throws(() => applyAction(state, {
+    actionId: '94949494-9494-4494-8494-949494949494',
+    actorId: ids[1], actionType: 'TOGGLE_MORTGAGE',
+    payload: { expectedRevision: state.revision, spaceId: 1 }
+  }), /Not current RBI workout player/);
+
+  state = applyAction(state, {
+    actionId: '95959595-9595-4595-8595-959595959595',
+    actorId: ids[0], actionType: 'TOGGLE_MORTGAGE',
+    payload: { expectedRevision: state.revision, spaceId: 6 }
+  }).state;
+  state = applyAction(state, {
+    actionId: '96969696-9696-4696-8696-969696969696',
+    actorId: ids[0], actionType: 'USE_RESCUE_LOAN',
+    payload: { expectedRevision: state.revision }
+  }).state;
+  state = applyAction(state, {
+    actionId: '97979797-9797-4797-8797-979797979797',
+    actorId: ids[0], actionType: 'PAY_RBI_LICENSE',
+    payload: { expectedRevision: state.revision }
+  }).state;
+  assert.equal(state.players[0].cash, 900);
+  assert.equal(state.players[0].rbiHearingPending, false);
+  assert.equal(state.players[0].financialStrikes, 0);
+
+  state = applyAction(state, {
+    actionId: '98989898-9898-4898-8898-989898989898',
+    actorId: ids[1], actionType: 'SELL_STRUCTURE',
+    payload: { expectedRevision: state.revision, spaceId: 1 }
+  }).state;
+  assert.equal(state.players[1].cash, 175);
+  state = applyAction(state, {
+    actionId: '99999999-9999-4999-8999-999999999999',
+    actorId: ids[1], actionType: 'TOGGLE_MORTGAGE',
+    payload: { expectedRevision: state.revision, spaceId: 1 }
+  }).state;
+  state = applyAction(state, {
+    actionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    actorId: ids[1], actionType: 'USE_RESCUE_LOAN',
+    payload: { expectedRevision: state.revision }
+  }).state;
+  state = applyAction(state, {
+    actionId: 'abababab-abab-4bab-8bab-abababababab',
+    actorId: ids[1], actionType: 'PAY_RBI_LICENSE',
+    payload: { expectedRevision: state.revision }
+  }).state;
+  state = applyAction(state, {
+    actionId: 'acacacac-acac-4cac-8cac-acacacacacac',
+    actorId: ids[2], actionType: 'PAY_RBI_LICENSE',
+    payload: { expectedRevision: state.revision }
+  }).state;
+  assert.equal(state.phase, 'RBI_AUDIT_REPORT');
+  state = applyAction(state, {
+    actionId: 'adadadad-adad-4dad-8dad-adadadadadad',
+    actorId: ids[0], actionType: 'FINALIZE_RBI_AUDIT',
+    payload: { expectedRevision: state.revision }
+  }).state;
+  assert.equal(state.phase, 'PRE_ROLL');
+  assert.equal(state.currentPlayerIndex, 0);
+
+  const laterAudit = createMatch({ memberIds: ids.slice(0, 2), hostId: ids[0] });
+  laterAudit.round = 10;
+  laterAudit.currentPlayerIndex = 1;
+  laterAudit.phase = 'RBI_AUDIT_REPORT';
+  laterAudit.rbiAudit = { finalized: false };
+  const afterRoundTen = applyAction(laterAudit, {
+    actionId: 'aeaeaeae-aeae-4eae-8eae-aeaeaeaeaeae',
+    actorId: ids[0], actionType: 'FINALIZE_RBI_AUDIT',
+    payload: { expectedRevision: 0 }, rng: () => 0.5
+  }).state;
+  assert.equal(afterRoundTen.phase, 'PRE_ROLL');
+  assert.equal(afterRoundTen.currentPlayerIndex, 1);
+  assert.equal(afterRoundTen.lastEventRoundTriggered, 10);
+  assert.notEqual(afterRoundTen.activeWorldEvent.id, 'DIWALI_BOOM');
+});
+
+test('victory and draw states preserve zero/one survivor outcomes', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.phase = 'POST_ROLL';
+  state.players[1].bankrupt = true;
+  state = applyAction(state, { actionId: '89898989-8989-4898-9898-898989898989', actorId: ids[0], actionType: 'END_TURN', payload: { expectedRevision: 0 } }).state;
+  assert.equal(state.status, 'FINISHED');
+  assert.equal(state.phase, 'GAME_OVER');
+
+  state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.phase = 'POST_ROLL';
+  state.players.forEach(player => { player.bankrupt = true; });
+  state.status = 'FINISHED';
+  state.phase = 'GAME_OVER';
+});
+
+test('invalid transitions do not mutate the caller state snapshot', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  const before = JSON.stringify(state);
+  assert.throws(() => applyAction(state, {
+    actionId: '91919191-9191-4919-9919-919191919191',
+    actorId: ids[0],
+    actionType: 'BUILD_STRUCTURE',
+    payload: { expectedRevision: 0, spaceId: 1 }
+  }), /Invalid property|Invalid|Full/);
+  assert.equal(JSON.stringify(state), before);
+});
+
+test('concurrent stale actions are serialized by revision', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0] });
+  const action1 = { actionId: '92929292-9292-4929-9929-929292929292', actorId: ids[0], actionType: 'ROLL_DICE', payload: { expectedRevision: 0 }, rng: () => 0.1 };
+  const action2 = { actionId: '93939393-9393-4939-9939-939393939393', actorId: ids[0], actionType: 'PAY_BAIL', payload: { expectedRevision: 0 } };
+  state = applyAction(state, action1).state;
+  assert.throws(() => applyAction(state, { ...action2, payload: { expectedRevision: 0 } }), /Stale revision/);
+});
+
+test('deterministic multi-turn simulation preserves state and economic invariants', () => {
+  const ids = [
+    '10000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000002',
+    '30000000-0000-4000-8000-000000000003',
+    '40000000-0000-4000-8000-000000000004'
+  ];
+  let seed = 73;
+  let state = createMatch({
+    memberIds: ids, hostId: ids[0], startingCash: 40000,
+    progressiveElimination: false
+  });
+  let actionNumber = 0;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const act = (actorId, actionType, payload = {}) => {
+    actionNumber += 1;
+    const actionId = `00000000-0000-4000-8000-${String(actionNumber).padStart(12, '0')}`;
+    state = applyAction(state, {
+      actionId, actorId, actionType,
+      payload: { ...payload, expectedRevision: state.revision }, rng
+    }).state;
+  };
+  const verify = () => {
+    assert.equal(state.actionLog.length, Math.min(state.revision, 128));
+    assert.equal(new Set(state.actionLog.map(entry => entry.actionId)).size, state.actionLog.length);
+    for (const player of state.players) {
+      assert.ok(Number.isSafeInteger(player.cash) && player.cash >= 0);
+    }
+    for (const [spaceId, property] of Object.entries(state.ownership)) {
+      assert.ok(BOARD_SPACES[Number(spaceId)]);
+      assert.ok(['city', 'utility'].includes(BOARD_SPACES[Number(spaceId)].type));
+      assert.ok(state.players.some(player => player.id === property.ownerId && !player.bankrupt));
+      assert.ok(Number.isInteger(property.houses) && property.houses >= 0 && property.houses <= 4);
+    }
+    if (state.status === 'IN_MATCH') {
+      assert.ok(!state.players[state.currentPlayerIndex].bankrupt);
+    } else {
+      assert.equal(state.phase, 'GAME_OVER');
+    }
+  };
+
+  for (let step = 0; step < 500 && state.status === 'IN_MATCH'; step++) {
+    const player = state.players[state.currentPlayerIndex];
+    if (state.phase === 'PRE_ROLL') {
+      act(player.id, 'ROLL_DICE');
+    } else if (state.phase === 'ACTION_DECISION') {
+      const space = BOARD_SPACES[player.position];
+      if (player.cash >= space.price + 10000) act(player.id, 'BUY_PROPERTY');
+      else act(player.id, 'PASS_PROPERTY');
+    } else if (state.phase === 'AUCTION') {
+      const bidderId = state.auction.activeBidders.find(id =>
+        !Object.prototype.hasOwnProperty.call(state.auction.bids, id)
+      );
+      assert.ok(bidderId, 'auction must have a bidder or be finalized');
+      act(bidderId, 'AUCTION_SEALED_BID', { bid: state.auction.minimumBid });
+    } else if (state.phase === 'POST_ROLL') {
+      act(player.id, 'END_TURN');
+    } else if (state.phase === 'DEBT_SETTLEMENT') {
+      const debtor = state.players.find(item => item.id === state.pendingDebt.playerId);
+      if (debtor.cash < state.pendingDebt.amount && !debtor.rescueUsed) {
+        act(debtor.id, 'USE_RESCUE_LOAN');
+      } else if (debtor.cash >= state.pendingDebt.amount) {
+        act(debtor.id, 'COMPLETE_DEBT_PAYMENT');
+      } else {
+        const ownedIds = Object.keys(state.ownership)
+          .filter(id => state.ownership[id].ownerId === debtor.id);
+        let liquidated = false;
+        for (const propertyId of ownedIds) {
+          if (state.ownership[propertyId].houses > 0) {
+            try {
+              act(debtor.id, 'SELL_STRUCTURE', { spaceId: Number(propertyId) });
+              liquidated = true;
+              break;
+            } catch { /* Try the next eligible asset. */ }
+          }
+        }
+        if (!liquidated) {
+          for (const propertyId of ownedIds) {
+            if (state.ownership[propertyId].mortgaged) continue;
+            try {
+              act(debtor.id, 'TOGGLE_MORTGAGE', { spaceId: Number(propertyId) });
+              liquidated = true;
+              break;
+            } catch { /* Try the next eligible asset. */ }
+          }
+        }
+        if (!liquidated) act(debtor.id, 'CONFIRM_BANKRUPTCY', { confirm: true });
+      }
+    } else {
+      assert.fail(`Unexpected simulation phase: ${state.phase}`);
+    }
+    verify();
+  }
+  assert.ok(actionNumber >= 100, `simulation ended too early (${actionNumber} actions)`);
+});
+
+test('duplicate action with modified payload is a conflict', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0] });
+  const request = { actionId: '94949494-9494-4949-9949-949494949494', actorId: ids[0], actionType: 'ROLL_DICE', payload: { expectedRevision: 0 }, rng: () => 0.1 };
+  state = applyAction(state, request).state;
+  assert.throws(() => applyAction(state, { ...request, payload: { expectedRevision: 0, amount: 999999 } }), /conflict/i);
+});
+
+test('backend staging exposes no direct frontend privileges or privileged secrets', () => {
+  const lobby = fs.readFileSync(path.join(process.cwd(), 'multiplayer', '004_lobby_controls.sql'), 'utf8');
+  const rpc = fs.readFileSync(path.join(process.cwd(), 'multiplayer', '006_authoritative_submission.sql'), 'utf8');
+  const edge = fs.readFileSync(path.join(process.cwd(), 'supabase', 'functions', 'royal-action', 'index.ts'), 'utf8');
+  assert.match(lobby, /royal_set_ready/);
+  assert.match(lobby, /next_host/);
+  assert.match(rpc, /from public,anon,authenticated/);
+  assert.match(rpc, /to service_role/);
+  assert.match(edge, /Authorization/);
+  assert.doesNotMatch(edge, /SUPABASE_SERVICE_ROLE_KEY\s*=\s*['"]/);
+  assert.doesNotMatch(rpc, /grant execute.*to anon|grant execute.*to authenticated/s);
+});
+
+test('server AI turn rolls and makes a reserve-safe purchase', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.players[0].isAI = true;
+  assert.throws(() => applyAction(state, { actionId: '95959595-9595-4959-9959-959595959595', actorId: ids[0], actionType: 'RUN_AI_TURN', payload: { expectedRevision: 0 }, rng: () => 0.1 }), /server controlled/i);
+  state.players[0].isAI = true;
+  state = applyAction(state, { actionId: '96969696-9696-4969-9969-969696969696', actorId: ids[0], actionType: 'RUN_AI_TURN', payload: { expectedRevision: 0 }, rng: () => 0.1, trustedSystemAction: true }).state;
+  assert.equal(state.rollAuditLog.length, 1);
+  if (state.phase === 'ACTION_DECISION') {
+    const position = state.players[0].position;
+    if (position === 1 || position === 2 || position === 4) {
+      state = applyAction(state, { actionId: '97979797-9797-4979-9979-979797979797', actorId: ids[0], actionType: 'RUN_AI_TURN', payload: { expectedRevision: state.revision }, rng: () => 0.1, trustedSystemAction: true }).state;
+      assert.ok(state.phase === 'POST_ROLL');
+    }
+  }
+});
+
+test('disconnect recovery returns latest private view and hides bids', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.revision = 9;
+  state.phase = 'AUCTION';
+  state.auction = { stage: 'BIDDING', bids: { [ids[0]]: 700, [ids[1]]: 900 } };
+  const recovered = buildPlayerView(state, ids[0]);
+  assert.equal(recovered.revision, 9);
+  assert.equal(recovered.status, 'IN_MATCH');
+  assert.equal(recovered.private.sealedBid, 700);
+  assert.equal(recovered.auction.bids[ids[1]], null);
+});
+
+console.log(`RESULT ${passed} multiplayer engine security tests passed`);

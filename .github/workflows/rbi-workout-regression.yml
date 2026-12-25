@@ -54,3 +54,7 @@ jobs:
         run: node tests/mobile-layout-regression.test.js
       - name: Run strategic AI decision regression tests
         run: node tests/ai-strategy-regression.test.js
+      - name: Run expanded original-rule preservation regression tests
+        run: node tests/rule-preservation-regression.test.js
+      - name: Run multiplayer engine security regression tests
+        run: node tests/multiplayer-engine.test.mjs
