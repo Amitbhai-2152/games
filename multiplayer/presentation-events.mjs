@@ -87,33 +87,135 @@ export function authoritativeDice(event) {
     ? [event.d1, event.d2] : null;
 }
 
-/** Idempotent bridge between confirmed audit rows and the original visual/audio hooks. */
-export function createConfirmedRollPresenter({ begin, finish, maxRemembered = 128 }) {
+export function withTimeout(value, durationMs, message, schedule = setTimeout, cancelSchedule = clearTimeout) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = schedule(() => reject(new Error(message)), durationMs);
+  });
+  return Promise.race([Promise.resolve(value), timeout]).finally(() => {
+    if (timer !== null) cancelSchedule(timer);
+  });
+}
+
+/** Bounded bridge from authoritative audit rows to the original dice hooks. */
+export function createConfirmedRollPresenter({
+  begin,
+  finish,
+  stop = () => {},
+  apply = finish,
+  now = Date.now,
+  schedule = setTimeout,
+  cancelSchedule = clearTimeout,
+  minimumRollMs = 450,
+  maximumRollMs = 900,
+  maximumLandingMs = 300,
+  onPending = () => {},
+  maxRemembered = 128
+}) {
   const seen = new Set();
-  let active = false;
-  const start = () => {
-    if (active) return false;
-    active = true;
-    begin();
-    return true;
-  };
-  return {
-    begin: start,
-    cancel() { active = false; },
-    async confirm(event, revision) {
-      const dice = authoritativeDice(event);
-      if (!dice || !Number.isSafeInteger(revision)) return false;
-      const key = String(event.id);
-      if (seen.has(key)) return false;
-      if (!active) start();
-      try {
-        await finish(dice, revision, event.id);
-        seen.add(key);
-        while (seen.size > maxRemembered) seen.delete(seen.values().next().value);
-        return true;
-      } finally {
-        active = false;
-      }
+  let active = null;
+  function clearTimer(timer) {
+    if (timer !== null) cancelSchedule(timer);
+  }
+  function cancel() {
+    const prior = active;
+    if (prior) {
+      clearTimer(prior.watchdog);
+      clearTimer(prior.minimumTimer);
+      prior.minimumTimer = null;
+      prior.minimumResolver?.();
+      prior.minimumResolver = null;
     }
-  };
+    active = null;
+    try { stop(); } catch { /* visual cleanup must never block state recovery */ }
+  }
+  function stopPending(roll = active) {
+    if (!roll || active !== roll || !roll.rolling) return false;
+    clearTimer(roll.watchdog);
+    roll.watchdog = null;
+    clearTimer(roll.minimumTimer);
+    roll.minimumTimer = null;
+    roll.minimumResolver?.();
+    roll.minimumResolver = null;
+    roll.rolling = false;
+    try { stop(); } catch { /* pending state still needs to accept a later server result */ }
+    try { onPending(); } catch { /* a pending label must not block authoritative settlement */ }
+    return true;
+  }
+  function start() {
+    if (active) return false;
+    const roll = { startedAt: now(), watchdog: null, minimumTimer: null, minimumResolver: null, rolling: true };
+    active = roll;
+    try { begin(); } catch {
+      active = null;
+      try { stop(); } catch { /* no animation was successfully started */ }
+      return false;
+    }
+    roll.watchdog = schedule(() => {
+      if (active !== roll) return;
+      stopPending(roll);
+    }, maximumRollMs);
+    return true;
+  }
+  function settle(dice, revision) {
+    if (!Array.isArray(dice) || dice.length !== 2 || dice.some(face => !Number.isInteger(face) || face < 1 || face > 6)) return false;
+    cancel();
+    try { apply(dice.slice(), revision, null, { silent: true }); } catch { return false; }
+    return true;
+  }
+  async function confirm(event, revision) {
+    const dice = authoritativeDice(event);
+    if (!dice || !Number.isSafeInteger(revision)) return false;
+    const key = String(event.id);
+    if (seen.has(key)) return false;
+    if (!active) start();
+    const roll = active;
+    if (!roll) {
+      try { apply(dice, revision, event.id); } catch { return false; }
+      remember(key);
+      return true;
+    }
+    const remaining = roll.rolling ? Math.max(0, minimumRollMs - (now() - roll.startedAt)) : 0;
+    if (remaining) await new Promise(resolve => {
+      roll.minimumResolver = resolve;
+      roll.minimumTimer = schedule(() => {
+        roll.minimumTimer = null;
+        roll.minimumResolver = null;
+        resolve();
+      }, remaining);
+    });
+    if (active !== roll) return false;
+
+    clearTimer(roll.watchdog);
+    roll.watchdog = null;
+    roll.rolling = false;
+    let landingTimer = null;
+    let timedOut = false;
+    try {
+      await Promise.race([
+        Promise.resolve().then(() => finish(dice, revision, event.id)),
+        new Promise(resolve => {
+          landingTimer = schedule(() => { timedOut = true; resolve(); }, maximumLandingMs);
+        })
+      ]);
+    } catch {
+      timedOut = true;
+    } finally {
+      clearTimer(landingTimer);
+    }
+    if (active !== roll) return false;
+    clearTimer(roll.watchdog);
+    active = null;
+    if (timedOut) {
+      try { stop(); } catch { /* apply authoritative result even after visual failure */ }
+      try { apply(dice, revision, event.id); } catch { return false; }
+    }
+    remember(key);
+    return true;
+  }
+  function remember(key) {
+    seen.add(key);
+    while (seen.size > maxRemembered) seen.delete(seen.values().next().value);
+  }
+  return { begin: start, confirm, cancel, stopPending, settle };
 }

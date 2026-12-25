@@ -11,9 +11,10 @@ import {
   turnStatus
 } from '../multiplayer/board-state.mjs';
 import { validateReadyRoomRoster, validateRoomConfiguration } from '../multiplayer/room-config.mjs';
-import { collectPresentationEvents, createConfirmedRollPresenter, createPresentationEventGate, authoritativeDice } from '../multiplayer/presentation-events.mjs';
+import { collectPresentationEvents, createConfirmedRollPresenter, createPresentationEventGate, authoritativeDice, withTimeout } from '../multiplayer/presentation-events.mjs';
 
 const boardClientSource = readFileSync(new URL('../multiplayer/board.js', import.meta.url), 'utf8');
+const presentationEventsSource = readFileSync(new URL('../multiplayer/presentation-events.mjs', import.meta.url), 'utf8');
 const originalGameHtml = readFileSync(new URL('../bharatiya_vyapari_FINAL%20(2).html', import.meta.url), 'utf8');
 const lobbyHtml = readFileSync(new URL('../multiplayer/index.html', import.meta.url), 'utf8');
 
@@ -34,6 +35,44 @@ function view(overrides = {}) {
     config: { startingCash: 15000, jailRentAllowed: true, progressiveElimination: true },
     ...overrides
   };
+}
+
+function createControlledTimers() {
+  let time = 0;
+  let nextId = 1;
+  const tasks = new Map();
+  return {
+    now: () => time,
+    schedule(callback, delay = 0) {
+      const id = nextId++;
+      tasks.set(id, { at: time + delay, callback });
+      return id;
+    },
+    cancel(id) { tasks.delete(id); },
+    advance(duration) {
+      const target = time + duration;
+      while (true) {
+        let dueId = null;
+        let dueTask = null;
+        for (const [id, task] of tasks) {
+          if (task.at <= target && (!dueTask || task.at < dueTask.at)) {
+            dueId = id;
+            dueTask = task;
+          }
+        }
+        if (!dueTask) break;
+        tasks.delete(dueId);
+        time = dueTask.at;
+        dueTask.callback();
+      }
+      time = target;
+    }
+  };
+}
+
+async function flushControlledTasks() {
+  await Promise.resolve();
+  await Promise.resolve();
 }
 
 test('maps authorized server player IDs and ownership onto board seat indices', () => {
@@ -476,6 +515,17 @@ test('turn status distinguishes opponent turn, dice animation, and pending decis
   assert.equal(turnStatus(state, 'guest-id', { pending: true }), 'Submitting action…');
 });
 
+test('multiplayer hides persistent status and reserves notices for actionable errors', () => {
+  assert.match(boardClientSource, /panel\.id = 'royalMultiplayerNotice'/);
+  assert.match(boardClientSource, /panel\.hidden = true/);
+  assert.match(boardClientSource, /panel\.setAttribute\('role', 'alert'\)/);
+  assert.match(boardClientSource, /\}, 8000\)/);
+  assert.doesNotMatch(boardClientSource, /royalMultiplayerStatus/);
+  assert.doesNotMatch(boardClientSource, /Online match\s*·/);
+  assert.match(boardClientSource, /revision = row\.revision/);
+  assert.match(boardClientSource, /renderStatus\(clearError = false\)\s*\{\s*if \(clearError\) setStatus\('', false, true\);\s*\}/);
+});
+
 test('confirmed roll animation uses only the next authoritative revision and skips missed revisions', () => {
   const previous = mapPlayerView(view({
     revision: 8,
@@ -579,26 +629,42 @@ test('confirmed public ledgers trigger bounded effects and lifecycle dialogue wi
 });
 
 test('multiplayer dice and audiovisual hooks preserve server authority, remote sound, and cinematic silence', () => {
-  const start = originalGameHtml.indexOf('window.royalBeginMultiplayerRoll = function () {', originalGameHtml.indexOf('const multiplayerFinishedRolls'));
-  const finish = originalGameHtml.indexOf('window.royalFinishMultiplayerRoll = async function', start);
+  const start = originalGameHtml.indexOf('window.royalBeginMultiplayerRoll = function () {');
+  const finish = originalGameHtml.indexOf('window.royalFinishMultiplayerRoll = function', start);
   const animationEnd = originalGameHtml.indexOf('window.royalPlayMultiplayerPresentation = function', finish);
   const diceSource = originalGameHtml.slice(start, animationEnd);
   const presentationSource = originalGameHtml.slice(animationEnd, originalGameHtml.indexOf('window.royalAnimateMultiplayerMovement', animationEnd));
   const tauntStart = originalGameHtml.indexOf('function triggerTauntReaction(');
   const tauntSource = originalGameHtml.slice(tauntStart, originalGameHtml.indexOf('function renderPowerCardsPanel()', tauntStart));
-  assert.match(diceSource, /die\.animate\(/, '3D die roll uses frame-synchronized Web Animations when available');
-  assert.match(diceSource, /performance\.now\(\)/, 'fallback animation derives rotation from elapsed time');
-  assert.match(diceSource, /await landing\.finished/, 'authoritative landing waits for the easing animation');
+  assert.equal((originalGameHtml.match(/window\.royalBeginMultiplayerRoll = function/g) || []).length, 1);
+  assert.equal((originalGameHtml.match(/window\.royalFinishMultiplayerRoll = function/g) || []).length, 1);
+  assert.match(originalGameHtml, /\.die-rolling\s*\{\s*animation: tumble3DDie 0\.45s infinite/);
+  assert.match(originalGameHtml, /\.die-multiplayer-landing\s*\{\s*animation: multiplayerDieLanding \.2s/);
+  assert.match(originalGameHtml, /@keyframes tumble3DDie[\s\S]{0,600}rotateX\(140deg\)[\s\S]{0,600}translateY\(-9px\)/);
+  assert.doesNotMatch(diceSource, /\.animate\(|requestAnimationFrame/);
   assert.match(diceSource, /Number\.isInteger\(face\).*face < 1.*face > 6/s, 'only valid server-provided faces can be applied');
   assert.doesNotMatch(diceSource, /Math\.random\(/, 'the multiplayer visual path never rolls client dice');
   assert.match(diceSource, /sfxDiceRoll\(\)/, 'local, remote human, and AI roll starts reuse the original sound');
-  assert.match(diceSource, /multiplayerFinishedRolls\.has\(key\)/, 'duplicate confirmed roll ids are idempotent');
+  assert.match(diceSource, /classList\.remove\('die-rolling', 'die-multiplayer-landing'\)/, 'landing and cancellation both remove roll classes');
+  assert.match(diceSource, /die-multiplayer-landing/);
+  assert.match(diceSource, /royalMarkMultiplayerRollPending/);
+  assert.match(diceSource, /if \(!options\?\.silent\) sfxStep\(\)/, 'the landing sound uses the original step tone');
+  assert.match(diceSource, /पासा: \$\{dice\[0\]\} \+ \$\{dice\[1\]\} = \$\{dice\[0\] \+ dice\[1\]\}/);
+  assert.doesNotMatch(diceSource, /revision \$\{revision\}/, 'technical revisions are not shown as game status');
+  assert.match(boardClientSource, /withTimeout\(request, 12000, 'Dice request timed out'\)/);
+  assert.doesNotMatch(boardClientSource, /setTimeout\(resolve,\s*80\)/, 'rolls proceed in order without an extra inter-roll timer');
+  assert.match(boardClientSource, /confirmedRollPresenter\.cancel\(\)/);
+  assert.match(boardClientSource, /confirmedRollPresenter\.stopPending\(\)/);
+  assert.match(boardClientSource, /window\.addEventListener\('pagehide'[\s\S]{0,160}confirmedRollPresenter\.cancel\(\)/);
   assert.match(presentationSource, /multiplayerPresentationSeen\.has\(key\)/, 'duplicate Realtime events cannot repeat dialogue or effects');
   assert.match(presentationSource, /triggerAutomaticTaunt\(5/, 'confirmed doubles reuse the original dialogue');
   assert.match(originalGameHtml, /if \(window\.__royalCinematicActive\) return;/, 'gameplay tones stop while the ending cinematic owns audio');
   assert.match(tauntSource, /if \(window\.__royalCinematicActive\) return;/, 'dialogue does not overlap the ending cinematic');
   assert.match(tauntSource, /sfxTaunt\(taunt\.id\)/, 'the original taunt renderer and sound remain intact');
   assert.match(boardClientSource, /collectPresentationEvents\(previous, mapped\)\.filter\(acceptPresentationEvent\)/, 'only new consecutive confirmed events reach presentation hooks');
+  assert.match(presentationEventsSource, /minimumRollMs = 450/);
+  assert.match(presentationEventsSource, /maximumRollMs = 900/);
+  assert.match(presentationEventsSource, /maximumLandingMs = 300/);
 });
 
 test('roll presenter deduplicates local, remote, AI, and multi-roll audio-animation callbacks', async () => {
@@ -606,7 +672,8 @@ test('roll presenter deduplicates local, remote, AI, and multi-roll audio-animat
   const finishes = [];
   const presenter = createConfirmedRollPresenter({
     begin: () => starts.push('roll-sound-and-animation'),
-    finish: async (dice, revision, id) => finishes.push({ dice, revision, id })
+    finish: (dice, revision, id) => finishes.push({ dice, revision, id }),
+    minimumRollMs: 1
   });
   presenter.begin(); // local cosmetic roll begins immediately on accepted input
   presenter.begin(); // repeated UI/realtime start is ignored
@@ -621,6 +688,226 @@ test('roll presenter deduplicates local, remote, AI, and multi-roll audio-animat
     { dice: [1, 3], revision: 40, id: 33 }
   ]);
   assert.equal(starts.length, 3, 'each authoritative roll starts one sound/animation and the local start is not duplicated');
+});
+
+test('roll presenter stops a no-response cosmetic roll and lands late values without restarting', async () => {
+  const events = [];
+  const presenter = createConfirmedRollPresenter({
+    begin: () => events.push('begin'),
+    finish: (dice, revision) => events.push({ type: 'finish', dice, revision }),
+    stop: () => events.push('stop'),
+    onPending: () => events.push('pending'),
+    minimumRollMs: 1,
+    maximumRollMs: 20,
+    maximumLandingMs: 20
+  });
+  presenter.begin();
+  await new Promise(resolve => setTimeout(resolve, 35));
+  assert.equal(events.filter(event => event === 'stop').length, 1, 'the watchdog ends cosmetic rolling without a response');
+  assert.equal(await presenter.confirm({ type: 'roll', id: 44, d1: 6, d2: 2 }, 12), true);
+  assert.deepEqual(events.filter(event => typeof event === 'object'), [{ type: 'finish', dice: [6, 2], revision: 12 }]);
+  assert.equal(events.filter(event => event === 'pending').length, 1, 'a pending server result is indicated once after cosmetic rolling stops');
+  assert.equal(events.filter(event => event === 'begin').length, 1, 'a delayed response never restarts the rolling animation');
+});
+
+test('request timeout stop preserves the pending roll for a later authoritative recovery', async () => {
+  const events = [];
+  const presenter = createConfirmedRollPresenter({
+    begin: () => events.push('begin'),
+    stop: () => events.push('stop'),
+    onPending: () => events.push('pending'),
+    finish: (dice, revision, id) => events.push({ dice, revision, id }),
+    minimumRollMs: 450,
+    maximumRollMs: 900
+  });
+  presenter.begin();
+  assert.equal(presenter.stopPending(), true);
+  assert.equal(await presenter.confirm({ type: 'roll', id: 59, d1: 5, d2: 1 }, 17), true);
+  assert.deepEqual(events, [
+    'begin', 'stop', 'pending', { dice: [5, 1], revision: 17, id: 59 }
+  ]);
+});
+
+test('early server response settles in 650 ms of presentation time independent of 120 ms network latency', async () => {
+  const clock = createControlledTimers();
+  const starts = [];
+  const finishes = [];
+  let landingStartedAt = -1;
+  let landedAt = -1;
+  let settled = false;
+  const presenter = createConfirmedRollPresenter({
+    begin: () => starts.push(clock.now()),
+    finish: (dice, revision, id) => {
+      finishes.push({ dice, revision, id });
+      landingStartedAt = clock.now();
+      return new Promise(resolve => clock.schedule(() => {
+        landedAt = clock.now();
+        resolve(true);
+      }, 200));
+    },
+    now: clock.now,
+    schedule: clock.schedule,
+    cancelSchedule: clock.cancel,
+    minimumRollMs: 450,
+    maximumRollMs: 900,
+    maximumLandingMs: 300
+  });
+
+  const animationStartedAt = clock.now();
+  presenter.begin();
+  const responseLatencyMs = 120;
+  const response = new Promise(resolve => clock.schedule(() => resolve({ type: 'roll', id: 60, d1: 4, d2: 2 }), responseLatencyMs));
+  const presentation = response.then(event => presenter.confirm(event, 18)).then(result => {
+    settled = true;
+    return result;
+  });
+  clock.advance(responseLatencyMs);
+  await flushControlledTasks();
+  assert.equal(landingStartedAt, -1, 'early authoritative values wait for the end of the original tumble');
+  clock.advance(329);
+  await flushControlledTasks();
+  assert.equal(settled, false);
+  clock.advance(1);
+  await flushControlledTasks();
+  assert.equal(landingStartedAt, 450);
+  clock.advance(199);
+  await flushControlledTasks();
+  assert.equal(settled, false);
+  clock.advance(1);
+  assert.equal(await presentation, true);
+  assert.equal(responseLatencyMs, 120, 'network latency is measured independently from the presentation clock');
+  assert.equal(landedAt - animationStartedAt, 650, '450 ms tumble plus 200 ms landing reaches the target duration');
+  assert.deepEqual(starts, [0]);
+  assert.deepEqual(finishes, [{ dice: [4, 2], revision: 18, id: 60 }]);
+});
+
+test('late authoritative values stop cosmetic rolling at 900 ms and land without replaying the tumble', async () => {
+  const clock = createControlledTimers();
+  const events = [];
+  let landingStartedAt = -1;
+  let landedAt = -1;
+  const presenter = createConfirmedRollPresenter({
+    begin: () => events.push({ type: 'begin', at: clock.now() }),
+    stop: () => events.push({ type: 'stop', at: clock.now() }),
+    onPending: () => events.push({ type: 'pending', at: clock.now() }),
+    finish: (dice, revision, id) => {
+      landingStartedAt = clock.now();
+      events.push({ type: 'finish', dice, revision, id, at: landingStartedAt });
+      return new Promise(resolve => clock.schedule(() => {
+        landedAt = clock.now();
+        resolve(true);
+      }, 200));
+    },
+    now: clock.now,
+    schedule: clock.schedule,
+    cancelSchedule: clock.cancel,
+    minimumRollMs: 450,
+    maximumRollMs: 900,
+    maximumLandingMs: 300
+  });
+  presenter.begin();
+  const responseLatencyMs = 2200;
+  const response = new Promise(resolve => clock.schedule(() => resolve({ type: 'roll', id: 61, d1: 6, d2: 3 }), responseLatencyMs));
+  const presentation = response.then(event => presenter.confirm(event, 19));
+  clock.advance(900);
+  await flushControlledTasks();
+  assert.deepEqual(events.map(event => event.type), ['begin', 'stop', 'pending']);
+  clock.advance(responseLatencyMs - 900);
+  await flushControlledTasks();
+  assert.equal(landingStartedAt, responseLatencyMs, 'landing begins as soon as the authoritative response arrives');
+  clock.advance(200);
+  assert.equal(await presentation, true);
+  assert.equal(landedAt - landingStartedAt, 200);
+  assert.equal(events.filter(event => event.type === 'begin').length, 1, 'late server values do not start another tumble');
+  assert.deepEqual(events.find(event => event.type === 'finish'), {
+    type: 'finish', dice: [6, 3], revision: 19, id: 61, at: responseLatencyMs
+  });
+});
+
+test('multiple confirmed rolls remain ordered with no extra inter-roll presentation delay', async () => {
+  const clock = createControlledTimers();
+  const finishes = [];
+  const presenter = createConfirmedRollPresenter({
+    begin: () => {},
+    finish: (dice, revision, id) => {
+      finishes.push({ id, startedAt: clock.now() });
+      return new Promise(resolve => clock.schedule(() => resolve(true), 200));
+    },
+    now: clock.now,
+    schedule: clock.schedule,
+    cancelSchedule: clock.cancel,
+    minimumRollMs: 450,
+    maximumRollMs: 900,
+    maximumLandingMs: 300
+  });
+  presenter.begin();
+  const first = presenter.confirm({ type: 'roll', id: 62, d1: 2, d2: 5 }, 20);
+  clock.advance(450);
+  await flushControlledTasks();
+  clock.advance(200);
+  assert.equal(await first, true);
+  const second = presenter.confirm({ type: 'roll', id: 63, d1: 3, d2: 4 }, 20);
+  clock.advance(450);
+  await flushControlledTasks();
+  clock.advance(200);
+  assert.equal(await second, true);
+  assert.deepEqual(finishes, [
+    { id: 62, startedAt: 450 },
+    { id: 63, startedAt: 1100 }
+  ]);
+  assert.equal(clock.now(), 1300, 'each roll uses one tumble and one landing, with no extra 80 ms gap');
+});
+
+test('roll presenter cancellation and request rejection stop animation and restore only authoritative prior dice', async () => {
+  const events = [];
+  const presenter = createConfirmedRollPresenter({
+    begin: () => events.push('begin'),
+    finish: dice => events.push({ type: 'finish', dice }),
+    stop: () => events.push('stop'),
+    apply: (dice, revision, id, options) => events.push({ type: 'apply', dice, revision, id, options }),
+    minimumRollMs: 40,
+    maximumRollMs: 200,
+    maximumLandingMs: 20
+  });
+  presenter.begin();
+  const pending = presenter.confirm({ type: 'roll', id: 45, d1: 5, d2: 3 }, 13);
+  await new Promise(resolve => setTimeout(resolve, 2));
+  presenter.cancel(); // offline, superseded revision, or page cleanup
+  assert.equal(await pending, false);
+  assert.equal(presenter.settle([2, 4], 13), true);
+  assert.deepEqual(events.filter(event => typeof event === 'object'), [{
+    type: 'apply', dice: [2, 4], revision: 13, id: null, options: { silent: true }
+  }]);
+  assert.equal(events.filter(event => event === 'stop').length >= 2, true);
+});
+
+test('roll presenter bounds a stalled landing and applies exact confirmed server dice', async () => {
+  const applied = [];
+  let stops = 0;
+  const presenter = createConfirmedRollPresenter({
+    begin: () => {},
+    finish: () => new Promise(() => {}),
+    stop: () => { stops += 1; },
+    apply: (dice, revision, id) => applied.push({ dice, revision, id }),
+    minimumRollMs: 1,
+    maximumRollMs: 100,
+    maximumLandingMs: 15
+  });
+  presenter.begin();
+  const started = Date.now();
+  assert.equal(await presenter.confirm({ type: 'roll', id: 46, d1: 3, d2: 6 }, 14), true);
+  assert.ok(Date.now() - started < 300, 'a stuck landing is force-settled within its configured deadline');
+  assert.deepEqual(applied, [{ dice: [3, 6], revision: 14, id: 46 }]);
+  assert.equal(stops, 1);
+});
+
+test('a delayed or lost action response times out without blocking the authoritative recovery path', async () => {
+  let settledLate = false;
+  const delayedRequest = new Promise(resolve => setTimeout(() => { settledLate = true; resolve('late'); }, 30));
+  await assert.rejects(withTimeout(delayedRequest, 5, 'Dice request timed out'), /timed out/);
+  await new Promise(resolve => setTimeout(resolve, 35));
+  assert.equal(settledLate, true, 'the in-flight request may later be reconciled by Realtime or a fresh read');
+  assert.equal(await withTimeout(Promise.resolve('confirmed'), 30, 'unexpected timeout'), 'confirmed');
 });
 
 test('confirmed movement animation is skipped when server landing differs from the dice path', () => {

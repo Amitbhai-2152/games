@@ -1,7 +1,32 @@
-import { createCinematicLifecycle } from './cinematic-state.mjs';
+import { createCinematicLifecycle, createMobileCinematicDisplay } from './cinematic-state.mjs';
 
 const lifecycles = new Map();
 const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
+const mobileDisplays = new WeakMap();
+
+function displayFor(root) {
+  if (mobileDisplays.has(root)) return mobileDisplays.get(root);
+  const display = createMobileCinematicDisplay({
+    root,
+    documentRef: document,
+    windowRef: window,
+    screenRef: window.screen,
+    isMobile: () => window.matchMedia?.('(pointer: coarse) and (max-width: 900px)')?.matches === true,
+    isLandscape: () => window.matchMedia?.('(orientation: landscape)')?.matches === true,
+    onChange: state => {
+      const guide = root.querySelector('[data-role="mobile-guide"]');
+      const button = root.querySelector('[data-action="fullscreen"]');
+      const hint = root.querySelector('[data-role="rotate-hint"]');
+      if (guide) guide.hidden = !state.active || !state.mobile || (!state.showFullscreenControl && !state.showRotateHint);
+      if (button) button.hidden = !state.showFullscreenControl;
+      if (hint) hint.hidden = !state.showRotateHint;
+      root.dataset.mobileLandscape = String(state.landscape);
+    }
+  });
+  mobileDisplays.set(root, display);
+  window.addEventListener('pagehide', () => { void display.restore(); }, { once: true });
+  return display;
+}
 
 function lifecycleFor(key) {
   let storage;
@@ -22,6 +47,10 @@ function createScene() {
   root.tabIndex = -1;
   root.innerHTML = `
     <div class="royal-ending-particles" aria-hidden="true"></div>
+    <div class="royal-ending-mobile-guide" data-role="mobile-guide" hidden>
+      <p data-role="rotate-hint" hidden>Turn your device sideways for a wider view. You can continue watching in portrait.</p>
+      <button type="button" data-action="fullscreen" hidden>Watch in fullscreen</button>
+    </div>
     <div class="royal-ending-scene royal-ending-intro" data-scene="intro" aria-live="polite">
       <p class="royal-ending-intro-copy" aria-label="YOU ARE NOT READY FOR THIS"><span>YOU ARE</span> <strong>NOT READY</strong> <span>FOR THIS</span></p>
     </div>
@@ -67,7 +96,7 @@ function playVideo(root, lifecycle) {
   const playButton = root.querySelector('[data-action="play"]');
   video.muted = true;
   video.onended = () => closeVideo(root, lifecycle);
-  video.onerror = () => closeVideo(root, lifecycle);
+  video.onerror = () => closeVideo(root, lifecycle, true);
   video.src = './game-ending.mp4';
   video.load();
   try {
@@ -79,8 +108,9 @@ function playVideo(root, lifecycle) {
   }
 }
 
-function closeVideo(root, lifecycle) {
+function closeVideo(root, lifecycle, restoreDisplay = false) {
   if (!lifecycle.closeVideo()) return;
+  if (restoreDisplay) void displayFor(root).restore({ keepFallback: true });
   const video = root.querySelector('video');
   video.pause();
   video.removeAttribute('src');
@@ -116,25 +146,36 @@ window.royalPlayEnding = ({ phase, multiplayer = false, authoritative = false, k
       attempt?.then?.(() => { root.querySelector('[data-action="play"]').hidden = true; }).catch?.(() => {});
     } catch { /* the skip control remains available */ }
   };
+  root.querySelector('[data-action="fullscreen"]').onclick = () => {
+    void displayFor(root).requestFromGesture();
+  };
   root.querySelector('[data-action="mute"]').onclick = event => {
     const video = root.querySelector('video');
     video.muted = !video.muted;
     event.currentTarget.textContent = video.muted ? 'Unmute' : 'Mute';
     event.currentTarget.setAttribute('aria-pressed', String(video.muted));
   };
-  root.querySelector('[data-action="skip"]').onclick = () => closeVideo(root, lifecycle);
+  root.querySelector('[data-action="skip"]').onclick = () => closeVideo(root, lifecycle, true);
   root.querySelector('[data-action="results"]').onclick = () => {
+    void displayFor(root).restore();
     root.hidden = true;
     window.__royalCinematicActive = false;
     lifecycle.finish();
     document.getElementById('victoryModal')?.classList.remove('hidden');
     document.getElementById('victoryNewGameButton')?.focus();
   };
-  root.querySelector('[data-action="replay"]').onclick = () => runIntro(root, lifecycle);
-  root.querySelector('[data-action="menu"]').onclick = () => { window.location.assign('./index.html'); };
+  root.querySelector('[data-action="replay"]').onclick = () => {
+    void displayFor(root).requestFromGesture();
+    runIntro(root, lifecycle);
+  };
+  root.querySelector('[data-action="menu"]').onclick = async () => {
+    await displayFor(root).restore();
+    window.location.assign('./index.html');
+  };
   window.__royalCinematicActive = true;
   root.hidden = false;
   document.getElementById('victoryModal')?.classList.add('hidden');
+  void displayFor(root).enter();
   runIntro(root, lifecycle);
   root.focus();
   return true;

@@ -3823,6 +3823,12 @@
         .die-rolling {
             animation: tumble3DDie 0.45s infinite cubic-bezier(0.36, 0.07, 0.19, 0.97);
         }
+        .die-multiplayer-landing { animation: multiplayerDieLanding .2s ease-out both; }
+        @keyframes multiplayerDieLanding {
+            0% { transform: translateY(-3px) scale(1.06); }
+            55% { transform: translateY(2px) scale(.96); }
+            100% { transform: translateY(0) scale(1); }
+        }
         @keyframes tumble3DDie {
             0%   { transform: rotateX(0deg) rotateY(0deg) rotateZ(0deg) translateY(0) scale(1); }
             25%  { transform: rotateX(140deg) rotateY(80deg) rotateZ(45deg) translateY(-9px) scale(1.12); }
@@ -4265,6 +4271,10 @@
         html { scroll-padding-top: 6.5rem; }
         body { min-width: 320px; }
         body > main, #leftPanelSection, #centerBoardSection, #rightPanelSection { min-width: 0; }
+        .toolbar-more { display: contents; }
+        .toolbar-more > summary { display: none; }
+        .toolbar-more::details-content { display: contents; }
+        .toolbar-more-panel { display: contents; }
         #leftPanelSection, #centerBoardSection, #rightPanelSection {
             scroll-margin-top: calc(5.5rem + env(safe-area-inset-top));
         }
@@ -4307,6 +4317,62 @@
                 min-height: 40px;
                 padding-inline: .55rem !important;
                 touch-action: manipulation;
+            }
+            body > header > div > div:last-child > #toolbarMore { flex: 1 0 100%; }
+            #toolbarMore { display: block; }
+            #toolbarMore > summary {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                gap: .4rem;
+                width: 100%;
+                min-height: 44px;
+                padding: .55rem .75rem;
+                border: 1px solid rgba(234,179,8,.5);
+                border-radius: .7rem;
+                color: #fde68a;
+                background: rgba(69,39,12,.72);
+                font-size: .75rem;
+                font-weight: 800;
+                list-style: none;
+                cursor: pointer;
+                touch-action: manipulation;
+            }
+            #toolbarMore > summary::-webkit-details-marker { display: none; }
+            #toolbarMore::details-content {
+                display: block;
+                height: 0;
+                overflow: hidden;
+                transition: height .2s ease, content-visibility .2s allow-discrete;
+            }
+            #toolbarMore[open]::details-content { height: auto; }
+            .toolbar-more-panel {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: .4rem;
+                padding: .55rem;
+                margin-top: .4rem;
+                border: 1px solid rgba(234,179,8,.28);
+                border-radius: .8rem;
+                background: rgba(20,9,4,.92);
+            }
+            #toolbarMore button, #toolbarMore a {
+                min-width: 0;
+                min-height: 44px;
+                justify-content: center;
+                text-align: center;
+                touch-action: manipulation;
+            }
+            #toolbarMore button span, #toolbarMore a span { display: inline !important; }
+            #fullscreenBtn, #toggle3DBtn, body > header > div > div:last-child > button[onclick="openTradeModal()"] {
+                min-height: 44px;
+                justify-content: center;
+            }
+            #fullscreenBtn #fullscreenLabel, #toggle3DBtn #toggle3DLabel,
+            body > header > div > div:last-child > button[onclick="openTradeModal()"] > span {
+                display: inline !important;
+                font-size: clamp(.56rem, 2.4vw, .68rem);
+                line-height: 1.15;
             }
             body > main {
                 grid-template-columns: minmax(0, 1fr);
@@ -4488,6 +4554,9 @@
                     <span class="hidden xl:inline">खाता-बही</span>
                 </button>
 
+                <details id="toolbarMore" class="toolbar-more" open>
+                    <summary aria-label="अधिक नियंत्रण खोलें या बंद करें">अधिक <span aria-hidden="true">⌄</span></summary>
+                    <div class="toolbar-more-panel">
                 <button onclick="openLuckFortuneModal()" class="px-2 py-1 rounded-lg bg-wood-800 hover:bg-wood-700 border border-gold-500/50 text-amber-200 text-[11px] font-bold flex items-center gap-1 transition shadow">
                     <i class="fa-solid fa-scroll text-gold-400"></i>
                     <span class="hidden md:inline">भाग्य 2–12</span>
@@ -4517,9 +4586,25 @@
                     <i class="fa-solid fa-users-gear"></i>
                     <span>नया खेल</span>
                 </button>
+                    </div>
+                </details>
             </div>
         </div>
     </header>
+
+    <script>
+        (() => {
+            const menu = document.getElementById('toolbarMore');
+            const mobile = window.matchMedia('(max-width: 767px)');
+            if (!menu) return;
+            const syncMenuMode = () => { menu.open = !mobile.matches; };
+            syncMenuMode();
+            mobile.addEventListener('change', syncMenuMode);
+            menu.addEventListener('click', event => {
+                if (mobile.matches && event.target.closest('button, a')) menu.open = false;
+            });
+        })();
+    </script>
 
     <!-- ==========================================
          मुख्य कार्यक्षेत्र (MAIN WIDESCREEN LAPTOP WORKSPACE)
@@ -11617,9 +11702,6 @@
 
         let royalMultiplayerBoardInitialized = false;
         let multiplayerMovementCleanup = null;
-        let multiplayerDiceGeneration = 0;
-        let multiplayerDiceRolling = false;
-        const multiplayerFinishedRolls = new Map();
         const multiplayerPresentationSeen = new Set();
         const multiplayerArchivedHistory = { ledger: [], dice: [] };
         window.royalPlayManualDialogue = function (dialogueId, senderName) {
@@ -11825,108 +11907,58 @@
         };
         window.royalBeginMultiplayerRoll = function () {
             sfxDiceRoll();
-            document.getElementById('die1')?.classList.add('die-rolling');
-            document.getElementById('die2')?.classList.add('die-rolling');
-        };
-        window.royalFinishMultiplayerRoll = function (dice, revision) {
-            document.getElementById('die1')?.classList.remove('die-rolling');
-            document.getElementById('die2')?.classList.remove('die-rolling');
-            updateDieDOM('die1', dice[0]);
-            updateDieDOM('die2', dice[1]);
-            document.getElementById('diceResultText').textContent =
-                `Server dice: ${dice[0]} + ${dice[1]} = ${dice[0] + dice[1]} · revision ${revision}`;
-        };
-        window.royalBeginMultiplayerRoll = function () {
-            if (multiplayerDiceRolling) return false;
-            multiplayerDiceRolling = true;
-            multiplayerDiceGeneration += 1;
-            sfxDiceRoll();
-            for (const id of ['die1', 'die2']) {
-                const die = document.getElementById(id);
-                if (!die) continue;
-                if (typeof die.animate === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                    die.__royalRollAnimation?.cancel();
-                    die.__royalRollAnimation = die.animate([
-                        { transform: 'rotateX(0deg) rotateY(0deg) rotateZ(0deg) translateY(0px)' },
-                        { transform: 'rotateX(180deg) rotateY(160deg) rotateZ(120deg) translateY(-9px)' },
-                        { transform: 'rotateX(360deg) rotateY(360deg) rotateZ(360deg) translateY(0px)' }
-                    ], { duration: 840, iterations: Infinity, easing: 'linear' });
-                } else if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                    die.__royalRollStartedAt = performance.now();
-                    const spin = now => {
-                        if (!multiplayerDiceRolling || !Number.isFinite(die.__royalRollStartedAt)) return;
-                        const elapsed = Math.max(0, now - die.__royalRollStartedAt);
-                        const angle = (elapsed * 0.48) % 360;
-                        die.style.transform = `rotateX(${angle}deg) rotateY(${angle * 1.17}deg) rotateZ(${angle * 0.73}deg) translateY(${Math.sin(elapsed / 95) * -7}px)`;
-                        die.__royalRollRaf = requestAnimationFrame(spin);
-                    };
-                    die.__royalRollRaf = requestAnimationFrame(spin);
-                }
+            const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+            if (!reduceMotion) {
+                document.getElementById('die1')?.classList.add('die-rolling');
+                document.getElementById('die2')?.classList.add('die-rolling');
             }
             return true;
         };
-        window.royalFinishMultiplayerRoll = async function (dice, revision, rollId = null, options = {}) {
-            if (!Array.isArray(dice) || dice.length !== 2 || dice.some(face => !Number.isInteger(face) || face < 1 || face > 6)) return false;
-            if (options?.silent && !multiplayerDiceRolling) {
-                updateDieDOM('die1', dice[0]);
-                updateDieDOM('die2', dice[1]);
-                return true;
-            }
-            const key = Number.isSafeInteger(rollId) ? String(rollId) : null;
-            if (key && multiplayerFinishedRolls.has(key)) return multiplayerFinishedRolls.get(key);
-            if (key) {
-                while (multiplayerFinishedRolls.size >= 128) multiplayerFinishedRolls.delete(multiplayerFinishedRolls.keys().next().value);
-                multiplayerFinishedRolls.set(key, Promise.resolve(true));
-            }
-            if (!multiplayerDiceRolling) {
-                multiplayerDiceRolling = true;
-                multiplayerDiceGeneration += 1;
-                sfxDiceRoll();
-            }
-            const generation = ++multiplayerDiceGeneration;
-            const diceElements = ['die1', 'die2'].map(id => document.getElementById(id)).filter(Boolean);
-            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-            const settle = async die => {
-                const rolling = die.__royalRollAnimation;
-                const startTransform = getComputedStyle(die).transform;
-                rolling?.cancel();
-                if (die.__royalRollRaf) cancelAnimationFrame(die.__royalRollRaf);
-                die.__royalRollRaf = null;
-                die.__royalRollStartedAt = null;
-                die.__royalRollAnimation = null;
-                die.classList.remove('die-rolling');
-                if (reduced) { die.style.transform = ''; return; }
-                if (typeof die.animate !== 'function') {
-                    die.style.transition = 'transform 320ms cubic-bezier(.16,.82,.3,1)';
-                    die.style.transform = 'rotate(0deg) translateY(0px)';
-                    await new Promise(resolve => setTimeout(resolve, 320));
-                    if (generation === multiplayerDiceGeneration) die.style.transition = '';
-                    return;
-                }
-                const landing = die.animate([
-                    { transform: startTransform === 'none' ? 'rotate(0deg)' : startTransform, offset: 0 },
-                    { transform: 'rotate(12deg) translateY(-3px)', offset: 0.35 },
-                    { transform: 'rotate(-5deg) translateY(1px)', offset: 0.72 },
-                    { transform: 'rotate(0deg) translateY(0px)', offset: 1 }
-                ], { duration: 320, easing: 'cubic-bezier(.16,.82,.3,1)', fill: 'both' });
-                die.__royalRollAnimation = landing;
-                try { await landing.finished; } catch (_) {}
-                if (generation === multiplayerDiceGeneration) {
-                    landing.cancel();
-                    die.__royalRollAnimation = null;
-                }
-            };
-            await Promise.all(diceElements.map(settle));
-            if (generation !== multiplayerDiceGeneration) return false;
-            sfxStep();
-            updateDieDOM('die1', dice[0]);
-            updateDieDOM('die2', dice[1]);
+        window.royalCancelMultiplayerRoll = function () {
+            document.getElementById('die1')?.classList.remove('die-rolling', 'die-multiplayer-landing');
+            document.getElementById('die2')?.classList.remove('die-rolling', 'die-multiplayer-landing');
+        };
+        window.royalMarkMultiplayerRollPending = function () {
             const result = document.getElementById('diceResultText');
-            if (result) result.textContent = `Server dice: ${dice[0]} + ${dice[1]} = ${dice[0] + dice[1]} Â· revision ${revision}`;
-            multiplayerDiceRolling = false;
-            return true;
+            if (result) result.textContent = 'पासा: सर्वर परिणाम की प्रतीक्षा…';
         };
-        window.royalPlayMultiplayerPresentation = function (events) {
+        window.royalFinishMultiplayerRoll = function (dice, revision, rollId = null, options = {}) {
+            if (!Array.isArray(dice) || dice.length !== 2 || dice.some(face => !Number.isInteger(face) || face < 1 || face > 6)) return false;
+            const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+            window.royalCancelMultiplayerRoll();
+            updateDieDOM('die1', dice[0]);
+            updateDieDOM('die2', dice[1]);
+            if (!options?.silent) sfxStep();
+            const result = document.getElementById('diceResultText');
+            if (result) result.textContent = `पासा: ${dice[0]} + ${dice[1]} = ${dice[0] + dice[1]}`;
+            if (options?.silent || reducedMotion) return true;
+            const diceElements = ['die1', 'die2'].map(id => document.getElementById(id)).filter(Boolean);
+            if (!diceElements.length) return true;
+            return new Promise(resolve => {
+                const pending = new Set(diceElements);
+                let timer = null;
+                let completed = false;
+                const complete = () => {
+                    if (completed) return;
+                    completed = true;
+                    clearTimeout(timer);
+                    for (const die of diceElements) {
+                        die.removeEventListener('animationend', onAnimationEnd);
+                        die.classList.remove('die-multiplayer-landing');
+                    }
+                    resolve(true);
+                };
+                const onAnimationEnd = event => {
+                    if (!pending.delete(event.currentTarget)) return;
+                    if (!pending.size) complete();
+                };
+                for (const die of diceElements) {
+                    die.addEventListener('animationend', onAnimationEnd);
+                    die.classList.add('die-multiplayer-landing');
+                }
+                timer = setTimeout(complete, 260);
+            });
+        };        window.royalPlayMultiplayerPresentation = function (events) {
             if (!Array.isArray(events) || window.__royalCinematicActive) return;
             for (const event of events) {
                 const key = `${event.type}:${event.id}`;

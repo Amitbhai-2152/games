@@ -13,10 +13,9 @@ import {
   createAiAdvanceController,
   createMatchHistoryController,
   historyControlState,
-  mapPlayerView,
-  turnStatus
+  mapPlayerView
 } from './board-state.mjs';
-import { collectPresentationEvents, createConfirmedRollPresenter, createPresentationEventGate } from './presentation-events.mjs';
+import { collectPresentationEvents, createConfirmedRollPresenter, createPresentationEventGate, withTimeout } from './presentation-events.mjs';
 import { createManualDialogueReceiver } from './manual-dialogue.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
@@ -72,7 +71,12 @@ if (roomId) {
   });
   const confirmedRollPresenter = createConfirmedRollPresenter({
     begin: () => window.royalBeginMultiplayerRoll(),
-    finish: (dice, confirmedRevision, rollId) => window.royalFinishMultiplayerRoll(dice, confirmedRevision, rollId)
+    finish: (dice, confirmedRevision, rollId) => window.royalFinishMultiplayerRoll(dice, confirmedRevision, rollId),
+    stop: () => window.royalCancelMultiplayerRoll(),
+    apply: (dice, confirmedRevision, rollId, options) => window.royalFinishMultiplayerRoll(
+      dice, confirmedRevision, rollId, options
+    ),
+    onPending: () => window.royalMarkMultiplayerRollPending?.()
   });
   let userId;
   let busy = false;
@@ -126,36 +130,52 @@ if (roomId) {
   window.__royalMultiplayerActive = true;
 
   const panel = document.createElement('aside');
-  panel.id = 'royalMultiplayerStatus';
-  panel.setAttribute('role', 'status');
-  panel.setAttribute('aria-live', 'polite');
+  panel.id = 'royalMultiplayerNotice';
+  panel.hidden = true;
+  panel.setAttribute('role', 'alert');
+  panel.setAttribute('aria-live', 'assertive');
+  panel.setAttribute('aria-atomic', 'true');
+  panel.setAttribute('aria-label', 'Multiplayer connection notice');
   Object.assign(panel.style, {
     position: 'fixed',
     zIndex: '10000',
-    top: '12px',
-    left: '50%',
-    transform: 'translateX(-50%)',
-    width: 'min(94vw, 760px)',
+    top: 'max(12px, env(safe-area-inset-top))',
+    right: 'max(12px, env(safe-area-inset-right))',
+    width: 'min(94vw, 420px)',
+    maxHeight: '22vh',
+    overflow: 'auto',
     padding: '10px 14px',
     border: '1px solid #c9a45c',
     borderRadius: '12px',
     background: '#111827f2',
     color: '#f7e5bd',
     font: '600 14px system-ui',
-    boxShadow: '0 8px 28px #0008'
+    boxShadow: '0 8px 28px #0008',
+    pointerEvents: 'none'
   });
   document.body.append(panel);
+  let statusNoticeTimer = null;
 
   const setStatus = (message, error = false, clearError = false) => {
-    if (clearError) stickyError = '';
-    if (error) stickyError = message;
-    if (stickyError) {
-      message = stickyError;
-      error = true;
+    if (clearError) {
+      stickyError = '';
+      clearTimeout(statusNoticeTimer);
+      statusNoticeTimer = null;
+      panel.hidden = true;
+      panel.textContent = '';
     }
+    if (!error || stickyError === message) return;
+    stickyError = message;
     panel.textContent = message;
-    panel.style.borderColor = error ? '#fb7185' : '#c9a45c';
-    panel.dataset.error = String(error);
+    panel.style.borderColor = '#fb7185';
+    panel.dataset.error = 'true';
+    panel.hidden = false;
+    clearTimeout(statusNoticeTimer);
+    statusNoticeTimer = setTimeout(() => {
+      panel.hidden = true;
+      panel.textContent = '';
+      statusNoticeTimer = null;
+    }, 8000);
   };
 
   const showUnsupported = action => {
@@ -287,24 +307,28 @@ if (roomId) {
     updateControls(currentView);
     renderStatus();
     try {
-      await submitMatchAction(roomId, {
+      const request = submitMatchAction(roomId, {
         actionId: crypto.randomUUID(),
         expectedRevision,
         actionType,
         payload
       });
+      if (actionType === 'ROLL_DICE') await withTimeout(request, 12000, 'Dice request timed out');
+      else await request;
       if (revision <= expectedRevision) await recover(true);
       else renderStatus(true);
     } catch (error) {
       setStatus(`Action was not confirmed: ${error.message}. Match state is being recovered.`, true);
-      if (actionType === 'ROLL_DICE') {
-        confirmedRollPresenter.cancel();
+      if (actionType === 'ROLL_DICE' && revision <= expectedRevision) {
+        confirmedRollPresenter.stopPending();
         visualGeneration += 1;
         rollingStartedAt = 0;
         visualActivity = '';
-        window.royalFinishMultiplayerRoll(currentView.lastDice, currentView.revision);
       }
       await recover();
+      if (actionType === 'ROLL_DICE' && revision <= expectedRevision && currentView) {
+        confirmedRollPresenter.settle(currentView.lastDice, currentView.revision);
+      }
     } finally {
       busy = false;
       if (currentView) updateControls(currentView);
@@ -442,38 +466,10 @@ if (roomId) {
   }
 
   function renderStatus(clearError = false) {
-    if (!currentView) {
-      setStatus('Connecting to authoritative match…', false, clearError);
-      return;
-    }
-    const owner = ownPlayer()?.name || 'Player';
-    const base = turnStatus(currentView, userId, { pending: busy, activity: visualActivity });
-    let detail = '';
-    if (currentView.phase === 'ACTION_DECISION') {
-      detail = currentView.currentUserIndex === currentView.currentPlayerIndex
-        ? ' · Buy or pass to sealed auction'
-        : '';
-    } else if (currentView.phase === 'AUCTION') {
-      detail = currentView.auction?.stage === 'REVEAL'
-        ? ' · Sealed bids revealed'
-        : ' · Private bids are open only to eligible bidders';
-    } else if (currentView.phase === 'DEBT_SETTLEMENT') {
-      detail = currentView.pendingDebt?.playerId === currentView.currentUserIndex
-        ? ' · Resolve your debt'
-        : '';
-    } else if (currentView.phase === 'RBI_WORKOUT') {
-      detail = currentView.rbiAudit?.queue?.[currentView.rbiAudit.queueIdx] === currentView.currentUserIndex
-        ? ' · Complete your RBI workout'
-        : '';
-    } else if (!['PRE_ROLL', 'POST_ROLL', 'TRADE_RESPONSE', 'RBI_AUDIT_REPORT', 'GAME_OVER'].includes(currentView.phase)) {
-      detail = ` · ${currentView.phase} is not supported; the match is safely paused`;
-    }
-    setStatus(`Online match · ${owner} · ${base} · revision ${revision}${detail}`, false, clearError);
+    if (clearError) setStatus('', false, true);
   }
 
-  async function animateConfirmedRoll(plan, nextView, startedAt, generation) {
-    const remaining = Math.max(0, 460 - (Date.now() - startedAt));
-    if (remaining) await new Promise(resolve => setTimeout(resolve, remaining));
+  async function animateConfirmedRoll(plan, nextView, generation) {
     if (generation !== visualGeneration) return;
     const diceSequence = plan.diceSequence?.length ? plan.diceSequence : [{
       id: nextView.rollAuditLog[0]?.id,
@@ -483,11 +479,7 @@ if (roomId) {
       const roll = diceSequence[index];
       if (generation !== visualGeneration) return;
       await confirmedRollPresenter.confirm(roll, nextView.revision);
-      if (index < diceSequence.length - 1) {
-        await new Promise(resolve => setTimeout(resolve, 80));
-        if (generation !== visualGeneration) return;
-        confirmedRollPresenter.begin();
-      }
+      if (generation !== visualGeneration) return;
     }
     visualActivity = '';
     if (plan.animateMovement) {
@@ -505,6 +497,17 @@ if (roomId) {
 
   function requestAiAdvance(view) {
     if (aiController) void aiController.update(view);
+  }
+
+  function cancelCosmeticRoll() {
+    if (!rollingStartedAt && visualActivity !== 'rolling') return;
+    confirmedRollPresenter.cancel();
+    visualGeneration += 1;
+    rollingStartedAt = 0;
+    if (visualActivity === 'rolling') {
+      visualActivity = '';
+      visualBusy = false;
+    }
   }
 
   function applyView(row, clearError = false) {
@@ -539,14 +542,12 @@ if (roomId) {
     }
 
     if (transition) {
-      const startedAt = rollingStartedAt || Date.now();
-      if (!rollingStartedAt) confirmedRollPresenter.begin();
       rollingStartedAt = 0;
       visualGeneration += 1;
       visualBusy = true;
       visualActivity = 'rolling';
       const runGeneration = visualGeneration;
-      void animateConfirmedRoll(transition, mapped, startedAt, runGeneration).catch(error => {
+      void animateConfirmedRoll(transition, mapped, runGeneration).catch(error => {
         console.warn('Confirmed dice presentation could not finish cleanly', error);
         if (runGeneration === visualGeneration) {
           visualBusy = false;
@@ -556,12 +557,11 @@ if (roomId) {
         }
       });
     } else if (rollingStartedAt) {
-      confirmedRollPresenter.cancel();
       visualGeneration += 1;
       rollingStartedAt = 0;
       visualBusy = false;
       visualActivity = '';
-      window.royalFinishMultiplayerRoll(mapped.lastDice, mapped.revision);
+      confirmedRollPresenter.settle(mapped.lastDice, mapped.revision);
     } else {
       void window.royalFinishMultiplayerRoll(mapped.lastDice, mapped.revision, null, { silent: true });
     }
@@ -698,11 +698,13 @@ if (roomId) {
     void aiController.reconnect();
   });
   window.addEventListener('offline', () => {
+    cancelCosmeticRoll();
     setStatus('Network disconnected. Match state is preserved for recovery.', true);
     scheduleRecoveryFallback();
   });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) void recover().catch(scheduleRecoveryFallback);
+    if (document.hidden) cancelCosmeticRoll();
+    else void recover().catch(scheduleRecoveryFallback);
   });
 
   const initializeMatch = async () => {
@@ -735,6 +737,7 @@ if (roomId) {
   else window.addEventListener('load', initializeMatch, { once: true });
   window.addEventListener('pagehide', () => {
     clearTimeout(recoveryTimer);
+    confirmedRollPresenter.cancel();
     aiController.dispose();
     controlObserver.disconnect();
     if (unsubscribe) unsubscribe();
