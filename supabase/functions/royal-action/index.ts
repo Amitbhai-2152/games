@@ -4,7 +4,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import {
   applyAction,
   buildPlayerView,
-  createMatch
+  createMatch,
+  getServerAiActor
 } from '../../../multiplayer/engine.mjs';
 
 const MAX_REQUEST_BYTES = 32 * 1024;
@@ -201,7 +202,6 @@ Deno.serve(async request => {
     };
     const aiSeats = config.aiSeats || [];
     if (!Number.isInteger(config.playerCount) || !Array.isArray(aiSeats) ||
-      aiSeats.length !== 0 ||
       members.length !== config.playerCount! - aiSeats.length ||
       members.some(member => !member.ready || !Number.isInteger(member.seat))) {
       return respond({ error: 'Room is not ready' }, 409);
@@ -242,18 +242,21 @@ Deno.serve(async request => {
     return respond({ roomId: room.id, revision: data });
   }
 
-  if (body.operation !== 'action' || typeof body.actionId !== 'string' ||
+  const aiAdvance = body.operation === 'ai-turn';
+  const actionType = aiAdvance ? 'RUN_AI_TURN' : body.actionType;
+  const actionPayload = aiAdvance ? {} : body.payload;
+  if ((!aiAdvance && body.operation !== 'action') || typeof body.actionId !== 'string' ||
     typeof body.roomId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.roomId) ||
-    !/^[0-9a-f-]{36}$/i.test(body.actionId) || typeof body.actionType !== 'string' ||
-    !CLIENT_ACTIONS.has(body.actionType) || !Number.isSafeInteger(body.expectedRevision) ||
-    !body.payload || typeof body.payload !== 'object' || Array.isArray(body.payload)) {
+    !/^[0-9a-f-]{36}$/i.test(body.actionId) || typeof actionType !== 'string' ||
+    (!aiAdvance && !CLIENT_ACTIONS.has(actionType)) || !Number.isSafeInteger(body.expectedRevision) ||
+    !actionPayload || typeof actionPayload !== 'object' || Array.isArray(actionPayload)) {
     return respond({ error: 'Invalid action request' }, 400);
   }
   const ipActionLimit = await applyIpLimit('action', 60);
   if (ipActionLimit) return ipActionLimit;
   let actionPayloadBytes: number;
   try {
-    actionPayloadBytes = new TextEncoder().encode(stableJson(body.payload)).byteLength;
+    actionPayloadBytes = new TextEncoder().encode(stableJson(actionPayload)).byteLength;
   } catch {
     return respond({ error: 'Invalid action payload' }, 400);
   }
@@ -284,13 +287,13 @@ Deno.serve(async request => {
   if (previousAction) {
     let samePayload = false;
     try {
-      samePayload = stableJson(previousAction.payload) === stableJson(body.payload);
+      samePayload = stableJson(previousAction.payload) === stableJson(actionPayload);
     } catch {
       return respond({ error: 'Conflicting duplicate action' }, 409);
     }
     const sameRequest = previousAction.actor_id === user.id &&
       previousAction.expected_revision === body.expectedRevision &&
-      previousAction.action_type === body.actionType &&
+      previousAction.action_type === actionType &&
       samePayload;
     if (!sameRequest) return respond({ error: 'Conflicting duplicate action' }, 409);
     if (!previousAction.result || Object.keys(previousAction.result).length === 0) {
@@ -310,13 +313,17 @@ Deno.serve(async request => {
     return respond({ error: 'Authoritative state requires recovery' }, 409);
   }
 
+  const actorId = aiAdvance ? getServerAiActor(state) : user.id;
+  if (!actorId) return respond({ error: 'No server-authorized AI action is pending' }, 409);
   let transition;
   try {
     transition = applyAction(state, {
       actionId: body.actionId,
-      actorId: user.id,
-      actionType: body.actionType,
-      payload: { ...(body.payload as Record<string, unknown>), expectedRevision: body.expectedRevision }
+      actorId,
+      actionType,
+      payload: { ...(actionPayload as Record<string, unknown>), expectedRevision: body.expectedRevision },
+      trustedSystemAction: aiAdvance,
+      autoRunAI: !aiAdvance
     });
   } catch {
     return respond({ error: 'Action rejected; refresh the match state and retry if appropriate' }, 400);
@@ -337,15 +344,15 @@ Deno.serve(async request => {
   const result = {
     revision: transition.appliedRevision,
     actionId: body.actionId,
-    actionType: body.actionType
+    actionType
   };
   const { data: committed, error: commitError } = await admin.rpc('royal_commit_authoritative_transition', {
     p_room_id: body.roomId,
     p_actor_id: user.id,
     p_action_id: body.actionId,
     p_expected_revision: body.expectedRevision,
-    p_action_type: body.actionType,
-    p_payload: body.payload,
+    p_action_type: actionType,
+    p_payload: actionPayload,
     p_private_state: transition.state,
     p_player_views: views,
     p_history_entries: transition.historyEntries,

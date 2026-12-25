@@ -52,6 +52,8 @@ export function mapPlayerView(viewState, currentUserId) {
     winnerId: mapPlayerId(sourceAuction.winnerId),
     bids: Object.fromEntries(Object.entries(sourceAuction.bids || {}).map(([id, bid]) => [mapPlayerId(id), bid])),
     bidByPlayerId: Object.fromEntries(Object.entries(sourceAuction.bids || {}).map(([id, bid]) => [mapPlayerId(id), bid])),
+    bidReasons: Object.fromEntries(Object.entries(sourceAuction.bidReasons || {})
+      .map(([id, reason]) => [mapPlayerId(id), reason])),
     results: (sourceAuction.results || []).map(entry => ({ ...entry, playerId: mapPlayerId(entry.playerId) }))
   } : null;
   const sourceTrade = viewState.private?.pendingTradeOffer;
@@ -77,6 +79,7 @@ export function mapPlayerView(viewState, currentUserId) {
     round: viewState.round,
     phase: viewState.phase,
     currentPlayerIndex: viewState.currentPlayerIndex,
+    aiActionPending: viewState.serverAiPending === true,
     currentUserIndex: currentPlayerIndex,
     players: players.map((player, id) => ({
       ...player,
@@ -85,7 +88,7 @@ export function mapPlayerView(viewState, currentUserId) {
       tokenTitle: ['शाही हाथी', 'स्वर्ण ताज', 'शाही रथ', 'केसरी शेर', 'राजसी मोर', 'शाही अश्व', 'समुद्री जहाज', 'रेल इंजन'][id],
       color: ['#DC2626', '#2563EB', '#059669', '#9333EA', '#D97706', '#DB2777', '#0D9488', '#4F46E5'][id],
       icon: ['fa-chess-knight', 'fa-crown', 'fa-chess-rook', 'fa-shield-halved', 'fa-feather-pointed', 'fa-horse-head', 'fa-ship', 'fa-train'][id],
-      isAI: false
+      isAI: player.isAI === true
     })),
     ownership,
     lastDice: Array.isArray(viewState.lastDice) ? viewState.lastDice.slice() : [1, 1],

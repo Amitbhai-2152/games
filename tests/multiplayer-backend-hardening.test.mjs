@@ -5,6 +5,8 @@ import path from 'node:path';
 const root = process.cwd();
 const edge = fs.readFileSync(path.join(root, 'supabase', 'functions', 'royal-action', 'index.ts'), 'utf8');
 const migration = fs.readFileSync(path.join(root, 'multiplayer', '007_authoritative_start_and_hardening.sql'), 'utf8');
+const aiMigration = fs.readFileSync(path.join(root, 'multiplayer', '008_server_authoritative_ai.sql'), 'utf8');
+const timestampedAiMigration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261225000800_royal_server_authoritative_ai.sql'), 'utf8');
 const client = fs.readFileSync(path.join(root, 'multiplayer', 'client.js'), 'utf8');
 const engine = fs.readFileSync(path.join(root, 'multiplayer', 'engine.mjs'), 'utf8');
 
@@ -69,6 +71,38 @@ test('backend rejects oversized bodies and client-controlled system actions', ()
   assert.match(edge, /royal_check_rate_limit/);
 });
 
+test('AI actions are derived and authorized server-side, with hosted AI-seat checks preserved', () => {
+  const clientActions = edge.slice(edge.indexOf('const CLIENT_ACTIONS'), edge.indexOf('function jsonResponse'));
+  assert.doesNotMatch(clientActions, /RUN_AI_TURN/);
+  assert.match(edge, /body\.operation === 'ai-turn'/);
+  assert.match(edge, /getServerAiActor\(state\)/);
+  assert.match(edge, /trustedSystemAction: aiAdvance/);
+  assert.match(edge, /autoRunAI: !aiAdvance/);
+  assert.match(client, /operation:'ai-turn'/);
+  assert.doesNotMatch(client.slice(client.indexOf('export async function advanceAiTurn')), /actorId/);
+  assert.doesNotMatch(aiMigration, /AI seats are not enabled/);
+  assert.match(aiMigration, /ai_count >= \(p_config->>'playerCount'\)::integer/);
+  assert.match(aiMigration, /p_private_state->>'rulesVersion' <> 'royal-original-v1'/);
+  assert.match(aiMigration, /players\.value->>'isAI'='true'/);
+  assert.equal(timestampedAiMigration, aiMigration);
+
+  const functionSource = (sql, name) => {
+    const match = sql.match(new RegExp(`create or replace function public\\.${name}\\([\\s\\S]*?\\$\\$;`));
+    assert.ok(match, `missing function ${name}`);
+    return match[0].trim();
+  };
+  assert.equal(
+    functionSource(migration, 'royal_set_config')
+      .replace(/  if ai_count > 0 then raise exception 'AI seats are not enabled until server AI execution is complete'; end if;\r?\n/, ''),
+    functionSource(aiMigration, 'royal_set_config')
+  );
+  assert.equal(
+    functionSource(migration, 'royal_start_authoritative_match')
+      .replace(/  if jsonb_array_length\(coalesce\(room\.config->'aiSeats','\[\]'::jsonb\)\) > 0\r?\n    then raise exception 'AI seats are not enabled'; end if;\r?\n/, ''),
+    functionSource(aiMigration, 'royal_start_authoritative_match')
+  );
+});
+
 test('browser requests require an explicit origin allowlist and handle preflight', () => {
   assert.match(edge, /ROYAL_ALLOWED_ORIGINS/);
   assert.match(edge, /request\.method === 'OPTIONS'/);
@@ -108,8 +142,8 @@ test('player views redact opponents’ hidden power cards and sealed bids', () =
 });
 
 test('all new security-definer RPCs pin search_path and client grants are restricted', () => {
-  const declarations = [...migration.matchAll(/create or replace function public\.([\w]+)\([\s\S]*?\$\$;/g)];
-  assert.ok(declarations.length >= 8);
+  const declarations = [...`${migration}\n${aiMigration}`.matchAll(/create or replace function public\.([\w]+)\([\s\S]*?\$\$;/g)];
+  assert.ok(declarations.length >= 10);
   for (const declaration of declarations) {
     assert.match(declaration[0], /security definer set search_path=''/, declaration[1]);
   }

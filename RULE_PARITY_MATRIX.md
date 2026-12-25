@@ -58,11 +58,11 @@ the original HTML, not multiplayer rule parity.
 | World-event rent/build/start effects | Event catalog and transition hooks exist | Direct event IDs and rent outcomes; build discount test | Implemented and tested |
 | Human sealed-bid auction | Private bids, eligibility, bid range, deterministic tie ordering and settlement; human action path is integrated | Sealed-bid privacy and deterministic auction tests; owner reports 14/15 Phase 7B checks passed overall | Implemented but unverified |
 | Auction reveal animation / delayed finalization | Outcome commits only after eligible human bids submit; the board adapter displays confirmed reveal state and animation is presentation-only | Engine tests; per-feature browser acceptance not recorded | Partially implemented |
-| AI sealed-auction bidding | No authoritative AI auction strategy/execution in production pathway | Original `getAISealedAuctionBid` regression tests cover only the original HTML | Missing |
+| AI sealed-auction bidding | Server-authoritative AI bidding, validation, commit-after-human-bids and privacy | `AI sealed bids are validated, committed only after human bids, and hidden before reveal` | Implemented and tested |
 | Trade proposal, consent, transfer and mortgage fees | Recipient-only approval; revalidates ownership/cash; executes cash/property/fees | `accepted trades match original cash, mortgage-fee and ownership outcomes` directly runs original helper and multiplayer transition | Implemented and tested |
-| AI trade valuation/acceptance | Not run by multiplayer engine; original AI uses separate valuation and decision logic | Original AI and trade-consent regression tests only | Missing |
+| AI trade valuation/acceptance | Server-authoritative AI trade acceptance using the original valuation logic | `AI accepts favorable trades and settles debt through validated rescue actions` | Implemented and tested |
 | Even building, group ownership and bank house/hotel stock | Restrictions, stock and event discount are represented | Building-stock and subsidy test; no full source-derived outcome matrix | Implemented but unverified |
-| Build/sell amounts and historical cost handling | Cost/refund logic is present | No exhaustive direct source comparison across upgrades/sales | Implemented but unverified |
+| Build/sell amounts and historical cost handling | Cost/refund logic with build-history backfill/truncation and valid zero costs | `structure sales refund half of the actual recorded cost and repair corrupted history` | Implemented and tested |
 | Mortgage, redemption and accrued transfer interest | Principal, redemption and transfer fee helpers | Direct formula comparison; trade test compares fee outcome | Implemented and tested |
 
 ## Debt, RBI, bankruptcy and victory
@@ -73,13 +73,13 @@ the original HTML, not multiplayer rule parity.
 | Rescue loan, ₹2,000 advance / ₹2,200 balance | Eligibility, one-use flag and balance are represented | RBI rescue/net-worth tests | Implemented and tested |
 | Bankruptcy after eligible liquidation | Blocks declaration while recoverable structures/mortgages remain | Bankruptcy eligibility test | Implemented and tested |
 | Creditor bankruptcy transfers cash/assets and mortgage fees | Transfers remaining assets and settles fees | Direct comparison with original bankruptcy source plus transfer test | Implemented and tested |
-| Bank-creditor bankruptcy releases assets | Releases ownership for bank debt | No direct source comparison | Implemented but unverified |
+| Bank-creditor bankruptcy releases assets | Releases ownership for bank debt | `bank-creditor bankruptcy releases remaining assets and matches the original final state` | Implemented and tested |
 | Gift/jail/power-card continuations after debt settlement | Gift, jail fine and return-phase paths exist; all original nested callbacks are not proven | Gift and interruption-recovery tests | Partially implemented |
 | RBI audit schedule, fee, queue, hearing surcharge, rescue/liquidation, report and inflation | Engine starts scheduled audits on the original round boundary; no independent scheduled worker is needed for that path | RBI schedule/workout tests; live round-boundary acceptance not recorded | Partially implemented |
-| Full AI RBI liquidation | Not connected to authoritative engine; lobby rejects AI seats | Original `executeSmartAILiquidation` regression tests cover original code only | Missing |
+| Full AI RBI liquidation | Server-authoritative AI RBI liquidation and workout | `AI debt liquidation exceeds 96 actions without losing idempotency or creditor transfers` and `AI resolves its RBI workout using the original fee and report sequence` | Implemented and tested |
 | Power-card outcomes (Shield, Train, Trap, Raid) | Player-triggered effect transitions exist | `all player power-card effects apply authoritative original outcomes`; no complete source-to-source comparison | Implemented but unverified |
-| AI power-card strategy | Strategy plan and decision loop not ported to authoritative engine | Original AI strategy tests only | Missing |
-| AI roll, purchase, building, mortgage, debt and full turn logic | `RUN_AI_TURN` is a limited roll/purchase/advance stub and is not exposed by Edge Function; AI seats are explicitly disabled in lobby/start SQL | One reserve-safe purchase unit test is insufficient for parity | Partially implemented |
+| AI power-card strategy | Server-authoritative AI power-card selection | `AI preserves even construction, mortgage redemption, power-card and bail choices` | Implemented and tested |
+| AI roll, purchase, building, mortgage, debt and full turn logic | Server-authoritative AI turn automation, consecutive AI seats and Edge `ai-turn` authorization | `server AI turn buys by original policy...`, `human turn commits atomically with the following server AI turn`, `consecutive AI seats are processed in bounded, recoverable revisions` | Implemented and tested |
 | One-survivor victory and zero-survivor draw | Engine marks finished/game-over | Victory/draw test | Implemented and tested |
 | Final scoreboard, fanfare and confetti | Remain in original browser game; no authoritative multiplayer presentation integration | Original victory-presentation regression suite | Not applicable |
 
@@ -104,10 +104,11 @@ the original HTML, not multiplayer rule parity.
   selected rent outcomes, selected trade outcomes and creditor bankruptcy
   transfers. They do **not** establish parity for every game action or
   asynchronous sequence.
-- AI is a hard stop: auction, trade, RBI-liquidation and power-card strategies,
-  plus complete AI turn execution, are not safely represented by the current
-  authoritative engine. Lobby/initialization SQL correctly refuses AI seats
-  rather than pretending that the incomplete `RUN_AI_TURN` stub is equivalent.
+- AI policies and turn execution are implemented server-side and covered by
+  focused engine/Edge tests, but migration 008 is not applied and the
+  Edge/engine updates are not deployed; AI seats must not be enabled in the
+  hosted lobby until that is verified. The authoritative path uses the ported
+  decision logic rather than calling the HTML AI functions directly.
 - The HTML AI functions are coupled to the original global game state,
   callbacks, DOM/timers and browser decision workflow. They need a bounded
   extraction/adapter plus original-vs-multiplayer decision tests before they

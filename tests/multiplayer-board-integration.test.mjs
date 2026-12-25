@@ -42,6 +42,37 @@ test('maps authorized server player IDs and ownership onto board seat indices', 
   assert.deepEqual(state.lastDice, [2, 4]);
 });
 
+test('maps AI seats as non-human and requests their turn only through the server operation', () => {
+  const source = view({
+    currentPlayerIndex: 0,
+    serverAiPending: true,
+    ownership: {},
+    phase: 'AUCTION',
+    players: [
+      { ...view().players[0], id: 'ai:0', isAI: true },
+      { ...view().players[1], id: 'guest-id', isAI: false }
+    ],
+    auction: {
+      stage: 'REVEAL',
+      activeBidders: ['ai:0', 'guest-id'],
+      bids: { 'ai:0': 500 },
+      bidReasons: { 'ai:0': 'AI valuation reason' },
+      initiatorId: 'ai:0',
+      winnerId: 'ai:0',
+      results: [{ playerId: 'ai:0', bid: 500, reason: 'AI valuation reason' }]
+    }
+  });
+  const state = mapPlayerView(source, 'guest-id');
+  assert.equal(state.players[0].isAI, true);
+  assert.equal(state.players[1].isAI, false);
+  assert.equal(state.aiActionPending, true);
+  assert.equal(state.auction.bidReasons[0], 'AI valuation reason');
+  assert.equal(state.auction.results[0].playerId, 0);
+  assert.match(boardClientSource, /advanceAiTurn\(roomId, view\.revision\)/);
+  assert.match(boardClientSource, /shouldAdvanceAi\(view\)/);
+  assert.match(boardClientSource, /aiAdvancePending/);
+});
+
 test('rejects an account without a private player view', () => {
   assert.throws(() => mapPlayerView(view(), 'outsider-id'), /no player view/i);
 });
@@ -109,6 +140,16 @@ test('host lobby preserves both original rule toggles in saved configuration', (
   assert.match(lobbyHtml, /jailRentAllowed:el\('jailRentAllowed'\)\.value==='true'/);
   assert.match(lobbyHtml, /progressiveElimination:el\('progressiveElimination'\)\.value==='true'/);
   assert.match(lobbyHtml, /if\(!configDirty\)/);
+});
+
+test('host lobby can designate empty seats as AI and sends them with configuration', () => {
+  assert.match(lobbyHtml, /id="aiSeatChecks"/);
+  assert.match(lobbyHtml, /function renderAiSeats/);
+  assert.match(lobbyHtml, /const aiSeats=\[\.\.\.el\('aiSeatChecks'\)/);
+  assert.match(lobbyHtml, /progressiveElimination:el\('progressiveElimination'\)\.value==='true',aiSeats\}/);
+  assert.match(lobbyHtml, /At least one seat must be a human player/);
+  assert.match(lobbyHtml, /Occupied by a human player/);
+  assert.doesNotMatch(lobbyHtml, /progressiveElimination:el\('progressiveElimination'\)\.value==='true',aiSeats:\[\]/);
 });
 
 test('room roster exposes accessible seat avatars, readiness, and connection state', () => {

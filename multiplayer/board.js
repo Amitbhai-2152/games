@@ -1,4 +1,5 @@
 import {
+  advanceAiTurn,
   getCurrentUserId,
   readPlayerView,
   submitMatchAction,
@@ -61,6 +62,8 @@ if (roomId) {
   let visualActivity = '';
   let rollingStartedAt = 0;
   let visualGeneration = 0;
+  let aiAdvancePending = false;
+  let aiRequestedRevision = -1;
   let unsubscribe;
   let recoveryTimer;
   let recoveryPromise;
@@ -434,6 +437,28 @@ if (roomId) {
     renderStatus();
   }
 
+  function shouldAdvanceAi(view) {
+    return view.aiActionPending === true;
+  }
+
+  function requestAiAdvance(view) {
+    if (!shouldAdvanceAi(view) || aiAdvancePending || aiRequestedRevision === view.revision) return;
+    aiAdvancePending = true;
+    aiRequestedRevision = view.revision;
+    void advanceAiTurn(roomId, view.revision)
+      .then(() => recover())
+      .catch(async error => {
+        aiRequestedRevision = -1;
+        await recover();
+        if (currentView?.revision > view.revision) return;
+        setStatus(`AI turn could not be completed: ${error.message}. The match state is unchanged; retry after reconnecting.`, true);
+      })
+      .finally(() => {
+        aiAdvancePending = false;
+        if (currentView?.revision > view.revision) requestAiAdvance(currentView);
+      });
+  }
+
   function applyView(row, clearError = false) {
     if (clearError) stickyError = '';
     if (!row || !Number.isSafeInteger(row.revision) || row.revision <= revision) {
@@ -481,6 +506,7 @@ if (roomId) {
 
     updateControls(mapped);
     renderStatus(clearError);
+    requestAiAdvance(mapped);
   }
 
   function recover(clearError = false) {

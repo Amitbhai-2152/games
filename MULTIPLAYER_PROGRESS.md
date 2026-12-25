@@ -4,8 +4,11 @@
 
 **Release acceptance: NOT COMPLETE.** The owner reports Phase 7A/7A.1 passed
 30/30 live checks and Phase 7B passed 14/15. Phase 7B.1 fixed the end-turn
-handler locally; its live retest is pending. Phase 7C AI and complete original-
-rule parity are not complete.
+handler locally; its live retest is pending. The server-authoritative AI path,
+engine automation, Edge AI-turn authorization, view mapping, lobby AI-seat
+selection and migration 008 are present locally and covered by focused tests,
+but 008 is not applied and the Edge/engine updates are not deployed; live AI
+verification and complete original-rule parity remain open.
 
 ## Safety and environment
 
@@ -41,8 +44,14 @@ rule parity are not complete.
   ledger remains the production idempotency source.
 - Added focused tests for unknown action fields, malicious client flags,
   bounded/archive history, per-IP limit routing and SQL staging assertions.
-- Preserved and documented remaining AI gaps rather than enabling an
-  incomplete implementation.
+- Added lobby AI-seat selection (host-only, empty seats only) and wired it
+  through the config/start path so the implemented AI seats are usable.
+- Fixed engine parity for mortgaged-property bankruptcy transfers (reset
+  `mortgageInterestPaid`, clear the transfer fee only when paid) and for
+  structure sales when build-cost history is short, truncated, or contains a
+  valid zero cost.
+- Added focused regression tests for both and for lobby AI-seat wiring; the
+  engine suite is 47 checks and board integration is 17.
 - Fixed the Phase 7B `handleEndTurn` route to authoritative `END_TURN`; live
   retest remains pending.
 - Added an original-game lobby entry, host controls for both original rule
@@ -72,9 +81,9 @@ trade-consent-regression.test.js
 victory-celebration-regression.test.js
 ```
 
-Result: **12/12 scripts passed; Node runner 26/26, 0 failures.** Script-
-reported checks total **178**: 117 original-game, 8 backend-static, 16 board-
-integration and 37 multiplayer-engine checks.
+Result: **12/12 scripts passed; 0 failures.** Script-reported checks total
+**190**: 117 original-game/AI/RBI, 9 backend-static, 17 board-integration and
+47 multiplayer-engine checks.
 
 These are local Node tests. Backend hardening tests inspect source text and do
 not execute PostgreSQL, RLS, Edge Functions or network requests.
@@ -131,9 +140,12 @@ verification of migration history was not repeated here.
 
 ## Remaining blockers
 
-1. Complete and source-parity-test server-authoritative AI policies and turn
-   execution. AI seats remain explicitly disabled; do not enable the current
-   partial `RUN_AI_TURN` stub.
+1. Apply migration 008 and redeploy the updated `royal-action`/engine, then
+   run the owner's live AI-seat verification (host configures empty seats as
+   AI, start, consecutive AI turns, sealed auctions/trades/RBI/power cards).
+   The local AI implementation and tests are complete; deployment and live
+   verification remain. Do not enable AI seats in the hosted lobby until 008
+   is applied.
 2. Complete direct parity tests for remaining partial/unverified gift,
    special-location, bankruptcy and pending-action sequences.
 3. Perform the owner's consolidated live retest, especially the fixed end-turn

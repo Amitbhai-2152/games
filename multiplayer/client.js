@@ -89,6 +89,16 @@ export async function submitMatchAction(roomId,action){
  return data;
 }
 
+export async function advanceAiTurn(roomId,expectedRevision){
+ if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new Error('Invalid AI turn revision');
+ await authenticate();
+ const {data,error}=await client.functions.invoke('royal-action',{
+  body:{operation:'ai-turn',roomId,actionId:crypto.randomUUID(),expectedRevision}
+ });
+ if(error)throw error;
+ return data;
+}
+
 export async function setReady(roomId,ready){
  return rpc('royal_set_ready',{p_room_id:roomId,p_ready:ready});
 }

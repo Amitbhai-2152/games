@@ -648,7 +648,7 @@ test('creditor bankruptcy transfers remaining cash and property with mortgage fe
   state.phase = 'DEBT_SETTLEMENT';
   state.players[0].cash = 50;
   state.players[1].cash = 1000;
-  state.ownership[1] = { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: true };
+  state.ownership[1] = { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: true, mortgageInterestPaid: true };
   state.pendingDebt = { playerId: ids[0], amount: 500, creditorId: ids[1], reason: 'rent', jackpotShareRate: 0.5 };
   const bankrupt = applyAction(state, {
     actionId: '80808080-8080-4080-8080-808080808080',
@@ -660,6 +660,7 @@ test('creditor bankruptcy transfers remaining cash and property with mortgage fe
   assert.equal(bankrupt.players[1].cash, 1025);
   assert.equal(bankrupt.ownership[1].ownerId, ids[1]);
   assert.equal(bankrupt.ownership[1].mortgageTransferInterestDue, 0);
+  assert.equal(bankrupt.ownership[1].mortgageInterestPaid, true);
   assert.equal(bankrupt.jackpotPot, 1013);
 });
 
@@ -677,7 +678,7 @@ test('creditor bankruptcy cash and mortgage transfers match the original source'
   const original = {
     gameState: {
       players: originalPlayers,
-      ownership: { 1: { ownerId: 0, houses: 0, buildCosts: [], mortgaged: true } },
+      ownership: { 1: { ownerId: 0, houses: 0, buildCosts: [], mortgaged: true, mortgageInterestPaid: true } },
       pendingDebt: { playerId: 0, amount: 500, creditorId: 1, creditorName: 'Creditor' },
       jackpotPot: 1000
     },
@@ -722,6 +723,132 @@ test('creditor bankruptcy cash and mortgage transfers match the original source'
   assert.equal(multiplayer.ownership[1].ownerId === ids[1], original.gameState.ownership[1].ownerId === 1);
   assert.equal(multiplayer.ownership[1].mortgageTransferInterestDue || 0,
     original.gameState.ownership[1].mortgageTransferInterestDue || 0);
+  assert.equal(multiplayer.ownership[1].mortgageInterestPaid,
+    original.gameState.ownership[1].mortgageInterestPaid);
+});
+
+test('mortgaged property transfer defers the unpaid fee without restoring redemption', () => {
+  const ids = [
+    '10000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000002',
+    '30000000-0000-4000-8000-000000000003'
+  ];
+  const original = {
+    gameState: {
+      players: [
+        { id: 0, name: 'Debtor', cash: 0, bankrupt: false },
+        { id: 1, name: 'Creditor', cash: 1, bankrupt: false },
+        { id: 2, name: 'Other', cash: 1000, bankrupt: false }
+      ],
+      ownership: { 1: { ownerId: 0, houses: 0, buildCosts: [], mortgaged: true, mortgageInterestPaid: true, mortgageTransferInterestDue: 0 } },
+      pendingDebt: { playerId: 0, amount: 500, creditorId: 1, creditorName: 'Creditor' },
+      jackpotPot: 1000
+    },
+    BOARD_SPACES: extractOriginalArray('BOARD_SPACES'),
+    canSellEvenlyOnSpace: () => ({ allowed: false }),
+    canMortgageSpace: () => false,
+    ensureBuildCostHistory: property => property.buildCosts,
+    recordLedgerEntry() {},
+    formatRupee: String,
+    addLog() {},
+    setToast() {},
+    renderAll() {},
+    checkWinCondition: () => false,
+    handleEndTurn() {},
+    document: { getElementById: () => ({ classList: { add() {} } }) }
+  };
+  vm.createContext(original);
+  vm.runInContext(`
+    ${extractOriginalFunction('getMortgagePrincipal')}
+    ${extractOriginalFunction('getMortgageTransferInterest')}
+    ${extractOriginalFunction('confirmBankruptcy')}
+    globalThis.declareBankruptcy = confirmBankruptcy;
+  `, original);
+  original.declareBankruptcy();
+
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.players[0].cash = 0;
+  state.players[1].cash = 1;
+  state.phase = 'DEBT_SETTLEMENT';
+  state.ownership[1] = { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: true, mortgageInterestPaid: true, mortgageTransferInterestDue: 0 };
+  state.pendingDebt = { playerId: ids[0], amount: 500, creditorId: ids[1], reason: 'rent' };
+  const multiplayer = applyAction(state, {
+    actionId: '86868686-8686-4684-8684-868686868686',
+    actorId: ids[0], actionType: 'CONFIRM_BANKRUPTCY',
+    payload: { expectedRevision: 0, confirm: true }
+  }).state;
+
+  const fee = Math.ceil(Math.floor(Number(original.BOARD_SPACES[1].price) / 2) * 0.10);
+  assert.equal(multiplayer.players[1].cash, 1);
+  assert.equal(multiplayer.ownership[1].ownerId, ids[1]);
+  assert.equal(multiplayer.ownership[1].mortgageInterestPaid, false);
+  assert.equal(multiplayer.ownership[1].mortgageTransferInterestDue, fee);
+  assert.equal(original.gameState.ownership[1].mortgageInterestPaid, false);
+  assert.equal(original.gameState.ownership[1].mortgageTransferInterestDue, fee);
+});
+
+test('bank-creditor bankruptcy releases remaining assets and matches the original final state', () => {
+  const ids = [
+    '10000000-0000-4000-8000-000000000001',
+    '20000000-0000-4000-8000-000000000002',
+    '30000000-0000-4000-8000-000000000003'
+  ];
+  const original = {
+    gameState: {
+      players: [
+        { id: 0, name: 'Debtor', cash: 0, bankrupt: false },
+        { id: 1, name: 'Other', cash: 1000, bankrupt: false },
+        { id: 2, name: 'Other2', cash: 1000, bankrupt: false }
+      ],
+      ownership: {
+        1: { ownerId: 1, houses: 0, buildCosts: [], mortgaged: false },
+        2: { ownerId: 0, houses: 0, buildCosts: [], mortgaged: true, mortgageInterestPaid: false, mortgageTransferInterestDue: 0 }
+      },
+      pendingDebt: { playerId: 0, amount: 500, creditorId: null, creditorName: 'भारतीय रिज़र्व बैंक' },
+      jackpotPot: 1000
+    },
+    BOARD_SPACES: extractOriginalArray('BOARD_SPACES'),
+    canSellEvenlyOnSpace: () => ({ allowed: false }),
+    canMortgageSpace: () => false,
+    ensureBuildCostHistory: property => property.buildCosts,
+    recordLedgerEntry() {},
+    formatRupee: String,
+    addLog() {},
+    setToast() {},
+    renderAll() {},
+    checkWinCondition: () => false,
+    handleEndTurn() {},
+    document: { getElementById: () => ({ classList: { add() {} } }) }
+  };
+  vm.createContext(original);
+  vm.runInContext(`
+    ${extractOriginalFunction('getMortgagePrincipal')}
+    ${extractOriginalFunction('getMortgageTransferInterest')}
+    ${extractOriginalFunction('confirmBankruptcy')}
+    globalThis.declareBankruptcy = confirmBankruptcy;
+  `, original);
+  original.declareBankruptcy();
+
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.players[0].cash = 0;
+  state.phase = 'DEBT_SETTLEMENT';
+  state.ownership[1] = { ownerId: ids[1], houses: 0, buildCosts: [], mortgaged: false };
+  state.ownership[2] = { ownerId: ids[0], houses: 0, buildCosts: [], mortgaged: true, mortgageInterestPaid: false, mortgageTransferInterestDue: 0 };
+  state.pendingDebt = { playerId: ids[0], amount: 500, creditorId: null, reason: 'fee' };
+  const multiplayer = applyAction(state, {
+    actionId: '88888888-8888-4888-8888-888888888888',
+    actorId: ids[0], actionType: 'CONFIRM_BANKRUPTCY',
+    payload: { expectedRevision: 0, confirm: true }
+  }).state;
+
+  assert.equal(multiplayer.players[0].cash, 0);
+  assert.equal(multiplayer.players[0].bankrupt, true);
+  assert.equal(multiplayer.ownership[2], undefined);
+  assert.equal(multiplayer.ownership[1].ownerId, ids[1]);
+  assert.equal(original.gameState.players[0].cash, 0);
+  assert.equal(original.gameState.players[0].bankrupt, true);
+  assert.equal(original.gameState.ownership[2], undefined);
+  assert.equal(original.gameState.ownership[1].ownerId, 1);
 });
 
 test('bankruptcy is blocked while eligible liquidation remains', () => {
@@ -772,6 +899,60 @@ test('bankruptcy resumes the active turn or a power-card continuation', () => {
   }).state;
   assert.equal(resumed.currentPlayerIndex, 0);
   assert.equal(resumed.phase, 'PRE_ROLL');
+});
+
+test('structure sales refund half of the actual recorded cost and repair corrupted history', () => {
+  const groups = new Map();
+  for (const item of BOARD_SPACES) {
+    if (item.type !== 'city' || !item.group) continue;
+    if (!groups.has(item.group)) groups.set(item.group, []);
+    groups.get(item.group).push(item);
+  }
+  const group = [...groups.values()].find(items => items.length >= 2);
+  assert.ok(group, 'expected a colour group with at least two cities');
+
+  const original = {};
+  vm.createContext(original);
+  vm.runInContext(`
+    ${extractOriginalFunction('ensureBuildCostHistory')}
+    ${extractOriginalFunction('popStructureCost')}
+    globalThis.pop = popStructureCost;
+  `, original);
+
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const scenarios = [
+    { houses: 1, buildCosts: [] },
+    { houses: 1, buildCosts: [0] },
+    { houses: 2, buildCosts: [] },
+    { houses: 2, buildCosts: [0, 0] }
+  ];
+  scenarios.forEach((scenario, index) => {
+    const originalProp = { houses: scenario.houses, buildCosts: scenario.buildCosts.slice() };
+    const expectedRefund = Math.floor(original.pop(originalProp, group[0]) / 2);
+    originalProp.houses -= 1;
+    const state = createMatch({ memberIds: ids, hostId: ids[0] });
+    const player = state.players[0];
+    player.cash = 0;
+    for (const item of group) {
+      state.ownership[item.id] = {
+        ownerId: player.id,
+        houses: scenario.houses,
+        buildCosts: scenario.buildCosts.slice(),
+        mortgaged: false
+      };
+    }
+    state.phase = 'PRE_ROLL';
+    const result = applyAction(state, {
+      actionId: `00000000-0000-4000-8000-0000000000${String(index).padStart(2, '0')}`,
+      actorId: player.id,
+      actionType: 'SELL_STRUCTURE',
+      payload: { spaceId: group[0].id, expectedRevision: 0 }
+    }).state;
+    const sold = result.ownership[group[0].id];
+    assert.equal(sold.houses, originalProp.houses);
+    assert.deepEqual(sold.buildCosts, originalProp.buildCosts);
+    assert.equal(result.players[0].cash, expectedRefund);
+  });
 });
 
 test('trade proposal rejects buildings, invalid ownership and insufficient funds', () => {
@@ -1184,23 +1365,493 @@ test('backend staging exposes no direct frontend privileges or privileged secret
   assert.match(edge, /Authorization/);
   assert.doesNotMatch(edge, /SUPABASE_SERVICE_ROLE_KEY\s*=\s*['"]/);
   assert.doesNotMatch(rpc, /grant execute.*to anon|grant execute.*to authenticated/s);
+  assert.doesNotMatch(edge.match(/const CLIENT_ACTIONS = new Set\(\[([\s\S]*?)\]\);/)?.[1] || '', /RUN_AI_TURN/);
+  assert.match(edge, /body\.operation === 'ai-turn'/);
+  assert.match(edge, /getServerAiActor\(state\)/);
+  assert.match(edge, /trustedSystemAction: aiAdvance/);
 });
 
-test('server AI turn rolls and makes a reserve-safe purchase', () => {
+test('server AI turn buys by original policy, completes the turn, and cannot be client-invoked', () => {
   const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
-  let state = createMatch({ memberIds: ids, hostId: ids[0] });
-  state.players[0].isAI = true;
-  assert.throws(() => applyAction(state, { actionId: '95959595-9595-4959-9959-959595959595', actorId: ids[0], actionType: 'RUN_AI_TURN', payload: { expectedRevision: 0 }, rng: () => 0.1 }), /server controlled/i);
-  state.players[0].isAI = true;
-  state = applyAction(state, { actionId: '96969696-9696-4969-9969-969696969696', actorId: ids[0], actionType: 'RUN_AI_TURN', payload: { expectedRevision: 0 }, rng: () => 0.1, trustedSystemAction: true }).state;
-  assert.equal(state.rollAuditLog.length, 1);
-  if (state.phase === 'ACTION_DECISION') {
-    const position = state.players[0].position;
-    if (position === 1 || position === 2 || position === 4) {
-      state = applyAction(state, { actionId: '97979797-9797-4979-9979-979797979797', actorId: ids[0], actionType: 'RUN_AI_TURN', payload: { expectedRevision: state.revision }, rng: () => 0.1, trustedSystemAction: true }).state;
-      assert.ok(state.phase === 'POST_ROLL');
+  const state = createMatch({ memberIds: [ids[1]], hostId: ids[1], playerCount: 2, aiSeats: [0] });
+  const aiId = state.players[0].id;
+  state.players[0].powerCards = [];
+  assert.equal(state.players[0].isAI, true);
+  assert.equal(aiId, 'ai:0');
+  assert.throws(() => applyAction(state, {
+    actionId: '95959595-9595-4959-9959-959595959595',
+    actorId: ids[1],
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    rng: () => 0.1
+  }), /server controlled/i);
+  const transition = applyAction(state, {
+    actionId: '96969696-9696-4969-9969-969696969696',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    rng: () => 0.1,
+    trustedSystemAction: true
+  });
+  assert.equal(transition.state.revision, 1);
+  assert.ok(transition.state.rollAuditLog.length >= 1);
+  assert.equal(transition.state.ownership[4].ownerId, aiId);
+  assert.equal(transition.state.currentPlayerIndex, 1);
+  assert.equal(transition.state.phase, 'PRE_ROLL');
+  assert.ok(transition.state.actionLog.some(entry => entry.actionType === 'BUY_PROPERTY'));
+  assert.ok(transition.state.actionLog.some(entry => entry.actionType === 'END_TURN'));
+});
+
+test('human turn commits atomically with the following server AI turn', () => {
+  const humanId = '80000000-0000-4000-8000-000000000001';
+  const state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [1] });
+  state.players[1].powerCards = [];
+  state.phase = 'POST_ROLL';
+  const transition = applyAction(state, {
+    actionId: '81818181-8181-4818-8818-818181818181',
+    actorId: humanId,
+    actionType: 'END_TURN',
+    payload: { expectedRevision: 0 },
+    autoRunAI: true,
+    rng: () => 0.1
+  });
+  assert.equal(transition.state.revision, 1);
+  assert.equal(transition.state.currentPlayerIndex, 0);
+  assert.equal(transition.state.phase, 'PRE_ROLL');
+  assert.equal(transition.state.ownership[4].ownerId, 'ai:1');
+  assert.ok(transition.state.actionLog.some(entry => entry.actorId === 'ai:1' && entry.actionType === 'ROLL_DICE'));
+  assert.ok(transition.state.actionLog.some(entry => entry.actorId === 'ai:1' && entry.actionType === 'BUY_PROPERTY'));
+});
+
+test('consecutive AI seats are processed in bounded, recoverable revisions', () => {
+  const humanIds = ['81000000-0000-4000-8000-000000000001'];
+  let state = createMatch({
+    memberIds: humanIds,
+    hostId: humanIds[0],
+    playerCount: 3,
+    aiSeats: [0, 1]
+  });
+  state.players[0].powerCards = [];
+  state.players[1].powerCards = [];
+  state = applyAction(state, {
+    actionId: '82828282-8282-4828-8828-828282828282',
+    actorId: 'ai:0',
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.1
+  }).state;
+  assert.equal(state.revision, 1);
+  assert.equal(state.currentPlayerIndex, 1);
+  assert.equal(state.phase, 'PRE_ROLL');
+  assert.equal(buildPlayerView(state, humanIds[0]).serverAiPending, true);
+  assert.ok(!state.actionLog.some(entry => entry.actorId === 'ai:1'));
+
+  state = applyAction(state, {
+    actionId: '83838383-8383-4838-8838-838383838383',
+    actorId: 'ai:1',
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 1 },
+    trustedSystemAction: true,
+    rng: () => 0.1
+  }).state;
+  assert.equal(state.revision, 2);
+  assert.equal(state.currentPlayerIndex, 2);
+  assert.equal(buildPlayerView(state, humanIds[0]).serverAiPending, false);
+  assert.ok(state.actionLog.some(entry => entry.actorId === 'ai:1' && entry.actionType === 'ROLL_DICE'));
+});
+
+test('AI sealed bids are validated, committed only after human bids, and hidden before reveal', () => {
+  const humanId = '20000000-0000-4000-8000-000000000002';
+  let state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
+  const aiId = state.players[0].id;
+  state.phase = 'AUCTION';
+  state.auction = {
+    spaceId: 1,
+    minimumBid: 250,
+    activeBidders: [aiId, humanId],
+    stage: 'BIDDING',
+    bids: {},
+    bidReasons: {},
+    initiatorId: humanId,
+    results: [],
+    winnerId: null,
+    winningBid: 0
+  };
+  const beforeReveal = buildPlayerView(state, humanId);
+  assert.equal(beforeReveal.private.sealedBid, null);
+  assert.equal(Object.prototype.hasOwnProperty.call(beforeReveal.auction.bids, aiId), false);
+  const hiddenState = structuredClone(state);
+  hiddenState.auction.bids[aiId] = 400;
+  hiddenState.auction.bidReasons[aiId] = 'hidden AI valuation';
+  const hiddenView = buildPlayerView(hiddenState, humanId);
+  assert.equal(hiddenView.auction.bids[aiId], null);
+  assert.equal(hiddenView.auction.bidReasons[aiId], null);
+  assert.throws(() => applyAction(state, {
+    actionId: '97979797-9797-4979-9979-979797979797',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true
+  }), /authorized AI action/i);
+
+  const transition = applyAction(state, {
+    actionId: '98989898-9898-4989-8989-989898989898',
+    actorId: humanId,
+    actionType: 'AUCTION_SEALED_BID',
+    payload: { bid: 0, expectedRevision: 0 },
+    autoRunAI: true,
+    rng: () => 0.5
+  });
+  state = transition.state;
+  assert.equal(state.auction.stage, 'REVEAL');
+  assert.ok(state.auction.bids[aiId] >= state.auction.minimumBid);
+  assert.equal(state.auction.winnerId, aiId);
+  assert.ok(state.auction.results.find(entry => entry.playerId === aiId).reason);
+  assert.ok(state.actionLog.some(entry => entry.actorId === aiId && entry.actionType === 'AUCTION_SEALED_BID'));
+});
+
+test('AI accepts favorable trades and settles debt through validated rescue actions', () => {
+  const humanId = '20000000-0000-4000-8000-000000000002';
+  let state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
+  const aiId = state.players[0].id;
+  state.phase = 'TRADE_RESPONSE';
+  state.pendingTradeOffer = {
+    proposerId: humanId,
+    recipientId: aiId,
+    offerCash: 1000,
+    requestCash: 0,
+    offerPropId: 2,
+    requestPropId: 1,
+    returnPhase: 'POST_ROLL'
+  };
+  state.ownership[1] = { ownerId: aiId, houses: 0, mortgaged: false, buildCosts: [] };
+  state.ownership[2] = { ownerId: humanId, houses: 0, mortgaged: false, buildCosts: [] };
+  state = applyAction(state, {
+    actionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: state.revision },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  assert.equal(state.ownership[1].ownerId, humanId);
+  assert.equal(state.ownership[2].ownerId, aiId);
+  assert.ok(state.actionLog.some(entry => entry.actionType === 'ACCEPT_TRADE'));
+
+  state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
+  state.phase = 'TRADE_RESPONSE';
+  state.pendingTradeOffer = {
+    proposerId: humanId,
+    recipientId: aiId,
+    offerCash: 0,
+    requestCash: 0,
+    offerPropId: null,
+    requestPropId: 1,
+    returnPhase: 'POST_ROLL'
+  };
+  state.ownership[1] = { ownerId: aiId, houses: 0, mortgaged: false, buildCosts: [] };
+  state.ownership[2] = { ownerId: humanId, houses: 0, mortgaged: false, buildCosts: [] };
+  state.ownership[4] = { ownerId: humanId, houses: 0, mortgaged: false, buildCosts: [] };
+  state = applyAction(state, {
+    actionId: 'aaaaaaaa-aaaa-4aaa-8aaa-bbbbbbbbbbbb',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  assert.equal(state.ownership[1].ownerId, aiId);
+  assert.ok(state.actionLog.some(entry => entry.actionType === 'REJECT_TRADE'));
+
+  state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
+  state.phase = 'DEBT_SETTLEMENT';
+  state.players[0].cash = 0;
+  state.pendingDebt = {
+    playerId: aiId,
+    creditorId: humanId,
+    amount: 1500,
+    reason: 'test debt',
+    jackpotShareRate: 0.5,
+    continuation: { kind: 'RETURN_PHASE', phase: 'POST_ROLL' }
+  };
+  state = applyAction(state, {
+    actionId: 'abababab-abab-4bab-8bab-abababababab',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  assert.equal(state.pendingDebt, null);
+  assert.equal(state.players[0].cash, 500);
+  assert.equal(state.players[0].rescueUsed, true);
+  assert.ok(state.actionLog.some(entry => entry.actionType === 'USE_RESCUE_LOAN'));
+  assert.ok(state.actionLog.some(entry => entry.actionType === 'COMPLETE_DEBT_PAYMENT'));
+});
+
+test('AI preserves even construction, mortgage redemption, power-card and bail choices', () => {
+  const humanIds = Array.from({ length: 7 }, (_, index) =>
+    `30000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
+  let state = createMatch({
+    memberIds: humanIds,
+    hostId: humanIds[0],
+    playerCount: 8,
+    aiSeats: [0],
+    startingCash: 40000
+  });
+  const aiId = state.players[0].id;
+  state.phase = 'POST_ROLL';
+  for (const spaceId of [1, 2, 4]) {
+    state.ownership[spaceId] = { ownerId: aiId, houses: 0, mortgaged: false, buildCosts: [] };
+  }
+  state.players.slice(1).forEach(player => { player.position = 34; });
+  state = applyAction(state, {
+    actionId: 'acacacac-acac-4cac-8cac-acacacacacac',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  const houses = [1, 2, 4].map(spaceId => state.ownership[spaceId].houses);
+  assert.equal(state.actionLog.filter(entry => entry.actionType === 'BUILD_STRUCTURE').length, 8);
+  assert.ok(Math.max(...houses) - Math.min(...houses) <= 1);
+
+  state = createMatch({
+    memberIds: humanIds,
+    hostId: humanIds[0],
+    playerCount: 8,
+    aiSeats: [0],
+    startingCash: 40000
+  });
+  state.phase = 'POST_ROLL';
+  state.ownership[1] = { ownerId: aiId, houses: 0, mortgaged: true, buildCosts: [], mortgageTransferInterestDue: 0 };
+  state.ownership[2] = { ownerId: aiId, houses: 0, mortgaged: false, buildCosts: [] };
+  state.ownership[4] = { ownerId: aiId, houses: 0, mortgaged: false, buildCosts: [] };
+  state.players.slice(1).forEach(player => { player.position = 34; });
+  state = applyAction(state, {
+    actionId: 'adadadad-adad-4dad-8dad-adadadadadad',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  assert.equal(state.ownership[1].mortgaged, false);
+  assert.ok(state.actionLog.some(entry => entry.actionType === 'TOGGLE_MORTGAGE'));
+
+  const humanId = '40000000-0000-4000-8000-000000000001';
+  state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
+  state.players[0].cash = 15000;
+  state.players[1].cash = 20000;
+  state.players[0].powerCards = [{ type: 'IT_RAID', used: false }];
+  state = applyAction(state, {
+    actionId: 'acacacac-acac-4cac-8cac-acacacacacac',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  assert.equal(state.players[0].powerCards[0].used, true);
+  assert.ok(state.actionLog.some(entry => entry.actionType === 'USE_IT_RAID'));
+
+  state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
+  state.players[0].cash = 40000;
+  state.players[0].powerCards = [{ type: 'RENT_SHIELD', used: false }];
+  for (const spaceId of [1, 2, 4, 6, 7, 9, 11, 13, 14]) {
+    state.ownership[spaceId] = {
+      ownerId: humanId,
+      houses: 4,
+      mortgaged: false,
+      buildCosts: Array(4).fill(BOARD_SPACES[spaceId].houseCost)
+    };
+  }
+  state = applyAction(state, {
+    actionId: 'aeaeaeae-aeae-4eae-8eae-aeaeaeaeaeae',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  assert.equal(state.players[0].powerCards[0].used, true);
+  assert.ok(state.actionLog.some(entry => entry.actionType === 'USE_RENT_SHIELD'));
+
+  state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
+  state.players[0].powerCards = [{ type: 'VANDE_BHARAT', used: false }];
+  state = applyAction(state, {
+    actionId: 'afafafaf-afaf-4faf-8faf-afafafafafaf',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  assert.equal(state.players[0].powerCards[0].used, true);
+  assert.ok(state.actionLog.some(entry => entry.actionType === 'USE_VANDE_BHARAT'));
+
+  state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
+  state.phase = 'POST_ROLL';
+  state.players[0].cash = 40000;
+  state.players[0].powerCards = [{ type: 'MAGNET_TRAP', used: false }];
+  state.players[1].cash = 40000;
+  state.ownership[39] = {
+    ownerId: aiId,
+    houses: 4,
+    mortgaged: false,
+    buildCosts: [1500, 1500, 1500, 1500]
+  };
+  state = applyAction(state, {
+    actionId: 'bdbdbdbd-bdbd-4bdb-8bdb-bdbdbdbdbdbd',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  assert.equal(state.players[0].powerCards[0].used, true);
+  assert.equal(state.players[1].cash, 24375);
+  assert.ok(state.actionLog.some(entry => entry.actionType === 'USE_MAGNET_TRAP'));
+
+  state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
+  state.players[0].inJail = true;
+  state.players[0].jailTurns = 2;
+  state = applyAction(state, {
+    actionId: 'bebebebe-bebe-4ebe-8ebe-bebebebebebe',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  assert.ok(state.actionLog.some(entry => entry.actionType === 'PAY_BAIL'));
+  assert.ok(state.ledger.some(entry => entry.description === 'कारागार ज़ुर्माना भुगतान' && entry.delta === -500));
+});
+
+test('AI debt liquidation exceeds 96 actions without losing idempotency or creditor transfers', () => {
+  const humanIds = Array.from({ length: 7 }, (_, index) =>
+    `50000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
+  const state = createMatch({
+    memberIds: humanIds,
+    hostId: humanIds[0],
+    playerCount: 8,
+    aiSeats: [0]
+  });
+  const aiId = state.players[0].id;
+  state.phase = 'DEBT_SETTLEMENT';
+  state.players[0].cash = 0;
+  state.pendingDebt = {
+    playerId: aiId,
+    creditorId: humanIds[0],
+    amount: 999999,
+    reason: 'unpayable test debt',
+    jackpotShareRate: 0.5
+  };
+  for (const space of BOARD_SPACES) {
+    if (space.type === 'city' || space.type === 'utility') {
+      state.ownership[space.id] = {
+        ownerId: aiId,
+        houses: space.type === 'city' ? 4 : 0,
+        buildCosts: space.type === 'city' ? Array(4).fill(space.houseCost) : [],
+        mortgaged: false,
+        mortgageTransferInterestDue: 0
+      };
     }
   }
+  const request = {
+    actionId: 'afafafaf-afaf-4faf-8faf-afafafafafaf',
+    actorId: aiId,
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  };
+  const transition = applyAction(state, request);
+  assert.equal(transition.state.players[0].bankrupt, true);
+  assert.ok(transition.state.actionLog.filter(entry => entry.actionType === 'SELL_STRUCTURE').length > 60);
+  assert.ok(transition.state.actionLog.some(entry => entry.actionType === 'TOGGLE_MORTGAGE'));
+  assert.ok(transition.state.actionLog.some(entry => entry.actionId === request.actionId));
+  assert.equal(transition.state.actionLog.length, 128);
+  assert.equal(applyAction(transition.state, request).repeated, true);
+  assert.ok(Object.values(transition.state.ownership).some(property => property.ownerId === humanIds[0]));
+});
+
+test('AI resolves its RBI workout using the original fee and report sequence', () => {
+  const humanId = '60000000-0000-4000-8000-000000000001';
+  const state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
+  state.phase = 'RBI_WORKOUT';
+  state.rbiAudit = {
+    completedRound: 5,
+    auditStage: 1,
+    licenseFee: 1000,
+    queue: ['ai:0', humanId],
+    queueIdx: 0,
+    reportRows: [],
+    eliminatedByDefaultNames: [],
+    liquidatedByPlayer: {},
+    initialNetWorthByPlayer: { 'ai:0': state.players[0].cash },
+    finalized: false
+  };
+  const transition = applyAction(state, {
+    actionId: 'bcbcbcbc-bcbc-4bcb-8bcb-bcbcbcbcbcbc',
+    actorId: 'ai:0',
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  });
+  assert.ok(transition.state.actionLog.some(entry => entry.actionType === 'PAY_RBI_LICENSE'));
+  assert.equal(transition.state.rbiAudit.reportRows[0].fee, 1000);
+  assert.equal(transition.state.rbiAudit.queueIdx, 2);
+  assert.equal(transition.state.phase, 'RBI_AUDIT_REPORT');
+
+  const humanIds = Array.from({ length: 7 }, (_, index) =>
+    `70000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
+  const liquidationState = createMatch({
+    memberIds: humanIds,
+    hostId: humanIds[0],
+    playerCount: 8,
+    aiSeats: [0]
+  });
+  liquidationState.phase = 'RBI_WORKOUT';
+  liquidationState.players[0].cash = 0;
+  liquidationState.rbiAudit = {
+    completedRound: 20,
+    auditStage: 4,
+    licenseFee: 35000,
+    queue: ['ai:0', ...humanIds],
+    queueIdx: 0,
+    reportRows: [],
+    eliminatedByDefaultNames: [],
+    liquidatedByPlayer: {},
+    initialNetWorthByPlayer: { 'ai:0': 50000 },
+    finalized: false
+  };
+  for (const space of BOARD_SPACES) {
+    if (space.type === 'city' || space.type === 'utility') {
+      liquidationState.ownership[space.id] = {
+        ownerId: 'ai:0',
+        houses: space.type === 'city' ? 4 : 0,
+        buildCosts: space.type === 'city' ? Array(4).fill(space.houseCost) : [],
+        mortgaged: false,
+        mortgageTransferInterestDue: 0
+      };
+    }
+  }
+  const liquidation = applyAction(liquidationState, {
+    actionId: 'bcbcbcbc-bcbc-4bcb-8bcb-bcbcbcbcbcbc',
+    actorId: 'ai:0',
+    actionType: 'RUN_AI_TURN',
+    payload: { expectedRevision: 0 },
+    trustedSystemAction: true,
+    rng: () => 0.5
+  }).state;
+  assert.ok(liquidation.actionLog.filter(entry => entry.actionType === 'SELL_STRUCTURE').length > 60);
+  assert.equal(liquidation.players[0].bankrupt, false);
+  assert.equal(liquidation.rbiAudit.reportRows[0].paidFee, 35000);
+  assert.equal(liquidation.rbiAudit.reportRows[0].status, 'SURVIVED_FEE');
 });
 
 test('disconnect recovery returns latest private view and hides bids', () => {
