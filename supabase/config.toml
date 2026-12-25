@@ -1,0 +1,4 @@
+project_id = "royal-multiplayer-local"
+
+[functions.royal-action]
+verify_jwt = true

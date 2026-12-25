@@ -1,0 +1,75 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run RBI workout regression tests
+        run: node tests/rbi-workout-regression.test.js
+      - name: Run human trade-consent regression tests
+        run: node tests/trade-consent-regression.test.js
+      - name: Run auction, rent, payment and bankruptcy regressions
+        run: node tests/gameplay-regression.test.js
+      - name: Run situational live-dialogue regression tests
+        run: node tests/situational-dialogue-regression.test.js
+      - name: Run IndexedDB save/resume regression tests
+        run: node tests/indexeddb-save-resume.test.js
+      - name: Run premium victory presentation regression tests
+        run: node tests/victory-celebration-regression.test.js
+      - name: Run mobile and tablet layout regression tests
+        run: node tests/mobile-layout-regression.test.js
+      - name: Run strategic AI decision regression tests
+        run: node tests/ai-strategy-regression.test.js
+      - name: Run expanded original-rule preservation regression tests
+        run: node tests/rule-preservation-regression.test.js
+      - name: Run multiplayer engine security regression tests
+        run: node tests/multiplayer-engine.test.mjs
+      - name: Run multiplayer board integration regression tests
+        run: node tests/multiplayer-board-integration.test.mjs
+      - name: Run authenticated manual dialogue regression tests
+        run: node tests/manual-dialogue.test.mjs
+      - name: Prepare the approved release site
+        run: node scripts/prepare-release-site.mjs
+      - name: Run multiplayer backend hardening regression tests
+        run: node tests/multiplayer-backend-hardening.test.mjs
+      - name: Run cinematic lifecycle regression tests
+        run: node tests/cinematic-lifecycle.test.mjs
+      - name: Upload the release site as the Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: release-site
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Deploy the Pages artifact
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -13,6 +13,15 @@ on:
       - 'tests/victory-celebration-regression.test.js'
       - 'tests/mobile-layout-regression.test.js'
       - 'tests/ai-strategy-regression.test.js'
+      - 'tests/rule-preservation-regression.test.js'
+      - 'multiplayer/**'
+      - 'supabase/**'
+      - 'tests/multiplayer-engine.test.mjs'
+      - 'tests/multiplayer-board-integration.test.mjs'
+      - 'tests/multiplayer-backend-hardening.test.mjs'
+      - 'tests/cinematic-lifecycle.test.mjs'
+      - 'tests/manual-dialogue.test.mjs'
+      - 'scripts/prepare-release-site.mjs'
       - '.github/workflows/rbi-workout-regression.yml'
   pull_request:
     branches: [main]
@@ -26,6 +35,15 @@ on:
       - 'tests/victory-celebration-regression.test.js'
       - 'tests/mobile-layout-regression.test.js'
       - 'tests/ai-strategy-regression.test.js'
+      - 'tests/rule-preservation-regression.test.js'
+      - 'multiplayer/**'
+      - 'supabase/**'
+      - 'tests/multiplayer-engine.test.mjs'
+      - 'tests/multiplayer-board-integration.test.mjs'
+      - 'tests/multiplayer-backend-hardening.test.mjs'
+      - 'tests/cinematic-lifecycle.test.mjs'
+      - 'tests/manual-dialogue.test.mjs'
+      - 'scripts/prepare-release-site.mjs'
       - '.github/workflows/rbi-workout-regression.yml'
 
 jobs:
@@ -54,3 +72,17 @@ jobs:
         run: node tests/mobile-layout-regression.test.js
       - name: Run strategic AI decision regression tests
         run: node tests/ai-strategy-regression.test.js
+      - name: Run expanded original-rule preservation regression tests
+        run: node tests/rule-preservation-regression.test.js
+      - name: Run multiplayer engine security regression tests
+        run: node tests/multiplayer-engine.test.mjs
+      - name: Run multiplayer board integration regression tests
+        run: node tests/multiplayer-board-integration.test.mjs
+      - name: Run authenticated manual dialogue regression tests
+        run: node tests/manual-dialogue.test.mjs
+      - name: Prepare allowlisted release site
+        run: node scripts/prepare-release-site.mjs
+      - name: Run multiplayer backend hardening regression tests
+        run: node tests/multiplayer-backend-hardening.test.mjs
+      - name: Run cinematic lifecycle regression tests
+        run: node tests/cinematic-lifecycle.test.mjs
