@@ -234,25 +234,38 @@ function latestRollMarker(view) {
 }
 
 export function confirmedRollTransition(previous, next) {
-  if (!previous || !next || next.revision !== previous.revision + 1 ||
+  if (!previous || !next || next.revision <= previous.revision ||
     latestRollMarker(next) <= latestRollMarker(previous) ||
     !Array.isArray(next.lastDice) || next.lastDice.length !== 2) return null;
 
-  const playerIndex = previous.currentPlayerIndex;
-  const before = previous.players?.[playerIndex];
-  const after = next.players?.find(player => player.serverId === before?.serverId);
-  if (!before || !after) return null;
+  const latestRoll = (next.rollAuditLog || []).find(entry =>
+    Number.isSafeInteger(entry?.id) && entry.id === latestRollMarker(next));
+  if (!latestRoll) return null;
+  const after = next.players?.find(player => player.serverId === latestRoll.playerId);
+  if (!after) return null;
+  const before = previous.players?.find(player => player.serverId === latestRoll.playerId);
+  const rollsObserved = latestRollMarker(next) - latestRollMarker(previous);
 
-  const [first, second] = next.lastDice;
-  const distance = (after.position - before.position + 40) % 40;
-  const steps = first + second;
+  const dice = [latestRoll.d1, latestRoll.d2];
+  if (dice.some(value => !Number.isInteger(value) || value < 1 || value > 6)) return null;
+  const previousRollMarker = latestRollMarker(previous);
+  const diceSequence = (next.rollAuditLog || [])
+    .filter(entry => Number.isSafeInteger(entry?.id) && entry.id > previousRollMarker &&
+      Number.isInteger(entry.d1) && entry.d1 >= 1 && entry.d1 <= 6 &&
+      Number.isInteger(entry.d2) && entry.d2 >= 1 && entry.d2 <= 6)
+    .sort((left, right) => left.id - right.id)
+    .map(entry => [entry.d1, entry.d2]);
+  const distance = before ? (after.position - before.position + 40) % 40 : -1;
+  const steps = dice[0] + dice[1];
   return {
     playerIndex: next.players.indexOf(after),
-    from: before.position,
+    from: before?.position,
     to: after.position,
-    dice: next.lastDice.slice(),
+    dice,
+    diceSequence,
     steps,
-    animateMovement: distance === steps && distance > 0
+    rollsObserved,
+    animateMovement: rollsObserved === 1 && next.revision === previous.revision + 1 && distance === steps && distance > 0
   };
 }
 
@@ -268,6 +281,7 @@ export function createAiAdvanceController({
 }) {
   let pending = false;
   let requestedRevision = -1;
+  let acceptedRevision = -1;
   let retryRevision = -1;
   let retryCount = 0;
   let exhaustedRevision = -1;
@@ -286,6 +300,7 @@ export function createAiAdvanceController({
     retryCount = 0;
     exhaustedRevision = -1;
     requestedRevision = -1;
+    acceptedRevision = -1;
   }
 
   async function run(view) {
@@ -295,10 +310,13 @@ export function createAiAdvanceController({
     let failure = null;
     let recoveryCompleted = false;
     try {
-      try {
-        await advance(requested);
-      } catch (error) {
-        failure = error;
+      if (acceptedRevision !== requested) {
+        try {
+          const result = await advance(requested);
+          if (Number.isSafeInteger(result?.revision) && result.revision > requested) acceptedRevision = requested;
+        } catch (error) {
+          failure = error;
+        }
       }
       if (!failure) {
         try {
@@ -372,6 +390,7 @@ export function createAiAdvanceController({
     retryCount = 0;
     exhaustedRevision = -1;
     requestedRevision = -1;
+    acceptedRevision = -1;
     return request(getView());
   }
 
@@ -488,11 +507,15 @@ export function createMatchHistoryController({ loadPage, onPage = () => {}, onEr
       const page = validatePage(await loadPage(requestedRoom, requestedCursor, pageSize), requestedCursor);
       if (requestedGeneration !== generation || requestedRoom !== roomId) return [];
       const added = [];
-      let reachedLimit = false;
+      let shiftedWindow = false;
+      if (!wasHeadSync && rows.length >= maxRows && page.length) {
+        const evict = Math.min(page.length, rows.length);
+        for (const removed of rows.splice(0, evict)) keys.delete(`${removed.applied_revision}:${removed.event_index}`);
+        shiftedWindow = evict > 0;
+      }
       for (const row of page) {
         const key = `${row.applied_revision}:${row.event_index}`;
         if (!keys.has(key)) {
-          if (rows.length >= maxRows && !wasHeadSync) { reachedLimit = true; break; }
           keys.add(key); rows.push(row); added.push(row);
         }
       }
@@ -526,14 +549,8 @@ export function createMatchHistoryController({ loadPage, onPage = () => {}, onEr
           headTarget = previousCursor || cursor || { appliedRevision: Number.MAX_SAFE_INTEGER, eventIndex: 255 };
         }
       }
-      if (reachedLimit || (rows.length >= maxRows && hasMore)) {
-        limitReached = true;
-        if (!wasHeadSync) {
-          hasMore = false;
-          headSync = false;
-        }
-      }
-      onPage(added, rows.slice());
+      limitReached = false;
+      onPage(added, rows.slice(), { replaceWindow: shiftedWindow });
       onState(snapshot());
       return added;
     } catch (error) {

@@ -70,6 +70,7 @@ if (roomId) {
   let unsubscribe;
   let recoveryTimer;
   let recoveryPromise;
+  let recoveryAttempts = 0;
   let hasConnectedRealtime = false;
   let stickyError = '';
   let currentView;
@@ -85,7 +86,11 @@ if (roomId) {
   const historyController = createMatchHistoryController({
     loadPage: readMatchHistoryPage,
     onError: error => setStatus(`History could not be loaded: ${error.message}. Retry when connected.`, true),
-    onState: syncHistoryButtons
+    onState: syncHistoryButtons,
+    onPage: (added, rows, meta) => {
+      if (meta.replaceWindow) window.royalAppendMultiplayerHistory?.(rows, true);
+      else if (added.length) window.royalAppendMultiplayerHistory?.(added);
+    }
   });
   historyController.setRoom(roomId);
   function historyButton(containerId) {
@@ -96,9 +101,7 @@ if (roomId) {
     button.dataset.royalHistoryButton = 'true';
     button.className = 'mt-2 px-3 py-1 rounded-lg border border-teal-400/50 text-teal-200 text-xs font-bold';
     button.addEventListener('click', () => {
-      void historyController.loadMore().then(added => {
-        if (added.length) window.royalAppendMultiplayerHistory?.(added);
-      }).catch(() => {});
+      void historyController.loadMore().catch(() => {});
     });
     container.parentElement.append(button);
     historyButtons.push(button);
@@ -177,7 +180,7 @@ if (roomId) {
     return currentView?.players[currentView.currentUserIndex];
   }
 
-  function actionAllowed(actionType, payload = {}, pending = busy || visualBusy) {
+  function actionAllowed(actionType, payload = {}, pending = busy) {
     if (!canSubmitBoardAction(actionType, currentView, userId, pending)) return false;
     const player = ownPlayer();
     if (!player) return false;
@@ -457,7 +460,12 @@ if (roomId) {
     const remaining = Math.max(0, 460 - (Date.now() - startedAt));
     if (remaining) await new Promise(resolve => setTimeout(resolve, remaining));
     if (generation !== visualGeneration) return;
-    window.royalFinishMultiplayerRoll(plan.dice, nextView.revision);
+    const diceSequence = plan.diceSequence?.length ? plan.diceSequence : [plan.dice];
+    for (const dice of diceSequence) {
+      if (generation !== visualGeneration) return;
+      window.royalFinishMultiplayerRoll(dice, nextView.revision);
+      if (dice !== diceSequence.at(-1)) await new Promise(resolve => setTimeout(resolve, 120));
+    }
     visualActivity = '';
     if (plan.animateMovement) {
       visualBusy = true;
@@ -535,11 +543,23 @@ if (roomId) {
         applyView(row, clearError);
       } catch (error) {
         setStatus(`Match recovery failed: ${error.message}. Retry when connected.`, true);
+        throw error;
       } finally {
         recoveryPromise = null;
       }
     })();
     return recoveryPromise;
+  }
+
+  function scheduleRecoveryFallback() {
+    if (recoveryTimer) clearTimeout(recoveryTimer);
+    if (recoveryAttempts >= 5) return;
+    const delay = Math.min(30000, 1500 * (2 ** recoveryAttempts));
+    recoveryAttempts += 1;
+    recoveryTimer = setTimeout(() => {
+      recoveryTimer = null;
+      void recover().then(() => { recoveryAttempts = 0; }).catch(scheduleRecoveryFallback);
+    }, delay);
   }
 
   aiController = createAiAdvanceController({
@@ -623,12 +643,18 @@ if (roomId) {
   window.royalMultiplayerRequest = (actionType, payload = {}) => void dispatch(actionType, payload);
   window.royalMultiplayerUnsupported = showUnsupported;
   window.addEventListener('online', () => {
-    void recover();
+    clearTimeout(recoveryTimer);
+    recoveryTimer = null;
+    recoveryAttempts = 0;
+    void recover().catch(scheduleRecoveryFallback);
     void aiController.reconnect();
   });
-  window.addEventListener('offline', () => setStatus('Network disconnected. Match state is preserved for recovery.', true));
+  window.addEventListener('offline', () => {
+    setStatus('Network disconnected. Match state is preserved for recovery.', true);
+    scheduleRecoveryFallback();
+  });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) void recover();
+    if (!document.hidden) void recover().catch(scheduleRecoveryFallback);
   });
 
   const initializeMatch = async () => {
@@ -642,15 +668,17 @@ if (roomId) {
         }
       }, status => {
         if (status === 'SUBSCRIBED') {
-          if (hasConnectedRealtime) void recover();
+          clearTimeout(recoveryTimer);
+          recoveryTimer = null;
+          recoveryAttempts = 0;
+          if (hasConnectedRealtime) void recover().catch(scheduleRecoveryFallback);
           hasConnectedRealtime = true;
         } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
           setStatus('Realtime interrupted. Reconnecting to the match…', true);
-          clearTimeout(recoveryTimer);
-          recoveryTimer = setTimeout(() => void recover(), 1500);
+          scheduleRecoveryFallback();
         }
       });
-      await recover();
+      await recover().catch(() => scheduleRecoveryFallback());
     } catch (error) {
       setStatus(`Could not restore multiplayer match: ${error.message}`, true);
     }

@@ -11709,7 +11709,11 @@
             }
         };
 
-        window.royalAppendMultiplayerHistory = function (rows) {
+        window.royalAppendMultiplayerHistory = function (rows, replaceWindow = false) {
+            if (replaceWindow) {
+                multiplayerArchivedHistory.ledger.length = 0;
+                multiplayerArchivedHistory.dice.length = 0;
+            }
             rows.forEach(row => {
                 const event = row.event_data;
                 const player = gameState.players.find(candidate => candidate.serverId === event.playerId);

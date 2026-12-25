@@ -1,11 +1,44 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 const client = createClient('https://rbpplsyftqzojpvloezz.supabase.co','sb_publishable__Jbh2PPbxQCh5756gJsmRg_gXtUlbmM');
 let authPending;
+let turnstileScript;
+let captchaWidget;
+let captchaResolve;
+let captchaReject;
+function captchaToken(){
+ const siteKey=window.ROYAL_TURNSTILE_SITE_KEY;
+ if(typeof siteKey!=='string'||!siteKey.trim())return Promise.reject(new Error('Anonymous sign-in protection is not configured'));
+ if(!turnstileScript){
+  turnstileScript=new Promise((resolve,reject)=>{
+   if(window.turnstile){resolve();return;}
+   const script=document.createElement('script');
+   script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+   script.async=true;script.defer=true;script.onload=resolve;script.onerror=()=>reject(new Error('CAPTCHA could not be loaded'));
+   document.head.append(script);
+  }).catch(error=>{turnstileScript=null;throw error;});
+ }
+ return turnstileScript.then(()=>new Promise((resolve,reject)=>{
+  let container=document.getElementById('royal-turnstile');
+  if(!container){container=document.createElement('div');container.id='royal-turnstile';document.body.append(container);}
+  captchaResolve=resolve;
+  captchaReject=reject;
+  const options={sitekey:siteKey,callback:token=>{captchaResolve?.(token);captchaResolve=null;captchaReject=null;},
+   'expired-callback':()=>{captchaReject?.(new Error('CAPTCHA expired. Try again.'));captchaResolve=null;captchaReject=null;},
+   'error-callback':()=>{captchaReject?.(new Error('CAPTCHA verification failed. Try again.'));captchaResolve=null;captchaReject=null;return true;}};
+  try{
+   if(captchaWidget!==undefined)window.turnstile.reset(captchaWidget);
+   else captchaWidget=window.turnstile.render(container,options);
+   if(captchaWidget===undefined||captchaWidget===null)reject(new Error('CAPTCHA could not be initialized'));
+  }catch(error){reject(error);}
+ }));
+}
 async function authenticate(){
  if(!authPending) authPending=(async()=>{
  const {data,error}=await client.auth.getSession(); if(error) throw error;
  if(data.session) return data.session.user;
- const result=await client.auth.signInAnonymously(); if(result.error) throw result.error;
+ const token=await captchaToken();
+ const result=await client.auth.signInAnonymously({options:token?{captchaToken:token}:{}});
+ if(result.error) throw result.error;
  return result.data.user;
  })().finally(()=>{authPending=null});
  return authPending;

@@ -281,13 +281,20 @@ test('invalid history page is rejected atomically and the same cursor can retry'
 
 test('history cache stays bounded and live head recovery keeps the newest entries', async () => {
   let newHead = false;
+  let replacedWindow = false;
   const controller = createMatchHistoryController({
     pageSize: 3, maxRows: 3,
+    onPage: (_added, _rows, meta) => { replacedWindow ||= meta.replaceWindow; },
     loadPage: async (_roomId, cursor) => {
       if (!cursor && newHead) return [
         { applied_revision: 7, event_index: 0, event_type: 'dice', event_data: { id: 7 } },
         { applied_revision: 6, event_index: 0, event_type: 'ledger', event_data: { id: 6 } },
         { applied_revision: 5, event_index: 0, event_type: 'dice', event_data: { id: 5 } }
+      ];
+      if (cursor?.appliedRevision === 3) return [
+        { applied_revision: 2, event_index: 0, event_type: 'ledger', event_data: { id: 2 } },
+        { applied_revision: 1, event_index: 1, event_type: 'dice', event_data: { id: 1 } },
+        { applied_revision: 1, event_index: 0, event_type: 'ledger', event_data: { id: 0 } }
       ];
       return [
         { applied_revision: 5, event_index: 0, event_type: 'dice', event_data: { id: 5 } },
@@ -299,10 +306,13 @@ test('history cache stays bounded and live head recovery keeps the newest entrie
   controller.setRoom('room-bounded');
   await controller.loadMore();
   assert.equal(controller.snapshot().rows.length, 3);
-  assert.equal(controller.snapshot().limitReached, true);
+  assert.equal(controller.snapshot().hasMore, true, 'bounded cache does not permanently disable older archive pages');
+  await controller.loadMore();
+  assert.deepEqual(controller.snapshot().rows.map(row => row.applied_revision), [2, 1, 1]);
+  assert.equal(replacedWindow, true, 'UI receives a replacement window instead of accumulating DOM history');
   newHead = true;
   controller.observeRevision(7);
-  assert.deepEqual((await controller.loadMore()).map(row => row.applied_revision), [7, 6]);
+  assert.deepEqual((await controller.loadMore()).map(row => row.applied_revision), [7, 6, 5]);
   assert.deepEqual(controller.snapshot().rows.map(row => row.applied_revision), [7, 6, 5]);
   assert.equal(controller.snapshot().rows.length, 3);
 });
@@ -474,7 +484,7 @@ test('confirmed roll animation uses only the next authoritative revision and ski
       { ...view().players[0], position: 3 },
       view().players[1]
     ],
-    rollAuditLog: [{ id: 4 }]
+    rollAuditLog: [{ id: 4, playerId: 'host-id', d1: 1, d2: 1 }]
   }), 'host-id');
   const next = mapPlayerView(view({
     revision: 9,
@@ -485,18 +495,44 @@ test('confirmed roll animation uses only the next authoritative revision and ski
       view().players[1]
     ],
     lastDice: [2, 4],
-    rollAuditLog: [{ id: 5 }]
+    rollAuditLog: [{ id: 5, playerId: 'host-id', d1: 2, d2: 4 }]
   }), 'host-id');
 
   assert.deepEqual(confirmedRollTransition(previous, next), {
-    playerIndex: 0, from: 3, to: 9, dice: [2, 4], steps: 6, animateMovement: true
+    playerIndex: 0, from: 3, to: 9, dice: [2, 4], diceSequence: [[2, 4]], steps: 6, rollsObserved: 1, animateMovement: true
   });
-  assert.equal(confirmedRollTransition(previous, { ...next, revision: 10 }), null);
-  assert.equal(confirmedRollTransition(previous, { ...next, rollAuditLog: [{ id: 4 }] }), null);
+  assert.equal(confirmedRollTransition(previous, { ...next, revision: 10 }).animateMovement, false,
+    'a skipped revision suppresses token movement while still showing server dice');
+  assert.equal(confirmedRollTransition(previous, { ...next, rollAuditLog: [{ id: 4, playerId: 'host-id', d1: 1, d2: 1 }] }), null);
 
-  const newestFirstPrevious = { ...previous, rollAuditLog: [{ id: 8 }, { id: 7 }] };
-  const newestFirstNext = { ...next, revision: 9, rollAuditLog: [{ id: 9 }, { id: 8 }] };
+  const newestFirstPrevious = { ...previous, rollAuditLog: [{ id: 8, playerId: 'guest-id', d1: 2, d2: 2 }, { id: 7, playerId: 'host-id', d1: 1, d2: 1 }] };
+  const newestFirstNext = { ...next, revision: 9, rollAuditLog: [{ id: 9, playerId: 'guest-id', d1: 3, d2: 3 }, { id: 8, playerId: 'guest-id', d1: 2, d2: 2 }] };
   assert.notEqual(confirmedRollTransition(newestFirstPrevious, newestFirstNext), null);
+});
+
+test('confirmed dice identify the actual roller and suppress movement when one revision contains multiple rolls', () => {
+  const previous = mapPlayerView(view({
+    revision: 11,
+    currentPlayerIndex: 0,
+    players: [{ ...view().players[0], position: 5 }, { ...view().players[1], position: 12 }],
+    rollAuditLog: [{ id: 20, playerId: 'host-id', d1: 1, d2: 1 }]
+  }), 'host-id');
+  const next = mapPlayerView(view({
+    revision: 12,
+    currentPlayerIndex: 0,
+    players: [{ ...view().players[0], position: 5 }, { ...view().players[1], position: 20 }],
+    lastDice: [3, 5],
+    rollAuditLog: [
+      { id: 22, playerId: 'guest-id', d1: 3, d2: 5 },
+      { id: 21, playerId: 'host-id', d1: 2, d2: 2 },
+      { id: 20, playerId: 'host-id', d1: 1, d2: 1 }
+    ]
+  }), 'host-id');
+  const transition = confirmedRollTransition(previous, next);
+  assert.equal(transition.playerIndex, 1, 'the last authoritative roll animates the actual guest roller');
+  assert.deepEqual(transition.diceSequence, [[2, 2], [3, 5]], 'all retained dice records in the revision animate in chronological order');
+  assert.equal(transition.rollsObserved, 2);
+  assert.equal(transition.animateMovement, false, 'intermediate positions are unavailable for a multi-roll revision');
 });
 
 test('confirmed movement animation is skipped when server landing differs from the dice path', () => {
@@ -504,14 +540,14 @@ test('confirmed movement animation is skipped when server landing differs from t
     revision: 1,
     currentPlayerIndex: 0,
     players: [{ ...view().players[0], position: 8 }, view().players[1]],
-    rollAuditLog: [{ id: 1 }]
+    rollAuditLog: [{ id: 1, playerId: 'host-id', d1: 1, d2: 1 }]
   }), 'host-id');
   const next = mapPlayerView(view({
     revision: 2,
     currentPlayerIndex: 0,
     players: [{ ...view().players[0], position: 10 }, view().players[1]],
     lastDice: [2, 4],
-    rollAuditLog: [{ id: 2 }]
+    rollAuditLog: [{ id: 2, playerId: 'host-id', d1: 2, d2: 4 }]
   }), 'host-id');
   assert.equal(confirmedRollTransition(previous, next).animateMovement, false);
 });
@@ -665,14 +701,18 @@ test('AI recovery after network reconnection can retry an exhausted revision', a
 
 test('AI recovery retries when a successful advance is followed by a same-revision read', async () => {
   let attempts = 0;
+  let recoveries = 0;
   let current = { revision: 20, aiActionPending: true };
   const scheduled = [];
   const controller = createAiAdvanceController({
     advance: async () => {
       attempts += 1;
-      if (attempts === 2) current = { revision: 21, aiActionPending: false };
+      return { revision: 21 };
     },
-    recover: async () => {},
+    recover: async () => {
+      recoveries += 1;
+      if (recoveries === 3) current = { revision: 21, aiActionPending: false };
+    },
     getView: () => current,
     schedule: (fn, delay) => {
       const task = { fn, delay };
@@ -689,8 +729,12 @@ test('AI recovery retries when a successful advance is followed by a same-revisi
   scheduled[0].fn();
   await tick();
   await tick();
-  assert.equal(attempts, 2, 'retry is allowed after successful response with stale view');
-  assert.equal(scheduled.length, 1, 'advanced authoritative revision stops further retries');
+  assert.equal(attempts, 1, 'accepted AI advancement is not resubmitted while the read is stale');
+  scheduled[1].fn();
+  await tick();
+  await tick();
+  assert.equal(attempts, 1, 'bounded recovery polling observes the accepted revision without duplicate AI calls');
+  assert.equal(scheduled.length, 2, 'recovery stops after the authoritative view advances');
   controller.dispose();
 });
 

@@ -19,6 +19,8 @@ const historyMigration = fs.readFileSync(path.join(root, 'multiplayer', '009_mat
 const timestampedHistoryMigration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261225000900_royal_match_history_pagination.sql'), 'utf8');
 const configMigration = fs.readFileSync(path.join(root, 'multiplayer', '010_configuration_and_transaction_hardening.sql'), 'utf8');
 const timestampedConfigMigration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261225001000_royal_configuration_and_transaction_hardening.sql'), 'utf8');
+const releaseMigration = fs.readFileSync(path.join(root, 'multiplayer', '011_release_resource_safeguards.sql'), 'utf8');
+const timestampedReleaseMigration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261225001100_royal_release_resource_safeguards.sql'), 'utf8');
 
 function test(name, fn) {
   try {
@@ -213,18 +215,47 @@ test('direct authenticated table reads are revoked while the bounded RPC and ser
   assert.match(gameHtml, /chronologicalHistoryOrder\(oldestLedger, oldestDice\)/);
 });
 
-test('room creation, joining and actions are IP-rate-limited through the authenticated Edge path', () => {
-  assert.match(edge, /x-forwarded-for/);
-  assert.match(edge, /crypto\.subtle\.sign\('HMAC'/);
-  assert.match(edge, /ROYAL_RATE_LIMIT_SECRET/);
-  assert.match(edge, /applyIpLimit\('room-create', 5\)/);
-  assert.match(edge, /applyIpLimit\('room-join', 10\)/);
-  assert.match(edge, /applyIpLimit\('action', 60\)/);
+test('Edge does not trust unverified forwarded IP headers and existing per-user operation limits remain', () => {
+  assert.doesNotMatch(edge, /x-forwarded-for|x-real-ip|cf-connecting-ip/i);
+  assert.doesNotMatch(edge, /ROYAL_RATE_LIMIT_SECRET|applyIpLimit/);
   assert.match(migration, /royal_create_room_from_edge/);
   assert.match(migration, /royal_join_room_from_edge/);
+  assert.match(migration, /'create-room',5,interval '1 minute'/);
+  assert.match(migration, /'join-room',10,interval '1 minute'/);
+  assert.match(migration, /'match-action',60,interval '1 minute'/);
+  assert.match(edge, /'action-request'[\s\S]*p_limit: 60/);
   assert.match(migration, /human_capacity/);
   assert.match(migration, /revoke all on function public\.royal_create_room\(text\),public\.royal_join_room\(text,text\) from public,anon,authenticated/);
   assert.doesNotMatch(migration, /grant execute on function public\.royal_create_room\(text\),public\.royal_join_room\(text,text\)[\s\S]*to authenticated/);
+});
+
+test('migration 011 rate-limits history and only removes stale operational rows', () => {
+  assert.equal(timestampedReleaseMigration, releaseMigration);
+  assert.match(releaseMigration, /'history-read',120,interval '1 minute'/);
+  assert.match(releaseMigration, /h\.event_type in \('ledger','dice'\)/);
+  assert.match(releaseMigration, /grant execute on function public\.royal_cleanup_release_operational_rows\(\) to service_role/);
+  assert.match(releaseMigration, /r\.status = 'LOBBY'/);
+  assert.match(releaseMigration, /r\.created_at < now\(\) - interval '24 hours'/);
+  assert.match(releaseMigration, /limit 100/);
+  assert.doesNotMatch(releaseMigration, /delete from public\.royal_matches|delete from public\.royal_match_history/);
+  assert.match(releaseMigration, /revoke all on function public\.royal_cleanup_release_operational_rows\(\) from public,anon,authenticated/);
+});
+
+test('anonymous auth can pass Turnstile tokens without replacing existing sessions', () => {
+  assert.match(client, /signInAnonymously\(\{options:token\?\{captchaToken:token\}:\{\}\}\)/);
+  assert.match(client, /if\(data\.session\) return data\.session\.user/);
+  assert.match(client, /challenges\.cloudflare\.com\/turnstile/);
+  assert.match(client, /ROYAL_TURNSTILE_SITE_KEY/);
+  assert.match(client, /Anonymous sign-in protection is not configured/);
+});
+
+test('prepared static publish directory contains only the explicit frontend allowlist', () => {
+  const manifest = fs.readFileSync(path.join(root, 'release-site', '.royal-release-manifest'), 'utf8').trim().split('\n');
+  assert.equal(manifest.length, 8);
+  assert.ok(manifest.includes('multiplayer/client.js'));
+  assert.ok(manifest.includes('multiplayer/board.js'));
+  assert.ok(manifest.every(file => !/\.sql$|supabase|functions\/|credential|secret/i.test(file)));
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'release-site', 'multiplayer', 'client.js'), 'utf8'), /SUPABASE_SERVICE_ROLE_KEY/);
 });
 
 test('player views redact opponents’ hidden power cards and sealed bids', () => {
@@ -233,7 +264,7 @@ test('player views redact opponents’ hidden power cards and sealed bids', () =
 });
 
 test('all new security-definer RPCs pin search_path and client grants are restricted', () => {
-  const declarations = [...`${lobbyMigration}\n${stateMigration}\n${lobbyControlsMigration}\n${stagedSubmissionMigration}\n${migration}\n${aiMigration}\n${historyMigration}\n${configMigration}`
+  const declarations = [...`${lobbyMigration}\n${stateMigration}\n${lobbyControlsMigration}\n${stagedSubmissionMigration}\n${migration}\n${aiMigration}\n${historyMigration}\n${configMigration}\n${releaseMigration}`
     .matchAll(/create(?: or replace)? function public\.([\w]+)\([\s\S]*?\$\$;/g)];
   assert.ok(declarations.length >= 10);
   for (const declaration of declarations) {

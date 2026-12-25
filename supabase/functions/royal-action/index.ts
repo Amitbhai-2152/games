@@ -40,26 +40,6 @@ function stableJson(value: unknown, depth = 0): string {
   return JSON.stringify(value);
 }
 
-function getForwardedClientIp(request: Request): string | null {
-  const forwarded = request.headers.get('x-forwarded-for');
-  const clientIp = forwarded?.split(',')[0]?.trim();
-  if (!clientIp || clientIp.length > 64 || !/^[0-9a-fA-F:.]+$/.test(clientIp)) return null;
-  return clientIp;
-}
-
-async function getIpRateLimitId(clientIp: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(clientIp)));
-  const hex = Array.from(signature, byte => byte.toString(16).padStart(2, '0')).join('');
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
-}
-
 async function readBoundedJson(request: Request): Promise<Record<string, unknown> | null> {
   const contentLength = Number(request.headers.get('Content-Length'));
   if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) return null;
@@ -115,8 +95,7 @@ Deno.serve(async request => {
   const url = Deno.env.get('SUPABASE_URL');
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  const rateLimitSecret = Deno.env.get('ROYAL_RATE_LIMIT_SECRET');
-  if (!url || !anonKey || !serviceRoleKey || !rateLimitSecret || rateLimitSecret.length < 32) {
+  if (!url || !anonKey || !serviceRoleKey) {
     return respond({ error: 'Server configuration missing' }, 500);
   }
 
@@ -129,26 +108,9 @@ Deno.serve(async request => {
   const body = await readBoundedJson(request);
   if (!body) return respond({ error: 'Invalid request' }, 400);
   const admin = createClient(url, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
-  const clientIp = getForwardedClientIp(request);
-  if (!clientIp) return respond({ error: 'Client rate limit identity unavailable' }, 503);
-  const ipRateLimitId = await getIpRateLimitId(clientIp, rateLimitSecret);
-  const applyIpLimit = async (scope: string, limit: number) => {
-    const { error } = await admin.rpc('royal_check_rate_limit', {
-      p_user: ipRateLimitId,
-      p_scope: `ip-${scope}`,
-      p_limit: limit,
-      p_window: '1 minute'
-    });
-    if (!error) return null;
-    return error.message === 'Rate limit exceeded'
-      ? respond({ error: 'Request limit reached' }, 429)
-      : respond({ error: 'Rate-limit check unavailable' }, 503);
-  };
 
   if (body.operation === 'room-create') {
     if (typeof body.displayName !== 'string') return respond({ error: 'Invalid player name' }, 400);
-    const limited = await applyIpLimit('room-create', 5);
-    if (limited) return limited;
     const { data, error } = await admin.rpc('royal_create_room_from_edge', {
       p_actor_id: user.id,
       player_name: body.displayName
@@ -161,8 +123,6 @@ Deno.serve(async request => {
     if (typeof body.inviteCode !== 'string' || typeof body.displayName !== 'string') {
       return respond({ error: 'Invalid room invitation' }, 400);
     }
-    const limited = await applyIpLimit('room-join', 10);
-    if (limited) return limited;
     const { data, error } = await admin.rpc('royal_join_room_from_edge', {
       p_actor_id: user.id,
       invite: body.inviteCode,
@@ -176,8 +136,6 @@ Deno.serve(async request => {
     if (typeof body.roomId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.roomId)) {
       return respond({ error: 'Invalid room' }, 400);
     }
-    const limited = await applyIpLimit('match-start', 5);
-    if (limited) return limited;
     const { data: room, error: roomError } = await admin
       .from('royal_rooms')
       .select('id,host_id,status,config')
@@ -247,8 +205,6 @@ Deno.serve(async request => {
     !actionPayload || typeof actionPayload !== 'object' || Array.isArray(actionPayload)) {
     return respond({ error: 'Invalid action request' }, 400);
   }
-  const ipActionLimit = await applyIpLimit('action', 60);
-  if (ipActionLimit) return ipActionLimit;
   let actionPayloadBytes: number;
   try {
     actionPayloadBytes = new TextEncoder().encode(stableJson(actionPayload)).byteLength;
