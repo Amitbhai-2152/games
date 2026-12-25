@@ -11714,14 +11714,27 @@
                 const event = row.event_data;
                 const player = gameState.players.find(candidate => candidate.serverId === event.playerId);
                 if (row.event_type === 'ledger') multiplayerArchivedHistory.ledger.push({
-                    ...event, playerId: gameState.players.indexOf(player), playerName: player?.name || 'Player',
+                    ...event, appliedRevision: row.applied_revision, eventIndex: row.event_index,
+                    playerId: gameState.players.indexOf(player), playerName: player?.name || 'Player',
                     playerColor: player?.color || '#FACC15', beforeBal: event.before, afterBal: event.after,
                     counterparty: event.counterparty || 'Bank'
                 });
                 if (row.event_type === 'dice') multiplayerArchivedHistory.dice.push({
-                    ...event, rollNum: event.id, playerName: player?.name || 'Player', time: ''
+                    ...event, appliedRevision: row.applied_revision, eventIndex: row.event_index,
+                    rollNum: event.id, playerName: player?.name || 'Player', time: ''
                 });
             });
+            const chronologicalHistoryOrder = (a, b) => b.appliedRevision - a.appliedRevision || b.eventIndex - a.eventIndex;
+            multiplayerArchivedHistory.ledger.sort(chronologicalHistoryOrder);
+            multiplayerArchivedHistory.dice.sort(chronologicalHistoryOrder);
+            while (multiplayerArchivedHistory.ledger.length + multiplayerArchivedHistory.dice.length > 500) {
+                const oldestLedger = multiplayerArchivedHistory.ledger.at(-1);
+                const oldestDice = multiplayerArchivedHistory.dice.at(-1);
+                if (!oldestLedger) multiplayerArchivedHistory.dice.pop();
+                else if (!oldestDice) multiplayerArchivedHistory.ledger.pop();
+                else if (chronologicalHistoryOrder(oldestLedger, oldestDice) > 0) multiplayerArchivedHistory.ledger.pop();
+                else multiplayerArchivedHistory.dice.pop();
+            }
             gameState.ledger = [...new Map([...gameState.ledger, ...multiplayerArchivedHistory.ledger].map(entry => [entry.id, entry])).values()]
                 .sort((a, b) => b.id - a.id);
             gameState.rollAuditLog = [...new Map([...gameState.rollAuditLog, ...multiplayerArchivedHistory.dice].map(entry => [entry.id, entry])).values()]

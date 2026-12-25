@@ -387,14 +387,36 @@ export function createAiAdvanceController({
   return { request, update, retry, reconnect, dispose };
 }
 
-export function createMatchHistoryController({ loadPage, onPage = () => {}, onError = () => {}, pageSize = 50 }) {
+export function historyControlState(snapshot) {
+  return {
+    disabled: snapshot.pending || (snapshot.limitReached && !snapshot.headSync) || (!snapshot.hasMore && !snapshot.headSync),
+    label: snapshot.pending ? 'Loading history…'
+      : snapshot.error ? 'Retry loading history'
+        : snapshot.limitReached && !snapshot.headSync ? 'History limit reached'
+          : snapshot.headSync ? 'Recover recent history'
+          : snapshot.hasMore || snapshot.headSync ? 'Load older history' : 'All history loaded'
+  };
+}
+
+export function createMatchHistoryController({ loadPage, onPage = () => {}, onError = () => {}, onState = () => {}, pageSize = 50, maxRows = 500 }) {
   let roomId = null;
   let generation = 0;
   let cursor = null;
   let hasMore = true;
   let pending = false;
+  let error = false;
+  let limitReached = false;
+  let observedRevision = -1;
+  let headSync = false;
+  let headCursor = null;
+  let headTarget = null;
+  let resyncAfterHead = false;
   let rows = [];
   const keys = new Set();
+
+  function snapshot() {
+    return { roomId, cursor, hasMore, pending, error, limitReached, headSync, rows: rows.slice() };
+  }
 
   function setRoom(nextRoomId) {
     if (nextRoomId === roomId) return;
@@ -403,43 +425,135 @@ export function createMatchHistoryController({ loadPage, onPage = () => {}, onEr
     cursor = null;
     hasMore = true;
     pending = false;
+    error = false;
+    limitReached = false;
+    observedRevision = -1;
+    headSync = false;
+    headCursor = null;
+    headTarget = null;
+    resyncAfterHead = false;
     rows = [];
     keys.clear();
+    onState(snapshot());
+  }
+
+  function observeRevision(revision) {
+    if (!Number.isSafeInteger(revision) || revision < 0 || revision <= observedRevision) return;
+    observedRevision = revision;
+    if (!rows.length) return;
+    if (headSync) resyncAfterHead = true;
+    else {
+      headSync = true;
+      headCursor = null;
+      headTarget = cursor;
+    }
+    onState(snapshot());
+  }
+
+  function compare(row, mark) {
+    return row.applied_revision - mark.appliedRevision || row.event_index - mark.eventIndex;
+  }
+
+  function validatePage(page, requestedCursor) {
+    if (!Array.isArray(page) || page.length > pageSize) throw new Error('History page response is invalid');
+    let prior = null;
+    const pageKeys = new Set();
+    for (const row of page) {
+      if (!row || !Number.isSafeInteger(row.applied_revision) || row.applied_revision < 1 ||
+        !Number.isSafeInteger(row.event_index) || row.event_index < 0 || row.event_index > 255 ||
+        !['ledger', 'dice'].includes(row.event_type) || !row.event_data || typeof row.event_data !== 'object' ||
+        Array.isArray(row.event_data)) throw new Error('History page response is invalid');
+      const key = `${row.applied_revision}:${row.event_index}`;
+      if (pageKeys.has(key) || (prior && compare(prior, { appliedRevision: row.applied_revision, eventIndex: row.event_index }) <= 0) ||
+        (requestedCursor && compare(row, requestedCursor) >= 0)) throw new Error('History page ordering is invalid');
+      pageKeys.add(key);
+      prior = row;
+    }
+    return page;
   }
 
   async function loadMore() {
-    if (!roomId || pending || !hasMore) return [];
+    if (!roomId || pending || (!hasMore && !headSync) || (limitReached && !headSync)) return [];
     const requestedRoom = roomId;
     const requestedGeneration = generation;
-    const requestedCursor = cursor;
+    const wasHeadSync = headSync;
+    const requestedCursor = wasHeadSync ? headCursor : cursor;
+    const requestedObservedRevision = observedRevision;
+    const targetForHead = wasHeadSync ? headTarget : null;
+    const previousCursor = cursor;
     pending = true;
+    error = false;
+    onState(snapshot());
     try {
-      const page = await loadPage(requestedRoom, requestedCursor, pageSize);
+      const page = validatePage(await loadPage(requestedRoom, requestedCursor, pageSize), requestedCursor);
       if (requestedGeneration !== generation || requestedRoom !== roomId) return [];
-      if (!Array.isArray(page) || page.length > pageSize) throw new Error('History page response is invalid');
       const added = [];
+      let reachedLimit = false;
       for (const row of page) {
-        if (!Number.isSafeInteger(row.applied_revision) || !Number.isSafeInteger(row.event_index) ||
-          !['ledger', 'dice'].includes(row.event_type)) throw new Error('History row is invalid');
         const key = `${row.applied_revision}:${row.event_index}`;
-        if (!keys.has(key)) { keys.add(key); rows.push(row); added.push(row); }
+        if (!keys.has(key)) {
+          if (rows.length >= maxRows && !wasHeadSync) { reachedLimit = true; break; }
+          keys.add(key); rows.push(row); added.push(row);
+        }
       }
       rows.sort((a, b) => b.applied_revision - a.applied_revision || b.event_index - a.event_index);
+      if (rows.length > maxRows) {
+        for (const removed of rows.splice(maxRows)) keys.delete(`${removed.applied_revision}:${removed.event_index}`);
+      }
       if (page.length) {
         const oldest = page[page.length - 1];
-        cursor = { appliedRevision: oldest.applied_revision, eventIndex: oldest.event_index };
+        const nextCursor = { appliedRevision: oldest.applied_revision, eventIndex: oldest.event_index };
+        if (wasHeadSync) headCursor = nextCursor;
+        else cursor = nextCursor;
       }
-      hasMore = page.length === pageSize;
+      if (wasHeadSync) {
+        const reachedTarget = targetForHead && page.some(row => compare(row, targetForHead) <= 0);
+        if (reachedTarget || page.length < pageSize) {
+          headSync = false;
+          headCursor = null;
+          headTarget = null;
+          if (resyncAfterHead) {
+            headSync = true;
+            headTarget = cursor;
+            resyncAfterHead = false;
+          }
+        }
+      } else {
+        hasMore = page.length === pageSize;
+        if (observedRevision !== requestedObservedRevision) {
+          headSync = true;
+          headCursor = null;
+          headTarget = previousCursor || cursor || { appliedRevision: Number.MAX_SAFE_INTEGER, eventIndex: 255 };
+        }
+      }
+      if (reachedLimit || (rows.length >= maxRows && hasMore)) {
+        limitReached = true;
+        if (!wasHeadSync) {
+          hasMore = false;
+          headSync = false;
+        }
+      }
       onPage(added, rows.slice());
+      onState(snapshot());
       return added;
     } catch (error) {
-      if (requestedGeneration === generation) onError(error);
+      if (requestedGeneration === generation) {
+        thisError(error);
+      }
       throw error;
     } finally {
-      if (requestedGeneration === generation) pending = false;
+      if (requestedGeneration === generation) {
+        pending = false;
+        onState(snapshot());
+      }
     }
   }
 
-  function snapshot() { return { roomId, cursor, hasMore, pending, rows: rows.slice() }; }
-  return { setRoom, loadMore, snapshot };
+  function thisError(failure) {
+    error = true;
+    onError(failure);
+    onState(snapshot());
+  }
+
+  return { setRoom, observeRevision, loadMore, snapshot };
 }

@@ -11,6 +11,7 @@ import {
   confirmedRollTransition,
   createAiAdvanceController,
   createMatchHistoryController,
+  historyControlState,
   mapPlayerView,
   turnStatus
 } from './board-state.mjs';
@@ -73,36 +74,38 @@ if (roomId) {
   let stickyError = '';
   let currentView;
   let shownAuctionKey = '';
+  const historyButtons = [];
+  function syncHistoryButtons(snapshot) {
+    const state = historyControlState(snapshot);
+    for (const button of historyButtons) {
+      button.disabled = state.disabled;
+      button.textContent = state.label;
+    }
+  }
   const historyController = createMatchHistoryController({
     loadPage: readMatchHistoryPage,
-    onError: error => setStatus(`History could not be loaded: ${error.message}. Retry when connected.`, true)
+    onError: error => setStatus(`History could not be loaded: ${error.message}. Retry when connected.`, true),
+    onState: syncHistoryButtons
   });
   historyController.setRoom(roomId);
-  function historyButton(containerId, label) {
+  function historyButton(containerId) {
     const container = document.getElementById(containerId);
     if (!container || container.parentElement.querySelector('[data-royal-history-button]')) return;
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.royalHistoryButton = 'true';
-    button.textContent = label;
     button.className = 'mt-2 px-3 py-1 rounded-lg border border-teal-400/50 text-teal-200 text-xs font-bold';
-    button.addEventListener('click', async () => {
-      button.disabled = true;
-      try {
-        const added = await historyController.loadMore();
+    button.addEventListener('click', () => {
+      void historyController.loadMore().then(added => {
         if (added.length) window.royalAppendMultiplayerHistory?.(added);
-        const snapshot = historyController.snapshot();
-        button.textContent = snapshot.hasMore ? 'Load older history' : 'All history loaded';
-        button.disabled = !snapshot.hasMore;
-      } catch {
-        button.textContent = 'Retry loading history';
-        button.disabled = false;
-      }
+      }).catch(() => {});
     });
     container.parentElement.append(button);
+    historyButtons.push(button);
+    syncHistoryButtons(historyController.snapshot());
   }
-  historyButton('ledgerTransactionsContainer', 'Load older history');
-  historyButton('cryptoRollHistoryTable', 'Load older history');
+  historyButton('ledgerTransactionsContainer');
+  historyButton('cryptoRollHistoryTable');
   window.__royalMultiplayerActive = true;
 
   const panel = document.createElement('aside');
@@ -484,6 +487,7 @@ if (roomId) {
     const transition = confirmedRollTransition(currentView, mapped);
     revision = row.revision;
     currentView = mapped;
+    historyController.observeRevision(mapped.revision);
     window.royalStartMultiplayerBoard(mapped);
 
     if (mapped.auction?.stage === 'REVEAL') {

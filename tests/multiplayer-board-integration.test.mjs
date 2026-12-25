@@ -6,6 +6,7 @@ import {
   confirmedRollTransition,
   createAiAdvanceController,
   createMatchHistoryController,
+  historyControlState,
   mapPlayerView,
   turnStatus
 } from '../multiplayer/board-state.mjs';
@@ -86,6 +87,194 @@ test('history pagination drops stale results after a room change', async () => {
   assert.deepEqual(await pending, []);
   assert.equal(controller.snapshot().roomId, 'new-room');
   assert.deepEqual(controller.snapshot().rows, []);
+});
+
+test('history keeps every event from a transition larger than the compact view window', async () => {
+  const transitionRows = Array.from({ length: 9 }, (_, index) => ({
+    applied_revision: 12, event_index: 8 - index,
+    event_type: index % 2 ? 'ledger' : 'dice', event_data: { id: 20 - index }
+  }));
+  const controller = createMatchHistoryController({ pageSize: 10, loadPage: async () => transitionRows });
+  controller.setRoom('room-events');
+  const added = await controller.loadMore();
+  assert.equal(added.length, 9);
+  assert.deepEqual(controller.snapshot().rows.map(row => row.event_index), [8, 7, 6, 5, 4, 3, 2, 1, 0]);
+});
+
+test('reconnect after skipped revisions recovers archive gaps on demand without duplicate rows', async () => {
+  const calls = [];
+  let initial = true;
+  const pages = {
+    start: [
+      { applied_revision: 10, event_index: 1, event_type: 'dice', event_data: { id: 10 } },
+      { applied_revision: 9, event_index: 0, event_type: 'ledger', event_data: { id: 9 } }
+    ],
+    '9:0': [
+      { applied_revision: 8, event_index: 1, event_type: 'ledger', event_data: { id: 8 } },
+      { applied_revision: 2, event_index: 0, event_type: 'dice', event_data: { id: 2 } }
+    ]
+  };
+  const controller = createMatchHistoryController({ pageSize: 2, loadPage: async (roomId, cursor) => {
+    calls.push(cursor);
+    if (initial) { initial = false; return [
+      { applied_revision: 2, event_index: 0, event_type: 'ledger', event_data: { id: 2 } }
+    ]; }
+    return cursor ? pages[`${cursor.appliedRevision}:${cursor.eventIndex}`] || [] : pages.start;
+  }});
+  controller.setRoom('room-reconnect');
+  controller.observeRevision(2);
+  const first = await controller.loadMore();
+  assert.equal(first.length, 1);
+  controller.observeRevision(10);
+  assert.equal(controller.snapshot().headSync, true);
+  const gap = await controller.loadMore();
+  assert.equal(gap.length, 2);
+  assert.equal(controller.snapshot().headSync, true);
+  assert.equal((await controller.loadMore()).length, 1);
+  assert.deepEqual(controller.snapshot().rows.map(row => row.applied_revision), [10, 9, 8, 2]);
+  assert.equal(new Set(controller.snapshot().rows.map(row => `${row.applied_revision}:${row.event_index}`)).size, 4);
+  assert.equal(controller.snapshot().headSync, false);
+  assert.equal(calls[1], null, 'gap recovery restarts from the current archive head');
+});
+
+test('pagination catches up new live revisions before continuing older pages', async () => {
+  let liveStarted = false;
+  let liveHeadReturned = false;
+  const controller = createMatchHistoryController({
+    pageSize: 2,
+    loadPage: async (_roomId, cursor) => {
+      if (!cursor && liveStarted && !liveHeadReturned) {
+        liveHeadReturned = true;
+        return [
+          { applied_revision: 8, event_index: 0, event_type: 'dice', event_data: { id: 8 } },
+          { applied_revision: 7, event_index: 0, event_type: 'ledger', event_data: { id: 7 } }
+        ];
+      }
+      if (!cursor) return [
+        { applied_revision: 6, event_index: 0, event_type: 'dice', event_data: { id: 6 } },
+        { applied_revision: 5, event_index: 0, event_type: 'ledger', event_data: { id: 5 } }
+      ];
+      if (cursor.appliedRevision === 7) return [
+        { applied_revision: 6, event_index: 0, event_type: 'dice', event_data: { id: 6 } },
+        { applied_revision: 5, event_index: 0, event_type: 'ledger', event_data: { id: 5 } }
+      ];
+      if (cursor.appliedRevision === 5) return [
+        { applied_revision: 4, event_index: 0, event_type: 'ledger', event_data: { id: 4 } },
+        { applied_revision: 3, event_index: 0, event_type: 'dice', event_data: { id: 3 } }
+      ];
+      if (cursor.appliedRevision === 3) return [
+        { applied_revision: 2, event_index: 0, event_type: 'ledger', event_data: { id: 2 } },
+        { applied_revision: 1, event_index: 0, event_type: 'dice', event_data: { id: 1 } }
+      ];
+      return [];
+    }
+  });
+  controller.setRoom('room-live');
+  await controller.loadMore();
+  liveStarted = true;
+  controller.observeRevision(8);
+  assert.deepEqual((await controller.loadMore()).map(row => row.applied_revision), [8, 7]);
+  assert.deepEqual(await controller.loadMore(), []);
+  assert.deepEqual((await controller.loadMore()).map(row => row.applied_revision), [4, 3]);
+  assert.deepEqual((await controller.loadMore()).map(row => row.applied_revision), [2, 1]);
+  assert.deepEqual(controller.snapshot().rows.map(row => row.applied_revision), [8, 7, 6, 5, 4, 3, 2, 1]);
+});
+
+test('live revision arriving during the first history fetch is recovered by a later bounded page', async () => {
+  let resolveInitial;
+  let calls = 0;
+  const controller = createMatchHistoryController({ pageSize: 2, loadPage: async (_roomId, cursor) => {
+    calls += 1;
+    if (calls === 1) return new Promise(resolve => { resolveInitial = resolve; });
+    if (!cursor) return [
+      { applied_revision: 4, event_index: 0, event_type: 'dice', event_data: { id: 4 } },
+      { applied_revision: 3, event_index: 0, event_type: 'ledger', event_data: { id: 3 } }
+    ];
+    return [{ applied_revision: 2, event_index: 0, event_type: 'ledger', event_data: { id: 2 } }];
+  }});
+  controller.setRoom('room-race');
+  controller.observeRevision(2);
+  const pending = controller.loadMore();
+  controller.observeRevision(4);
+  resolveInitial([{ applied_revision: 2, event_index: 0, event_type: 'ledger', event_data: { id: 2 } }]);
+  assert.equal((await pending).length, 1);
+  assert.equal(controller.snapshot().headSync, true);
+  assert.deepEqual((await controller.loadMore()).map(row => row.applied_revision), [4, 3]);
+  assert.equal((await controller.loadMore()).length, 0);
+  assert.deepEqual(controller.snapshot().rows.map(row => row.applied_revision), [4, 3, 2]);
+});
+
+test('invalid history page is rejected atomically and the same cursor can retry', async () => {
+  let invalid = true;
+  const controller = createMatchHistoryController({ pageSize: 2, loadPage: async () => invalid ? [
+    { applied_revision: 3, event_index: 1, event_type: 'ledger', event_data: { id: 3 } },
+    { applied_revision: 4, event_index: 0, event_type: 'dice', event_data: { id: 4 } }
+  ] : [
+    { applied_revision: 3, event_index: 1, event_type: 'ledger', event_data: { id: 3 } },
+    { applied_revision: 3, event_index: 0, event_type: 'dice', event_data: { id: 2 } }
+  ] });
+  controller.setRoom('room-invalid');
+  await assert.rejects(controller.loadMore(), /ordering/);
+  assert.deepEqual(controller.snapshot().rows, []);
+  assert.equal(controller.snapshot().cursor, null);
+  invalid = false;
+  assert.equal((await controller.loadMore()).length, 2);
+});
+
+test('history cache stays bounded and live head recovery keeps the newest entries', async () => {
+  let newHead = false;
+  const controller = createMatchHistoryController({
+    pageSize: 3, maxRows: 3,
+    loadPage: async (_roomId, cursor) => {
+      if (!cursor && newHead) return [
+        { applied_revision: 7, event_index: 0, event_type: 'dice', event_data: { id: 7 } },
+        { applied_revision: 6, event_index: 0, event_type: 'ledger', event_data: { id: 6 } },
+        { applied_revision: 5, event_index: 0, event_type: 'dice', event_data: { id: 5 } }
+      ];
+      return [
+        { applied_revision: 5, event_index: 0, event_type: 'dice', event_data: { id: 5 } },
+        { applied_revision: 4, event_index: 0, event_type: 'ledger', event_data: { id: 4 } },
+        { applied_revision: 3, event_index: 0, event_type: 'dice', event_data: { id: 3 } }
+      ];
+    }
+  });
+  controller.setRoom('room-bounded');
+  await controller.loadMore();
+  assert.equal(controller.snapshot().rows.length, 3);
+  assert.equal(controller.snapshot().limitReached, true);
+  newHead = true;
+  controller.observeRevision(7);
+  assert.deepEqual((await controller.loadMore()).map(row => row.applied_revision), [7, 6]);
+  assert.deepEqual(controller.snapshot().rows.map(row => row.applied_revision), [7, 6, 5]);
+  assert.equal(controller.snapshot().rows.length, 3);
+});
+
+test('ledger and dice controls stay synchronized while loading, retrying, and finishing', async () => {
+  let rejectPage;
+  let attempts = 0;
+  const snapshots = [];
+  const controlPairs = [];
+  const controller = createMatchHistoryController({
+    onState: snapshot => {
+      const state = historyControlState(snapshot);
+      snapshots.push(state);
+      controlPairs.push([state, state]);
+    },
+    loadPage: async () => {
+      attempts += 1;
+      if (attempts > 1) return [];
+      return new Promise((_resolve, reject) => { rejectPage = reject; });
+    }
+  });
+  controller.setRoom('room-controls');
+  const request = controller.loadMore();
+  assert.deepEqual(snapshots.at(-1), { disabled: true, label: 'Loading history…' });
+  rejectPage(new Error('offline'));
+  await assert.rejects(request, /offline/);
+  assert.deepEqual(snapshots.at(-1), { disabled: false, label: 'Retry loading history' });
+  await controller.loadMore();
+  assert.deepEqual(snapshots.at(-1), { disabled: true, label: 'All history loaded' });
+  assert.ok(controlPairs.every(([ledger, dice]) => ledger === dice));
 });
 
 test('maps AI seats as non-human and requests their turn only through the server operation', () => {

@@ -10,6 +10,7 @@ const timestampedAiMigration = fs.readFileSync(path.join(root, 'supabase', 'migr
 const client = fs.readFileSync(path.join(root, 'multiplayer', 'client.js'), 'utf8');
 const engine = fs.readFileSync(path.join(root, 'multiplayer', 'engine.mjs'), 'utf8');
 const board = fs.readFileSync(path.join(root, 'multiplayer', 'board.js'), 'utf8');
+const gameHtml = fs.readFileSync(path.join(root, 'bharatiya_vyapari_FINAL (2).html'), 'utf8');
 const historyMigration = fs.readFileSync(path.join(root, 'multiplayer', '009_match_history_pagination.sql'), 'utf8');
 const timestampedHistoryMigration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261225000900_royal_match_history_pagination.sql'), 'utf8');
 
@@ -137,6 +138,23 @@ test('history RPC is member-authenticated, cursor-stable, and capped at fifty ro
   assert.match(client, /p_page_size:pageSize/);
   assert.match(board, /readMatchHistoryPage/);
   assert.match(board, /royalAppendMultiplayerHistory/);
+  assert.match(board, /historyControlState/);
+  assert.match(historyMigration, /h\.event_type in \('ledger','dice'\)/);
+  assert.match(migration, /event_type text not null check \(event_type in \('ledger','dice'\)\)/);
+});
+
+test('direct authenticated table reads are revoked while the bounded RPC and server role retain access', () => {
+  assert.match(migration, /grant select on public\.royal_match_history to authenticated, service_role/);
+  assert.match(historyMigration, /revoke all on table public\.royal_match_history from public,anon,authenticated/);
+  assert.match(historyMigration, /grant select on table public\.royal_match_history to service_role/);
+  assert.match(historyMigration, /has_table_privilege\('authenticated','public\.royal_match_history','SELECT'\)/);
+  assert.match(historyMigration, /has_table_privilege\('service_role','public\.royal_match_history','SELECT'\)/);
+  assert.match(historyMigration, /grant execute on function public\.royal_read_match_history[\s\S]*to authenticated/);
+  assert.match(engine, /const eventData = \{ id: state\.ledgerSequence, round: state\.round, playerId, description, delta, before, after, counterparty \}/);
+  assert.match(engine, /const entry = \{ id: state\.rollSequence, playerId, d1, d2, sum, serverRandom: true \}/);
+  assert.doesNotMatch(engine.match(/function recordLedger[\s\S]*?function aiActiveOpponents/)?.[0] || '', /sealedBid|powerCards|pendingTradeOffer|auction/);
+  assert.match(gameHtml, /multiplayerArchivedHistory\.ledger\.length \+ multiplayerArchivedHistory\.dice\.length > 500/);
+  assert.match(gameHtml, /chronologicalHistoryOrder\(oldestLedger, oldestDice\)/);
 });
 
 test('room creation, joining and actions are IP-rate-limited through the authenticated Edge path', () => {
