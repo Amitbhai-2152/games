@@ -1,4 +1,4 @@
-// Staged Edge Function — NOT DEPLOYED.
+// Local source updates require an explicit Edge Function deployment.
 // SUPABASE_SERVICE_ROLE_KEY must remain in the server environment.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import {

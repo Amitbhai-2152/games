@@ -3,7 +3,7 @@ export function mapPlayerView(viewState, currentUserId) {
     !Number.isInteger(viewState.revision) || viewState.revision < 0 ||
     !Number.isInteger(viewState.round) || !viewState.config || typeof viewState.config !== 'object' ||
     !Number.isInteger(viewState.currentPlayerIndex) ||
-    !['PRE_ROLL', 'ACTION_DECISION', 'POST_ROLL', 'DEBT_SETTLEMENT', 'RBI_WORKOUT', 'AUCTION', 'TRADE_RESPONSE', 'GAME_OVER'].includes(viewState.phase)) {
+    !['PRE_ROLL', 'ACTION_DECISION', 'POST_ROLL', 'DEBT_SETTLEMENT', 'RBI_WORKOUT', 'RBI_AUDIT_REPORT', 'AUCTION', 'TRADE_RESPONSE', 'GAME_OVER'].includes(viewState.phase)) {
     throw new Error('Authoritative match view is invalid');
   }
 
@@ -31,6 +31,47 @@ export function mapPlayerView(viewState, currentUserId) {
     ownership[spaceId] = { ...property, ownerId: ownerIndex };
   }
 
+  const mapPlayerId = id => id === null || id === undefined ? null : playerIndexes.get(id);
+  const pendingDebt = viewState.pendingDebt ? {
+    ...viewState.pendingDebt,
+    playerId: mapPlayerId(viewState.pendingDebt.playerId),
+    creditorId: mapPlayerId(viewState.pendingDebt.creditorId),
+    creditorName: viewState.pendingDebt.creditorId
+      ? players[playerIndexes.get(viewState.pendingDebt.creditorId)]?.name || 'खिलाड़ी'
+      : 'भारतीय रिज़र्व बैंक'
+  } : null;
+  const sourceAuction = viewState.auction;
+  const auction = sourceAuction ? {
+    ...sourceAuction,
+    activeBidders: (sourceAuction.activeBidders || []).map(mapPlayerId).filter(Number.isInteger),
+    humanBidders: (sourceAuction.activeBidders || [])
+      .filter(id => !players[playerIndexes.get(id)]?.isAI)
+      .map(mapPlayerId).filter(Number.isInteger),
+    humanCursor: 0,
+    initiatorId: mapPlayerId(sourceAuction.initiatorId),
+    winnerId: mapPlayerId(sourceAuction.winnerId),
+    bids: Object.fromEntries(Object.entries(sourceAuction.bids || {}).map(([id, bid]) => [mapPlayerId(id), bid])),
+    bidByPlayerId: Object.fromEntries(Object.entries(sourceAuction.bids || {}).map(([id, bid]) => [mapPlayerId(id), bid])),
+    results: (sourceAuction.results || []).map(entry => ({ ...entry, playerId: mapPlayerId(entry.playerId) }))
+  } : null;
+  const sourceTrade = viewState.private?.pendingTradeOffer;
+  const pendingTradeOffer = sourceTrade ? {
+    ...sourceTrade,
+    proposerId: mapPlayerId(sourceTrade.proposerId),
+    recipientId: mapPlayerId(sourceTrade.recipientId)
+  } : null;
+  const sourceAudit = viewState.rbiAudit;
+  const rbiAudit = sourceAudit ? {
+    ...sourceAudit,
+    queue: (sourceAudit.queue || []).map(mapPlayerId).filter(Number.isInteger),
+    reportRows: (sourceAudit.reportRows || []).map(row => ({
+      ...row,
+      playerId: mapPlayerId(row.playerId)
+    })),
+    liquidatedByPlayer: Object.fromEntries(Object.entries(sourceAudit.liquidatedByPlayer || {})
+      .map(([id, amount]) => [mapPlayerId(id), amount]))
+  } : null;
+
   return {
     revision: viewState.revision,
     round: viewState.round,
@@ -53,9 +94,11 @@ export function mapPlayerView(viewState, currentUserId) {
     activeWorldEventId: viewState.activeWorldEvent?.id || null,
     inflationMultiplier: viewState.inflationMultiplier || 1,
     pendingBonusTurn: Boolean(viewState.pendingBonusTurn),
-    pendingDebt: viewState.pendingDebt || null,
-    pendingTradeOffer: null,
-    auction: viewState.auction || null,
+    pendingDebt,
+    pendingTradeOffer,
+    auction,
+    rbiAudit,
+    private: viewState.private || {},
     ledger: Array.isArray(viewState.ledger) ? viewState.ledger : [],
     rollAuditLog: Array.isArray(viewState.rollAuditLog) ? viewState.rollAuditLog : [],
     config: viewState.config
@@ -65,16 +108,84 @@ export function mapPlayerView(viewState, currentUserId) {
 const ACTION_PHASES = {
   ROLL_DICE: 'PRE_ROLL',
   BUY_PROPERTY: 'ACTION_DECISION',
+  PASS_PROPERTY: 'ACTION_DECISION',
+  BUILD_STRUCTURE: ['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION'],
+  SELL_STRUCTURE: ['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION', 'DEBT_SETTLEMENT', 'RBI_WORKOUT'],
+  TOGGLE_MORTGAGE: ['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION', 'DEBT_SETTLEMENT', 'RBI_WORKOUT'],
+  PAY_BAIL: 'PRE_ROLL',
+  USE_RESCUE_LOAN: ['DEBT_SETTLEMENT', 'RBI_WORKOUT'],
+  COMPLETE_DEBT_PAYMENT: 'DEBT_SETTLEMENT',
+  DECLARE_BANKRUPTCY: 'DEBT_SETTLEMENT',
+  CONFIRM_BANKRUPTCY: 'DEBT_SETTLEMENT',
+  PAY_RBI_LICENSE: 'RBI_WORKOUT',
+  DECLARE_RBI_INSOLVENCY: 'RBI_WORKOUT',
+  FINALIZE_RBI_AUDIT: 'RBI_AUDIT_REPORT',
+  USE_RENT_SHIELD: ['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION'],
+  USE_IT_RAID: ['PRE_ROLL', 'POST_ROLL'],
+  USE_MAGNET_TRAP: ['PRE_ROLL', 'POST_ROLL'],
+  USE_VANDE_BHARAT: 'PRE_ROLL',
+  PROPOSE_TRADE: ['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION'],
+  ACCEPT_TRADE: 'TRADE_RESPONSE',
+  REJECT_TRADE: 'TRADE_RESPONSE',
+  AUCTION_SEALED_BID: 'AUCTION',
   END_TURN: 'POST_ROLL'
 };
 
 export function canSubmitBoardAction(actionType, view, userId, pending = false) {
   const requiredPhase = ACTION_PHASES[actionType];
-  if (!requiredPhase || !view || pending || view.phase !== requiredPhase) return false;
+  if (!requiredPhase || !view || pending ||
+    !(Array.isArray(requiredPhase) ? requiredPhase.includes(view.phase) : view.phase === requiredPhase)) return false;
   const activePlayer = view.players?.[view.currentPlayerIndex];
   const currentPlayer = view.players?.[view.currentUserIndex];
-  return Boolean(activePlayer && currentPlayer &&
-    activePlayer.serverId === userId && currentPlayer.serverId === userId);
+  if (!currentPlayer || currentPlayer.serverId !== userId || currentPlayer.bankrupt) return false;
+  const ownsTurn = activePlayer?.serverId === userId;
+
+  if (actionType === 'AUCTION_SEALED_BID') {
+    return Boolean(view.auction?.stage === 'BIDDING' &&
+      view.auction.activeBidders?.includes(view.currentUserIndex) &&
+      !Object.prototype.hasOwnProperty.call(view.auction.bids || {}, view.currentUserIndex));
+  }
+  if (actionType === 'ACCEPT_TRADE' || actionType === 'REJECT_TRADE') {
+    return view.pendingTradeOffer?.recipientId === view.currentUserIndex;
+  }
+  if (['COMPLETE_DEBT_PAYMENT', 'DECLARE_BANKRUPTCY', 'CONFIRM_BANKRUPTCY'].includes(actionType)) {
+    return view.pendingDebt?.playerId === view.currentUserIndex;
+  }
+  if (actionType === 'USE_RESCUE_LOAN' && view.phase === 'DEBT_SETTLEMENT') {
+    return view.pendingDebt?.playerId === view.currentUserIndex;
+  }
+  if (['SELL_STRUCTURE', 'TOGGLE_MORTGAGE', 'USE_RESCUE_LOAN',
+    'PAY_RBI_LICENSE', 'DECLARE_RBI_INSOLVENCY'].includes(actionType) && view.phase === 'RBI_WORKOUT') {
+    return view.rbiAudit?.queue?.[view.rbiAudit.queueIdx] === view.currentUserIndex;
+  }
+  if (actionType === 'FINALIZE_RBI_AUDIT') {
+    let nextEligible;
+    for (let offset = 0; offset < view.players.length; offset += 1) {
+      const candidate = (view.currentPlayerIndex + offset) % view.players.length;
+      if (!view.players[candidate].bankrupt) {
+        nextEligible = view.players[candidate];
+        break;
+      }
+    }
+    return nextEligible?.serverId === userId;
+  }
+  if (['USE_RENT_SHIELD', 'USE_IT_RAID', 'USE_MAGNET_TRAP', 'USE_VANDE_BHARAT'].includes(actionType)) {
+    return ownsTurn;
+  }
+  if (actionType === 'PROPOSE_TRADE') return ownsTurn;
+  if (actionType === 'PAY_BAIL') return ownsTurn && Boolean(currentPlayer.inJail);
+  if (actionType === 'BUY_PROPERTY') return ownsTurn && view.phase === 'ACTION_DECISION';
+  if (actionType === 'ROLL_DICE' || actionType === 'END_TURN' || actionType === 'PASS_PROPERTY') {
+    return ownsTurn;
+  }
+  if (actionType === 'BUILD_STRUCTURE' && view.phase === 'RBI_WORKOUT') return false;
+  if (actionType === 'SELL_STRUCTURE' && view.phase === 'DEBT_SETTLEMENT') {
+    return view.pendingDebt?.playerId === view.currentUserIndex;
+  }
+  if (actionType === 'TOGGLE_MORTGAGE' && view.phase === 'DEBT_SETTLEMENT') {
+    return view.pendingDebt?.playerId === view.currentUserIndex;
+  }
+  return ownsTurn;
 }
 
 export function turnStatus(view, userId, { pending = false, activity = '' } = {}) {
@@ -86,6 +197,29 @@ export function turnStatus(view, userId, { pending = false, activity = '' } = {}
   if (view?.phase === 'ACTION_DECISION') {
     return ownTurn ? 'Your Turn — Waiting for Your Decision' : "Waiting for Opponent's Decision";
   }
+  if (view?.phase === 'AUCTION') {
+    const ownBidder = view.auction?.activeBidders?.includes(view.currentUserIndex);
+    const submitted = Object.prototype.hasOwnProperty.call(view.auction?.bids || {}, view.currentUserIndex);
+    return ownBidder && !submitted ? 'Your Turn — Submit a Private Bid' : 'Waiting for Opponent’s Sealed Bid';
+  }
+  if (view?.phase === 'TRADE_RESPONSE') {
+    return view.pendingTradeOffer?.recipientId === view.currentUserIndex
+      ? 'Your Turn — Review Trade Offer'
+      : view.pendingTradeOffer?.proposerId === view.currentUserIndex
+        ? "Waiting for Opponent's Decision"
+        : 'Trade response in progress';
+  }
+  if (view?.phase === 'DEBT_SETTLEMENT') {
+    return view.pendingDebt?.playerId === view.currentUserIndex
+      ? 'Your Turn — Resolve Debt'
+      : 'Waiting for Debtor';
+  }
+  if (view?.phase === 'RBI_WORKOUT') {
+    return view.rbiAudit?.queue?.[view.rbiAudit.queueIdx] === view.currentUserIndex
+      ? 'Your Turn — RBI Workout'
+      : 'Waiting for Player RBI Workout';
+  }
+  if (view?.phase === 'RBI_AUDIT_REPORT') return 'RBI Audit Report — Ready to Continue';
   if (view?.phase === 'GAME_OVER') return 'Match complete';
   return ownTurn ? 'Your Turn' : "Opponent's Turn";
 }

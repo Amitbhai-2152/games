@@ -2,15 +2,15 @@
 
 ## Current gate
 
-**Phase 6C is not complete. Do not start Phase 7 or deploy this implementation.**
-The original game remains the source of truth in
-`bharatiya_vyapari_FINAL (2).html`. The authoritative engine, SQL migrations,
-and Edge Function are local staged work only. The original HTML and single-
-player implementation have not been changed.
+**Release acceptance is not complete.** The owner reports that Phase 7A/7A.1
+passed 30/30 live checks and Phase 7B passed 14/15. The Phase 7B.1 end-turn
+fix is local and awaits live retest. Phase 7C AI and exact source-rule parity
+remain incomplete.
 
-Current branch is `feature/royal-multiplayer`. PR #14 remains unmerged. No
-database migration, Edge Function, production configuration, push, or merge
-was performed.
+The owner reports migrations 001, 002, 003, 004, 006, 007 and `royal-action`
+are deployed to the dedicated development project. This work did not change
+the remote database, deploy, push, or merge. The latest local engine changes
+need a separately approved Edge Function redeploy.
 
 ## Source audit and preservation strategy
 
@@ -28,15 +28,14 @@ multiplayer parity.
 
 Single-player preservation approach:
 
-1. Keep the original HTML and IndexedDB code unchanged.
+1. Keep original rules, AI and IndexedDB/save behavior unchanged; multiplayer
+   uses an explicit adapter path and a lobby entry link.
 2. Continue running the complete original regression suite after multiplayer
    changes.
-3. Integrate multiplayer as a distinct UI/state path only after authoritative
-   rule parity and browser integration are complete.
-4. Use server commits to drive animations; never use animation timers to
-   decide game outcomes.
+3. Keep server commits authoritative and use them to drive animations; never
+   use animation timers to decide game outcomes.
 
-## Architecture currently staged
+## Architecture and deployment status
 
 - Supabase Auth verifies the request identity. The Edge Function derives the
   actor from `auth.getUser()` and ignores request-supplied actor IDs, state
@@ -61,16 +60,16 @@ Single-player preservation approach:
   or the action ledger and from writing authoritative tables. The separate
   financial/dice history is member-readable. Player views are row-per-user;
   sealed bids and opponents' power cards are redacted.
-- Realtime is only for notifications/views; the original gameplay UI is not
-  connected to the authoritative state yet.
+- The original board has a multiplayer adapter path; player-specific
+  authoritative views drive game state and synchronized visual updates.
 - The Edge Function is a trusted server component. PostgreSQL atomically
   commits its transition but does not independently re-run JavaScript game
   rules. The service-role key must never be exposed to browser code.
 
-This is a staged architecture, not a verified security boundary: SQL parsing,
-database role/RLS behavior, transaction rollback, Edge runtime imports and
-Realtime delivery have not been exercised against a local or remote Supabase
-instance.
+Owner-reported hosted tests cover room lifecycle and Phase 7A/7A.1 gameplay.
+The remaining local integration has not been independently exercised against
+the hosted project. SQL transaction fault recovery, gateway IP-header trust,
+and production abuse controls still need verification.
 
 ## Phase status and remaining work
 
@@ -83,12 +82,13 @@ The audit is maintained in this plan and the parity matrix.
 ### Phase 5B — baseline regression
 
 Completed: existing original-game regression tests and additional
-rule-preservation tests run unchanged against the HTML source. The original
-game file remains unmodified.
+rule-preservation tests run against the HTML source. The game file now also
+contains the multiplayer entry link and an isolated multiplayer adapter path;
+its original single-player rules and save logic remain preserved.
 
 ### Phase 6B/6C — authoritative engine and backend hardening
 
-Local pieces staged:
+Implemented locally; owner reports the migrations and function deployed:
 
 - Engine transitions for core gameplay, finance, cards, events, auctions,
   trades, RBI, bankruptcy and victory.
@@ -105,13 +105,12 @@ Acceptance remains blocked by:
    are disabled rather than represented by a simplified substitute.
 2. **Rule parity:** many action sequences still lack direct source-vs-engine
    outcome comparisons. The matrix marks these precisely.
-3. **Integration:** no local Supabase/psql/Docker/Deno toolchain is available
-   in the current environment. No SQL parsing, live transaction-failure test,
-   Edge runtime check, RLS verification, browser multiplayer or Realtime test
-   has run.
-4. **Gameplay UI:** `multiplayer/client.js` and `multiplayer/index.html` are
-   lobby-focused; authoritative gameplay is not integrated into the original
-   board UI.
+3. **Integration:** hosted room, match-start and Phase 7A/7A.1 gameplay
+   acceptance is owner-reported. No local SQL transaction-failure test,
+   independently repeated RLS check, or live test of the latest local engine
+   changes has run.
+4. **End-turn retest:** Phase 7B.1 restored authoritative `END_TURN` routing;
+   one Phase 7B live check failed on this route before the local fix.
 5. **Lifecycle/storage:** no approved retention/cleanup policy exists for the
    action ledger, history archive, finished matches and rate-limit buckets.
    Historical state no longer consumes the match JSONB limit, but unbounded
@@ -123,30 +122,34 @@ Acceptance remains blocked by:
    measurement or a guarantee. No expected concurrent-user target was
    supplied.
 
-### Phase 7 — synchronization (not started)
+### Phase 7 — synchronization and human gameplay
 
-After Phase 6 acceptance: connect the original UI to authoritative views,
-subscribe to per-player state, reconcile revisions after refresh/disconnect,
-and make animations presentation-only.
+Phase 7A/7A.1 were owner-reported as 30/30 live checks. The board adapter,
+private views, turn/action gates, confirmed dice/movement animations,
+reconnection recovery and human action paths are integrated locally. Phase
+7B was owner-reported as 14/15; retest end-turn routing after redeploy.
+Phase 7C AI parity is not implemented. Do not enable AI seats or claim full
+original-rule parity.
 
-### Phase 8 — premium UI (not started)
+### Phase 8 — premium UI
 
-Integrate lobby entry without changing single-player flow; implement
-responsive roster/configuration/status UI, turn notifications, accessible
-controls, reduced-motion behavior and synchronized gameplay animations.
+Local work adds a game-menu lobby entry, host rule toggles, roster avatars and
+accessible ready/connection labels, with duplicate-ready-action protection.
+The lobby renders locally. Full visual/browser acceptance across lobby states,
+mobile sizes and reduced-motion behavior remains pending.
 
-### Phase 9/10 — reliability, security and final verification (not accepted)
+### Phase 9/10 — reliability, security and release verification (not accepted)
 
-Run database-backed tests, concurrent clients, forged/stale/duplicate requests,
-confidential bid checks, disconnect/refresh recovery, mobile/desktop, and
-usage/performance tests on a disposable project before considering deployment.
+AI, source parity, DB fault-injection, gateway/IP and CAPTCHA configuration,
+history retention, measured free-tier capacity, mobile acceptance, full
+concurrent-client testing and final release verification remain outstanding.
 
 ## Migration and local test preparation
 
 ### Migration order
 
-For a **disposable isolated test project only**, inspect migration history and
-apply missing migrations in this order:
+Migration order for a **new disposable project** (do not use this to rerun the
+dedicated development project):
 
 1. `multiplayer/001_lobby.sql`
 2. `multiplayer/002_match_state.sql`
@@ -157,44 +160,47 @@ apply missing migrations in this order:
 
 `005` is intentionally absent: a partial `005_authoritative_rpc.sql` draft was
 removed before the current submission design. The local dependency chain has
-no reference to it; no required migration is currently known to be missing.
-Migration history and the actual remote schema have not been inspected, so
-this is not evidence that a previously deployed database is compatible.
+no reference to it. The owner reports the six listed migrations are deployed
+to the dedicated project; do not rerun them.
 
 `007` assumes tables/columns/functions from `001`–`006`, adds rate-limit and
 history tables, replaces lobby RPCs with Edge-only create/join operations,
 installs start/commit RPCs, changes privileges and adds only safe lobby/view
 tables to the Realtime publication. Do not rerun
-`001` on a database where it was already applied. Before any future deployment,
-compare `supabase_migrations.schema_migrations`, `pg_get_functiondef`, table
-columns, RLS policies, grants and publication membership to the checked-in
-files. No deployment is authorized here.
+`001` on a database where it was already applied. Prior read-only checks and
+the migration recovery process verified the baseline and deployment. No
+database deployment is pending for this code change.
 
-For the dedicated hosted development project, timestamped CLI copies are
-staged under `supabase/migrations` (`20261225000100` baseline, then `002`,
-`003`, `004`, `006`, `007`). The baseline copy preserves the manually applied
-`001` SQL; after schema equivalence is verified, reconcile its version as
-applied with `supabase migration repair` before using `supabase db push
---dry-run`. Baseline repair changes remote migration metadata and has not been
-run. Table/function existence and RLS enablement alone do not prove schema
-equivalence; inspect column types, constraints, function definitions and
-policies first. No remote dry run or migration deployment has been performed.
+For the dedicated hosted development project, timestamped CLI copies remain
+under `supabase/migrations`. Migration 001 was registered as applied and
+migrations 002, 003, 004, 006 and 007 were deployed after review. Do not run
+`supabase db push` or migration repair for this project without a new, specific
+approval.
 
-### Local test procedure
+### Hosted verification procedure
 
-1. Use a disposable local Supabase project/database; never point the local
-   workflow at production.
-2. Install/start Supabase CLI and Docker only in an environment where they are
-   approved and available. The current environment has no `supabase`, `psql`,
-   Docker or Deno executable.
-3. Apply the ordered migrations to the disposable database after inspecting
-   the migration log; do not use a destructive reset on any shared database.
-4. Serve the function locally with JWT verification enabled and set the
-   environment variables below. Use test users and synthetic game data.
-5. Exercise start/action/retry/stale revision/concurrent requests, SQL
-   rollback, unauthorized access, RLS, private views and reconnect.
-6. Keep these results separate from Node-only tests; static source assertions
-   are not SQL or integration tests.
+No local Supabase stack or Docker installation is needed. After explicit
+approval to deploy the current local code:
+
+1. Confirm the CLI is targeting project `rbpplsyftqzojpvloezz`; migrations are
+   already applied, so do not run migration repair or `db push`.
+2. Deploy the updated Edge Function with the command below. Publish the changed
+   static game/lobby files through the existing static-host workflow; its
+   provider is not identified here.
+3. Open two separate browser profiles, create a private room in one, join by
+   invite code in the other, ready both players and start the match.
+4. Verify matching dice/movement, active-turn gating, property purchase/rent,
+   end-turn, human auction/trade consent, supported maintenance actions,
+   refresh recovery and disconnect/reconnect.
+5. Confirm AI seats remain unavailable; test the original single-player and
+   save/resume flows separately.
+6. Treat these as live acceptance checks, separate from Node/static tests.
+
+Function deployment command (not run):
+
+```powershell
+& 'C:\Tools\Supabase\supabase.exe' functions deploy royal-action --project-ref rbpplsyftqzojpvloezz
+```
 
 ### Edge Function environment
 
@@ -254,8 +260,9 @@ where pubname='supabase_realtime' and schemaname='public'
 
 Inspect `pg_get_functiondef` for every `SECURITY DEFINER` function and confirm
 fixed `search_path`, expected actor/host checks and execution grants. Confirm
-`royal_matches`, `royal_match_actions` and `royal_match_history` are not published to Realtime. Query
-results have not been obtained in this session.
+`royal_matches`, `royal_match_actions` and `royal_match_history` are not
+published to Realtime. Prior hosted checks verified critical schema/security
+conditions; this current work did not repeat remote queries.
 
 ### Rollback and recovery
 
@@ -290,7 +297,8 @@ Realtime egress may also dominate: if each of four player views averages
 10–50 KiB and all four are refreshed per action, 2,000 actions/day yields
 roughly 2.4–12 GB/month of view traffic before other egress. This is a
 conservative hypothetical; actual subscription filters and Supabase accounting
-must be measured. Current gameplay UI does not yet consume these views.
+must be measured. The multiplayer gameplay adapter consumes player views; this estimate remains
+hypothetical and should be replaced by measured Supabase usage.
 
 Conclusion: a small, low-activity trial may fit, but the current code cannot
 confirm intended usage or sustained Free-tier operation. Add retention,

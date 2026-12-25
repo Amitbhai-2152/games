@@ -2,20 +2,23 @@
 
 ## Acceptance status
 
-**Phase 6C: NOT COMPLETE.** AI strategy/turn parity is incomplete; not every
-original action sequence has direct source-to-engine tests; and Supabase SQL,
-RLS, Edge runtime, Realtime and browser multiplayer have not been integration-
-tested. Phase 7 must not begin on the assumption that this engine is complete.
+**Release acceptance: NOT COMPLETE.** The owner reports Phase 7A/7A.1 passed
+30/30 live checks and Phase 7B passed 14/15. Phase 7B.1 fixed the end-turn
+handler locally; its live retest is pending. Phase 7C AI and complete original-
+rule parity are not complete.
 
 ## Safety and environment
 
 - Current branch: `feature/royal-multiplayer` (verified during this work).
-- The worktree contains staged local changes; existing changes were preserved.
-- Original game HTML and single-player code were not modified.
-- PR #14 was not merged. No push, migration deployment, Edge deployment,
-  production change or merge was performed.
-- `supabase`, `psql`, Docker and Deno are unavailable in this environment.
-- No live database or browser multiplayer test was attempted.
+- The worktree contains uncommitted local changes; prior Phase 7B/7B.1 edits
+  were preserved.
+- Original single-player rules and save flow are preserved. The game HTML now
+  has a multiplayer entry link and an authoritative multiplayer adapter.
+- The owner reports migrations 001, 002, 003, 004, 006, 007 and the
+  `royal-action` function are deployed. This work did not deploy, push, merge,
+  or modify the hosted database.
+- The local engine changes still require an approved Edge Function redeploy
+  before they are present in the hosted match runtime.
 
 ## Completed local work in this pass
 
@@ -40,31 +43,38 @@ tested. Phase 7 must not begin on the assumption that this engine is complete.
   bounded/archive history, per-IP limit routing and SQL staging assertions.
 - Preserved and documented remaining AI gaps rather than enabling an
   incomplete implementation.
+- Fixed the Phase 7B `handleEndTurn` route to authoritative `END_TURN`; live
+  retest remains pending.
+- Added an original-game lobby entry, host controls for both original rule
+  toggles, accessible seat-token roster/status indicators, and single-flight
+  ready toggles.
+- Integrated the original board with private authoritative match views,
+  guarded human gameplay actions, synchronized confirmed dice/movement
+  presentation, and reconnect recovery. Unsupported interactions remain
+  blocked with an explanation rather than changing game rules.
 
 ## Automated tests
 
-Final local test command:
+Final local run executed all **12** scripts in `tests/`:
 
 ```text
-node --test tests/*.test.js tests/*.test.mjs
+ai-strategy-regression.test.js
+gameplay-regression.test.js
+indexeddb-save-resume.test.js
+mobile-layout-regression.test.js
+multiplayer-backend-hardening.test.mjs
+multiplayer-board-integration.test.mjs
+multiplayer-engine.test.mjs
+rbi-workout-regression.test.js
+rule-preservation-regression.test.js
+situational-dialogue-regression.test.js
+trade-consent-regression.test.js
+victory-celebration-regression.test.js
 ```
 
-Latest complete run (after IP-limit and history archival edits):
-
-- Original HTML regression tests: **117 passed**
-  - AI strategy: 15
-  - gameplay: 30
-  - IndexedDB save/resume: 12
-  - mobile layout: 7
-  - RBI workout: 10
-  - rule preservation: 8
-  - situational dialogue: 14
-  - trade consent: 13
-  - victory presentation: 8
-- Multiplayer engine: **37 passed**
-- Static backend-hardening checks: **8 passed**
-- Node test runner: **11/11 test modules passed**
-- Total individual assertions reported by the project scripts: **162 passed**
+Result: **12/12 scripts passed; Node runner 26/26, 0 failures.** Script-
+reported checks total **178**: 117 original-game, 8 backend-static, 16 board-
+integration and 37 multiplayer-engine checks.
 
 These are local Node tests. Backend hardening tests inspect source text and do
 not execute PostgreSQL, RLS, Edge Functions or network requests.
@@ -79,7 +89,7 @@ Previously identified issues were addressed in local staged changes:
   so a concurrent retry of the terminal action can still replay its result.
 - Auction resolution occurs only after eligible human bids are submitted; the
   committed state reveals all bids together. Timing/animation is presentation,
-  not authority. Full browser reveal UX remains unverified.
+  not authority. Browser acceptance is owner-reported as 14/15 for Phase 7B.
 - Player views redact other players' sealed bids and power cards until reveal /
   for the lifetime of the match, respectively.
 - Arbitrary extra action payload fields are rejected; request/action size and
@@ -89,62 +99,50 @@ Previously identified issues were addressed in local staged changes:
   per-IP rate checks in addition to per-user checks; forwarded-header behavior
   has not been runtime-verified.
 
-No issue is considered live-verified because migrations and function remain
-undeployed. See the final report's severity table for findings and file lines.
+Live status above is owner-reported. Local source checks do not prove the
+currently deployed function includes these un-deployed local engine updates.
+IP-header trust, anonymous-account abuse/CAPTCHA, SQL transaction fault
+recovery and long-term storage retention still need production verification.
 
 ## Changed files
 
-Local changed/untracked project files at this checkpoint:
+Changed files:
 
-- `.github/workflows/rbi-workout-regression.yml` — existing local workflow edit,
-  preserved; not rewritten in this pass.
 - `MULTIPLAYER_DEVELOPMENT_PLAN.md`
 - `MULTIPLAYER_PROGRESS.md`
 - `RULE_PARITY_MATRIX.md`
-- `multiplayer/004_lobby_controls.sql`
-- `multiplayer/006_authoritative_submission.sql`
-- `multiplayer/007_authoritative_start_and_hardening.sql`
-- `multiplayer/client.js`
+- `bharatiya_vyapari_FINAL (2).html`
+- `multiplayer/board-state.mjs`
+- `multiplayer/board.js`
 - `multiplayer/engine.mjs`
 - `multiplayer/index.html`
-- `supabase/config.toml`
 - `supabase/functions/royal-action/index.ts`
-- `tests/multiplayer-backend-hardening.test.mjs`
+- `tests/multiplayer-board-integration.test.mjs`
 - `tests/multiplayer-engine.test.mjs`
-- `tests/rule-preservation-regression.test.js`
 
-The original SQL files `001_lobby.sql`, `002_match_state.sql` and
-`003_action_ledger.sql` are unchanged. All listed code remains local.
+Pre-existing local edits in these files remain intact.
 
 ## Migration and integration status
 
-Staged order for a disposable test project: `001`, `002`, `003`, `004`, `006`,
-`007`. There is no `005` because the partial `005_authoritative_rpc.sql` draft
-was removed; no local dependency on it is known. The actual remote migration
-history and schema are unknown.
+The owner reports all six required migrations (`001`, `002`, `003`, `004`,
+`006`, `007`) applied; `005` is intentionally absent because its draft was
+removed. No schema change was required for this local UI/engine work. Remote
+verification of migration history was not repeated here.
 
-Migration parsing/compatibility, grants, RLS, atomic rollback, service-role
-behavior, Edge import/runtime, Realtime publication/delivery, browser refresh,
-mobile layout and actual free-tier consumption all remain unverified.
+## Remaining blockers
 
-## Remaining blockers before Phase 7
-
-1. Port and directly parity-test the complete original AI auction, trade,
-   RBI liquidation, power-card and turn policies; keep AI seats disabled until
-   then.
-2. Add source-vs-engine outcome tests for every remaining original mechanic
-   and pending-action continuation; resolve every partial/unverified matrix
-   item or document an accepted blocker.
-3. Add an approved retention/cleanup policy for action history,
-   financial/dice history, finished matches and rate-limit buckets; archives
-   can still exhaust the Free-tier database over time.
-4. Use a disposable local Supabase stack to run migration parsing, RLS/grant
-   queries, transaction failure/rollback tests, concurrency and Edge runtime
-   checks.
-5. Integrate the authoritative state into the original browser game, then test
-   multi-client reconnect/refresh, animation recovery, accessibility and
-   mobile/desktop behavior.
-6. Measure realistic concurrent play, state/view bytes, ledger growth, Realtime
-   egress and Free-tier use. Current calculations are illustrative only.
+1. Complete and source-parity-test server-authoritative AI policies and turn
+   execution. AI seats remain explicitly disabled; do not enable the current
+   partial `RUN_AI_TURN` stub.
+2. Complete direct parity tests for remaining partial/unverified gift,
+   special-location, bankruptcy and pending-action sequences.
+3. Perform the owner's consolidated live retest, especially the fixed end-turn
+   control, after publishing the frontend and redeploying `royal-action`.
+4. Define an approved retention period for archived financial/dice history and
+   action results before adding cleanup; deleting audit history is a product
+   decision. Rate-limit bucket cleanup is also not scheduled.
+5. Verify trusted gateway IP headers, configure production CAPTCHA/abuse
+   controls, measure Supabase Free-tier usage, and run transaction/RLS/Edge
+   fault-injection tests.
 
 No production or GitHub action is pending or authorized.

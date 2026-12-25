@@ -13,24 +13,47 @@ import {
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
 if (roomId) {
-  const SUPPORTED_ACTIONS = new Set(['ROLL_DICE', 'BUY_PROPERTY', 'END_TURN']);
-  const UNSUPPORTED_DIRECT_HANDLERS = [
-    'handlePayBail', 'handlePassProperty', 'startPropertyAuction', 'submitSealedAuctionBid',
-    'activatePowerCard', 'openTradeModal', 'executeTradeProposal', 'acceptTradeOffer',
-    'rejectTradeOffer', 'handleBuildStructure', 'handleSellStructure', 'handleToggleMortgage',
-    'handleRbiWorkoutSellStructure', 'handleRbiWorkoutMortgage', 'handleRbiWorkoutRescueLoan',
-    'handleRbiWorkoutPayFee', 'handleRbiWorkoutDeclareInsolvency', 'useBusinessRescue',
-    'completeDebtPayment', 'confirmBankruptcy', 'openDebtModal', 'openSetupModal',
-    'startNewVyapariGame', 'saveGameNow', 'resumeSavedGame', 'startFreshGameFromResumePrompt',
-    'setSetupPlayerCount', 'setSetupStartingCash', 'toggleJailRentRule',
-    'toggleEliminationRule', 'toggleSlotAI', 'executeVandeBharatMove'
-  ];
-  const GAMEPLAY_HANDLER = /^(?:handle(?!RollDice$|BuyProperty$|EndTurn$)|activatePowerCard|useBusinessRescue|openTradeModal|openDebtModal|openSetupModal|startNewVyapariGame|saveGameNow|resumeSavedGame|startFreshGameFromResumePrompt|setSetup|toggleJailRentRule|toggleEliminationRule|toggleSlotAI|executeTradeProposal|acceptTradeOffer|rejectTradeOffer|completeDebtPayment|confirmBankruptcy|startPropertyAuction|submitSealedAuctionBid|usePowerCard|(?:build|sell|mortgage|rescue|license|workout|worldEvent|trade|auction|bankrupt)[A-Z])/;
-  const SUPPORTED_HANDLER_ACTION = {
+  const ACTIONS = new Set([
+    'ROLL_DICE', 'BUY_PROPERTY', 'PASS_PROPERTY', 'BUILD_STRUCTURE', 'SELL_STRUCTURE',
+    'TOGGLE_MORTGAGE', 'PAY_BAIL', 'USE_RESCUE_LOAN', 'COMPLETE_DEBT_PAYMENT',
+    'DECLARE_BANKRUPTCY', 'CONFIRM_BANKRUPTCY', 'PAY_RBI_LICENSE',
+    'DECLARE_RBI_INSOLVENCY', 'FINALIZE_RBI_AUDIT', 'USE_RENT_SHIELD', 'USE_IT_RAID',
+    'USE_VANDE_BHARAT', 'USE_MAGNET_TRAP', 'AUCTION_SEALED_BID', 'PROPOSE_TRADE',
+    'ACCEPT_TRADE', 'REJECT_TRADE', 'END_TURN'
+  ]);
+  const HANDLER_ACTIONS = {
     handleRollDice: 'ROLL_DICE',
     handleBuyProperty: 'BUY_PROPERTY',
-    handleEndTurn: 'END_TURN'
+    handleEndTurn: 'END_TURN',
+    handlePassProperty: 'PASS_PROPERTY',
+    handleBuildStructure: 'BUILD_STRUCTURE',
+    handleSellStructure: 'SELL_STRUCTURE',
+    handleToggleMortgage: 'TOGGLE_MORTGAGE',
+    handleRbiWorkoutSellStructure: 'SELL_STRUCTURE',
+    handleRbiWorkoutMortgage: 'TOGGLE_MORTGAGE',
+    handlePayBail: 'PAY_BAIL',
+    handleRbiWorkoutRescueLoan: 'USE_RESCUE_LOAN',
+    useBusinessRescue: 'USE_RESCUE_LOAN',
+    completeDebtPayment: 'COMPLETE_DEBT_PAYMENT',
+    confirmBankruptcy: 'CONFIRM_BANKRUPTCY',
+    handleRbiWorkoutPayFee: 'PAY_RBI_LICENSE',
+    handleRbiWorkoutDeclareInsolvency: 'DECLARE_RBI_INSOLVENCY',
+    closeRbiAuditModal: 'FINALIZE_RBI_AUDIT',
+    acceptTradeOffer: 'ACCEPT_TRADE',
+    rejectTradeOffer: 'REJECT_TRADE',
+    submitSealedAuctionBid: 'AUCTION_SEALED_BID',
+    executeTradeProposal: 'PROPOSE_TRADE',
+    executeVandeBharatMove: 'USE_VANDE_BHARAT'
   };
+  const BLOCKED_HANDLERS = [
+    'openSetupModal', 'startNewVyapariGame', 'saveGameNow', 'resumeSavedGame',
+    'startFreshGameFromResumePrompt', 'setSetupPlayerCount', 'setSetupStartingCash',
+    'toggleJailRentRule', 'toggleEliminationRule', 'toggleSlotAI', 'startPropertyAuction',
+    'resolveSealedAuctionBids', 'finalizeSealedAuction'
+  ];
+  const GAMEPLAY_HANDLER = /^(?:handle(?!RollDice$|BuyProperty$|EndTurn$|PassProperty$|BuildStructure$|SellStructure$|ToggleMortgage$|PayBail$|RbiWorkout)|activatePowerCard|useBusinessRescue|executeTradeProposal|acceptTradeOffer|rejectTradeOffer|completeDebtPayment|confirmBankruptcy|submitSealedAuctionBid|executeVandeBharatMove|closeRbiAuditModal|(?:build|sell|mortgage|rescue|license|workout|worldEvent|trade|auction|bankrupt)[A-Z])/;
+  const SUPPORTED_HANDLER_NAMES = new Set(Object.keys(HANDLER_ACTIONS).concat(['activatePowerCard']));
+
   let revision = -1;
   let userId;
   let busy = false;
@@ -44,6 +67,7 @@ if (roomId) {
   let hasConnectedRealtime = false;
   let stickyError = '';
   let currentView;
+  let shownAuctionKey = '';
   window.__royalMultiplayerActive = true;
 
   const panel = document.createElement('aside');
@@ -80,7 +104,7 @@ if (roomId) {
   };
 
   const showUnsupported = action => {
-    setStatus(`${action} is not available in this multiplayer prototype. No game state was changed.`, true);
+    setStatus(`${action} is not available in this multiplayer match. No game state was changed.`, true);
   };
 
   function handlerName(element) {
@@ -93,9 +117,13 @@ if (roomId) {
   }
 
   function lockButton(button, enabled, message = '') {
+    if (!button.hasAttribute('data-royal-rule-disabled')) {
+      button.dataset.royalRuleDisabled = String(button.disabled);
+    }
     if (!button.hasAttribute('data-royal-original-title')) {
       button.dataset.royalOriginalTitle = button.getAttribute('title') || '';
     }
+    enabled = enabled && button.dataset.royalRuleDisabled !== 'true';
     button.disabled = !enabled;
     button.classList.toggle('royal-multiplayer-disabled', !enabled);
     button.setAttribute('aria-disabled', String(!enabled));
@@ -107,8 +135,178 @@ if (roomId) {
     }
   }
 
-  function blockUnsupportedDirectHandlers() {
-    const names = new Set(UNSUPPORTED_DIRECT_HANDLERS);
+  function ownPlayer() {
+    return currentView?.players[currentView.currentUserIndex];
+  }
+
+  function actionAllowed(actionType, payload = {}, pending = busy || visualBusy) {
+    if (!canSubmitBoardAction(actionType, currentView, userId, pending)) return false;
+    const player = ownPlayer();
+    if (!player) return false;
+
+    if (actionType === 'BUY_PROPERTY') {
+      const space = window.royalBoardSpace(player.position);
+      return Boolean(space && !currentView.ownership[space.id] && player.cash >= space.price);
+    }
+    if (actionType === 'USE_RENT_SHIELD' || actionType === 'USE_IT_RAID' ||
+      actionType === 'USE_VANDE_BHARAT' || actionType === 'USE_MAGNET_TRAP') {
+      return window.royalPowerCardAllowed(payload.cardIndex, currentView.phase);
+    }
+    return true;
+  }
+
+  function actionPayload(actionType, args = []) {
+    const payload = {};
+    switch (actionType) {
+      case 'BUILD_STRUCTURE':
+      case 'SELL_STRUCTURE':
+      case 'TOGGLE_MORTGAGE':
+        payload.spaceId = Number(args[0]);
+        break;
+      case 'AUCTION_SEALED_BID': {
+        const forcedBid = args[0];
+        const input = document.getElementById('auctionBidInput');
+        if (forcedBid === 0) payload.bid = 0;
+        else if (forcedBid !== undefined && forcedBid !== null) payload.bid = Number(forcedBid);
+        else if (input?.value.trim() !== '') payload.bid = Number(input.value);
+        else throw new Error('Enter your private bid or choose pass.');
+        break;
+      }
+      case 'PROPOSE_TRADE': {
+        const readValue = id => document.getElementById(id)?.value ?? '';
+        const recipientIndex = Number(readValue('tradePartnerSelect'));
+        const recipient = currentView.players[recipientIndex];
+        if (!recipient) throw new Error('Choose an active trade partner.');
+        const offered = readValue('tradeOfferPropSelect');
+        const requested = readValue('tradeRequestPropSelect');
+        payload.recipientId = recipient.serverId;
+        payload.offerCash = Number(readValue('tradeOfferCashInput'));
+        payload.requestCash = Number(readValue('tradeRequestCashInput'));
+        payload.offerPropId = offered === '' ? null : Number(offered);
+        payload.requestPropId = requested === '' ? null : Number(requested);
+        break;
+      }
+      case 'USE_RENT_SHIELD':
+      case 'USE_IT_RAID':
+      case 'USE_VANDE_BHARAT':
+      case 'USE_MAGNET_TRAP':
+        payload.cardIndex = Number(args[0]);
+        if (actionType === 'USE_VANDE_BHARAT' && args[1] !== undefined) {
+          payload.targetSpaceId = Number(args[1]);
+        }
+        if (actionType === 'USE_MAGNET_TRAP') {
+          const target = currentView.players
+            .filter(player => !player.bankrupt && player.serverId !== userId && !player.inJail && player.cash >= 200)
+            .sort((a, b) => b.cash - a.cash)[0];
+          if (!target) throw new Error('No eligible opponent for this card.');
+          payload.victimId = target.serverId;
+        }
+        break;
+      case 'CONFIRM_BANKRUPTCY':
+        payload.confirm = true;
+        break;
+      default:
+        break;
+    }
+    return payload;
+  }
+
+  async function dispatch(actionType, payload = {}) {
+    if (!ACTIONS.has(actionType)) {
+      showUnsupported(actionType);
+      return;
+    }
+    if (busy || revision < 0) return;
+    if (!actionAllowed(actionType, payload)) {
+      renderStatus();
+      return;
+    }
+
+    busy = true;
+    const expectedRevision = revision;
+    if (actionType === 'ROLL_DICE') {
+      rollingStartedAt = Date.now();
+      visualActivity = 'rolling';
+      window.royalBeginMultiplayerRoll();
+    }
+    updateControls(currentView);
+    renderStatus();
+    try {
+      await submitMatchAction(roomId, {
+        actionId: crypto.randomUUID(),
+        expectedRevision,
+        actionType,
+        payload
+      });
+      if (revision <= expectedRevision) await recover(true);
+      else renderStatus(true);
+    } catch (error) {
+      setStatus(`Action was not confirmed: ${error.message}. Match state is being recovered.`, true);
+      if (actionType === 'ROLL_DICE') {
+        visualGeneration += 1;
+        rollingStartedAt = 0;
+        visualActivity = '';
+        window.royalFinishMultiplayerRoll(currentView.lastDice, currentView.revision);
+      }
+      await recover();
+    } finally {
+      busy = false;
+      if (currentView) updateControls(currentView);
+      renderStatus();
+    }
+  }
+
+  function dispatchHandler(name, args = []) {
+    const actionType = HANDLER_ACTIONS[name];
+    if (!actionType) {
+      if (name === 'activatePowerCard') {
+        const cardIndex = Number(args[0]);
+        const card = ownPlayer()?.powerCards?.[cardIndex];
+        if (!card) {
+          showUnsupported('Power card');
+          return;
+        }
+        if (card.type === 'VANDE_BHARAT') {
+          if (!actionAllowed('USE_VANDE_BHARAT', { cardIndex })) return renderStatus();
+          const unowned = Array.from({ length: 40 }, (_, id) => window.royalBoardSpace(id))
+            .filter(space => space && (space.type === 'city' || space.type === 'utility') && !currentView.ownership[space.id]);
+          if (!unowned.length) return void dispatch('USE_VANDE_BHARAT', { cardIndex });
+          window.openVandeBharatModal(cardIndex, unowned);
+          return;
+        }
+        const action = {
+          RENT_SHIELD: 'USE_RENT_SHIELD',
+          IT_RAID: 'USE_IT_RAID',
+          MAGNET_TRAP: 'USE_MAGNET_TRAP'
+        }[card.type];
+        if (action) {
+          try {
+            return void dispatch(action, actionPayload(action, [cardIndex]));
+          } catch (error) {
+            setStatus(error.message, true);
+            return;
+          }
+        }
+        return showUnsupported('Power card');
+      }
+      return showUnsupported(name || 'This action');
+    }
+    try {
+      const payload = actionPayload(actionType, args);
+      void dispatch(actionType, payload);
+    } catch (error) {
+      setStatus(error.message, true);
+    }
+  }
+
+  function installHandlerGuards() {
+    const names = new Set([
+      ...BLOCKED_HANDLERS,
+      ...Object.keys(HANDLER_ACTIONS),
+      'activatePowerCard',
+      'openDebtModal',
+      'openTradeModal'
+    ]);
     document.querySelectorAll('[onclick]').forEach(element => {
       const name = handlerName(element);
       if (isGameplayHandler(name)) names.add(name);
@@ -116,18 +314,75 @@ if (roomId) {
     for (const name of names) {
       const original = window[name];
       if (typeof original !== 'function' || original.__royalMultiplayerGuarded) continue;
-      const blocked = () => showUnsupported(name);
-      Object.defineProperty(blocked, '__royalMultiplayerGuarded', { value: true });
-      window[name] = blocked;
+      const guarded = (...args) => {
+        if (name === 'openDebtModal') {
+          if (actionAllowed('COMPLETE_DEBT_PAYMENT')) return original(...args);
+          return renderStatus();
+        }
+        if (name === 'openTradeModal') {
+          if (actionAllowed('PROPOSE_TRADE')) return original(...args);
+          return renderStatus();
+        }
+        return SUPPORTED_HANDLER_NAMES.has(name)
+          ? dispatchHandler(name, args)
+          : showUnsupported(name);
+      };
+      Object.defineProperty(guarded, '__royalMultiplayerGuarded', { value: true });
+      window[name] = guarded;
     }
   }
 
-  function actionAllowed(actionType, pending = busy || visualBusy) {
-    if (!canSubmitBoardAction(actionType, currentView, userId, pending)) return false;
-    if (actionType !== 'BUY_PROPERTY') return true;
-    const player = currentView.players[currentView.currentPlayerIndex];
-    const space = window.royalBoardSpace(player.position);
-    return Boolean(space && !currentView.ownership[space.id] && player.cash >= space.price);
+  function updateControls(mapped) {
+    document.querySelectorAll('button[onclick]').forEach(button => {
+      const name = handlerName(button);
+      if (name === 'openTradeModal') {
+        lockButton(button, actionAllowed('PROPOSE_TRADE'), 'Trade proposals are available during your normal turn.');
+        return;
+      }
+      if (name === 'openDebtModal') {
+        lockButton(button, actionAllowed('COMPLETE_DEBT_PAYMENT'),
+          'Debt settlement controls are available only to the debtor.');
+        return;
+      }
+      if (name === 'activatePowerCard') {
+        const cardIndex = Number((button.getAttribute('onclick') || '').match(/\((\d+)\)/)?.[1]);
+        const card = mapped.players[mapped.currentUserIndex]?.powerCards?.[cardIndex];
+        const actionType = {
+          RENT_SHIELD: 'USE_RENT_SHIELD',
+          IT_RAID: 'USE_IT_RAID',
+          VANDE_BHARAT: 'USE_VANDE_BHARAT',
+          MAGNET_TRAP: 'USE_MAGNET_TRAP'
+        }[card?.type];
+        const allowed = Boolean(actionType && actionAllowed(actionType, { cardIndex }) &&
+          window.royalPowerCardAllowed(cardIndex, mapped.phase));
+        lockButton(button, allowed, 'This card can only be used by its owner during an allowed phase.');
+        return;
+      }
+      const actionType = HANDLER_ACTIONS[name];
+      if (actionType) {
+        lockButton(button, actionAllowed(actionType),
+          'This action is not authorized for your player, match phase, or current pending workflow.');
+      } else if (isGameplayHandler(name)) {
+        lockButton(button, false, 'This action is not available in the authoritative multiplayer client.');
+      }
+    });
+
+    for (const [id, actionType] of [
+      ['rollDiceBtn', 'ROLL_DICE'],
+      ['endTurnBtn', 'END_TURN']
+    ]) {
+      const button = document.getElementById(id);
+      if (button) lockButton(button, actionAllowed(actionType));
+    }
+    if (mapped.phase === 'AUCTION') {
+      const input = document.getElementById('auctionBidInput');
+      const allowed = actionAllowed('AUCTION_SEALED_BID');
+      if (input) input.disabled = !allowed;
+      for (const id of ['auctionSubmitBidButton', 'auctionPassBidButton']) {
+        const button = document.getElementById(id);
+        if (button) lockButton(button, allowed);
+      }
+    }
   }
 
   function renderStatus(clearError = false) {
@@ -135,44 +390,35 @@ if (roomId) {
       setStatus('Connecting to authoritative match…', false, clearError);
       return;
     }
-    const owner = currentView.players[currentView.currentUserIndex]?.name || 'Player';
-    const base = turnStatus(currentView, userId, {
-      pending: busy,
-      activity: visualActivity
-    });
+    const owner = ownPlayer()?.name || 'Player';
+    const base = turnStatus(currentView, userId, { pending: busy, activity: visualActivity });
     let detail = '';
     if (currentView.phase === 'ACTION_DECISION') {
       detail = currentView.currentUserIndex === currentView.currentPlayerIndex
-        ? ' · You may buy; sealed auction is unavailable'
+        ? ' · Buy or pass to sealed auction'
         : '';
-    } else if (!['PRE_ROLL', 'POST_ROLL', 'GAME_OVER'].includes(currentView.phase)) {
-      detail = ` · ${currentView.phase} is unsupported; the match is safely paused`;
+    } else if (currentView.phase === 'AUCTION') {
+      detail = currentView.auction?.stage === 'REVEAL'
+        ? ' · Sealed bids revealed'
+        : ' · Private bids are open only to eligible bidders';
+    } else if (currentView.phase === 'DEBT_SETTLEMENT') {
+      detail = currentView.pendingDebt?.playerId === currentView.currentUserIndex
+        ? ' · Resolve your debt'
+        : '';
+    } else if (currentView.phase === 'RBI_WORKOUT') {
+      detail = currentView.rbiAudit?.queue?.[currentView.rbiAudit.queueIdx] === currentView.currentUserIndex
+        ? ' · Complete your RBI workout'
+        : '';
+    } else if (!['PRE_ROLL', 'POST_ROLL', 'TRADE_RESPONSE', 'RBI_AUDIT_REPORT', 'GAME_OVER'].includes(currentView.phase)) {
+      detail = ` · ${currentView.phase} is not supported; the match is safely paused`;
     }
     setStatus(`Online match · ${owner} · ${base} · revision ${revision}${detail}`, false, clearError);
-  }
-
-  function updateControls(mapped) {
-    const roll = document.getElementById('rollDiceBtn');
-    const end = document.getElementById('endTurnBtn');
-    if (roll) lockButton(roll, actionAllowed('ROLL_DICE'), 'Only the active player may roll before their turn action.');
-    if (end) lockButton(end, actionAllowed('END_TURN'), 'Only the active player may end a completed turn.');
-
-    const canBuy = actionAllowed('BUY_PROPERTY');
-    document.querySelectorAll('button[onclick]').forEach(button => {
-      const name = handlerName(button);
-      if (name === 'handleBuyProperty') {
-        lockButton(button, canBuy, 'Property purchase is available only to the active player in the purchase phase.');
-      } else if (isGameplayHandler(name) && !SUPPORTED_HANDLER_ACTION[name]) {
-        lockButton(button, false, 'This action is not available in the multiplayer prototype.');
-      }
-    });
   }
 
   async function animateConfirmedRoll(plan, nextView, startedAt, generation) {
     const remaining = Math.max(0, 460 - (Date.now() - startedAt));
     if (remaining) await new Promise(resolve => setTimeout(resolve, remaining));
     if (generation !== visualGeneration) return;
-
     window.royalFinishMultiplayerRoll(plan.dice, nextView.revision);
     visualActivity = '';
     if (plan.animateMovement) {
@@ -196,11 +442,24 @@ if (roomId) {
     }
     const mapped = mapPlayerView(row.view_state, userId);
     if (mapped.revision !== row.revision) throw new Error('Player view revision mismatch');
-    const previous = currentView;
-    const transition = confirmedRollTransition(previous, mapped);
+    const transition = confirmedRollTransition(currentView, mapped);
     revision = row.revision;
     currentView = mapped;
     window.royalStartMultiplayerBoard(mapped);
+
+    if (mapped.auction?.stage === 'REVEAL') {
+      const rollId = mapped.rollAuditLog[0]?.id || 0;
+      const revealKey = `${mapped.round}:${rollId}:${mapped.auction.spaceId}:${mapped.auction.initiatorId}`;
+      if (revealKey !== shownAuctionKey) {
+        shownAuctionKey = revealKey;
+        window.royalShowAuctionResults();
+        setTimeout(() => {
+          if (shownAuctionKey === revealKey) {
+            document.getElementById('auctionModal')?.classList.add('hidden');
+          }
+        }, 4200);
+      }
+    }
 
     if (transition) {
       const startedAt = rollingStartedAt || Date.now();
@@ -239,63 +498,7 @@ if (roomId) {
     return recoveryPromise;
   }
 
-  async function dispatch(actionType) {
-    if (!SUPPORTED_ACTIONS.has(actionType)) {
-      showUnsupported(actionType);
-      return;
-    }
-    if (busy || revision < 0) return;
-    if (!actionAllowed(actionType)) {
-      renderStatus();
-      return;
-    }
-
-    busy = true;
-    const expectedRevision = revision;
-    if (actionType === 'ROLL_DICE') {
-      rollingStartedAt = Date.now();
-      visualActivity = 'rolling';
-      window.royalBeginMultiplayerRoll();
-    }
-    updateControls(currentView);
-    renderStatus();
-    try {
-      await submitMatchAction(roomId, {
-        actionId: crypto.randomUUID(),
-        expectedRevision,
-        actionType,
-        payload: {}
-      });
-      if (revision <= expectedRevision) await recover(true);
-      else renderStatus(true);
-    } catch (error) {
-      setStatus(`Action was not confirmed: ${error.message}. Match state is being recovered.`, true);
-      if (actionType === 'ROLL_DICE') {
-        visualGeneration += 1;
-        rollingStartedAt = 0;
-        visualActivity = '';
-        window.royalFinishMultiplayerRoll(currentView.lastDice, currentView.revision);
-      }
-      await recover();
-    } finally {
-      busy = false;
-      if (currentView) updateControls(currentView);
-      renderStatus();
-    }
-  }
-
-  function lockGameplayControls() {
-    document.querySelectorAll('button[onclick]').forEach(button => {
-      const name = handlerName(button);
-      if (name === 'handleRollDice' || name === 'handleBuyProperty' || name === 'handleEndTurn' ||
-        isGameplayHandler(name)) {
-        lockButton(button, false, 'Waiting for authoritative match permissions.');
-      }
-    });
-  }
-
-  blockUnsupportedDirectHandlers();
-  lockGameplayControls();
+  installHandlerGuards();
   const controlObserver = new MutationObserver(() => {
     if (currentView) updateControls(currentView);
   });
@@ -307,17 +510,17 @@ if (roomId) {
       : null;
     if (!target) return;
     const name = handlerName(target);
-    const actionType = SUPPORTED_HANDLER_ACTION[name];
-    if (actionType) {
+    if (HANDLER_ACTIONS[name] || name === 'activatePowerCard') {
       event.preventDefault();
       event.stopImmediatePropagation();
-      void dispatch(actionType);
+      dispatchHandler(name, [...(target.getAttribute('onclick') || '').matchAll(/\((\d+)\)|,\s*(\d+)/g)]
+        .map(match => Number(match[1] || match[2])));
       return;
     }
     if (isGameplayHandler(name)) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      showUnsupported(name || 'This action');
+      showUnsupported(name);
     }
   }, true);
 
@@ -326,8 +529,8 @@ if (roomId) {
     if (target?.closest?.('input, select, textarea, button, a, [role="button"], [contenteditable="true"]')) return;
     if ([
       'setupModal', 'deedModal', 'auctionModal', 'tradeModal', 'tradeResponseModal',
-      'luckFortuneModal', 'rulesModal', 'debtModal', 'fairnessModal',
-      'ledgerModal', 'rbiAuditModal', 'rbiWorkoutModal', 'powerCardTargetModal', 'victoryModal'
+      'luckFortuneModal', 'rulesModal', 'debtModal', 'fairnessModal', 'ledgerModal',
+      'rbiAuditModal', 'rbiWorkoutModal', 'powerCardTargetModal', 'victoryModal'
     ].some(id => {
       const modal = document.getElementById(id);
       return modal && !modal.classList.contains('hidden');
@@ -336,15 +539,17 @@ if (roomId) {
     if (event.code === 'Space') actionType = 'ROLL_DICE';
     else if (event.key === 'Enter' || event.key === 'e' || event.key === 'E') actionType = 'END_TURN';
     else if (event.key === 'b' || event.key === 'B') actionType = 'BUY_PROPERTY';
-    else if (event.key === 't' || event.key === 'T') actionType = 'UNSUPPORTED_TRADE';
+    else if (event.key === 't' || event.key === 'T') actionType = 'PROPOSE_TRADE';
     if (!actionType) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (actionType === 'UNSUPPORTED_TRADE') showUnsupported('Player trading');
-    else void dispatch(actionType);
+    if (actionType === 'PROPOSE_TRADE') {
+      if (actionAllowed(actionType)) window.openTradeModal();
+      else renderStatus();
+    } else void dispatch(actionType);
   }, true);
 
-  window.royalMultiplayerRequest = actionType => void dispatch(actionType);
+  window.royalMultiplayerRequest = (actionType, payload = {}) => void dispatch(actionType, payload);
   window.royalMultiplayerUnsupported = showUnsupported;
   window.addEventListener('online', () => void recover());
   window.addEventListener('offline', () => setStatus('Network disconnected. Match state is preserved for recovery.', true));
@@ -365,8 +570,7 @@ if (roomId) {
         if (status === 'SUBSCRIBED') {
           if (hasConnectedRealtime) void recover();
           hasConnectedRealtime = true;
-        }
-        else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
+        } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
           setStatus('Realtime interrupted. Reconnecting to the match…', true);
           clearTimeout(recoveryTimer);
           recoveryTimer = setTimeout(() => void recover(), 1500);

@@ -494,6 +494,14 @@ test('all player power-card effects apply authoritative original outcomes', () =
   assert.equal(raid.players[2].cash, 4000);
   assert.equal(raid.jackpotPot, 1500);
   assert.equal(raid.players[0].powerCards[0].used, true);
+  const raidOutOfPhase = createMatch({ memberIds: ids, hostId: ids[0] });
+  raidOutOfPhase.phase = 'DEBT_SETTLEMENT';
+  raidOutOfPhase.players[0].powerCards = [{ type: 'IT_RAID', used: false }];
+  assert.throws(() => applyAction(raidOutOfPhase, {
+    actionId: '75757575-7575-4575-8575-757575757576',
+    actorId: ids[0], actionType: 'USE_IT_RAID',
+    payload: { expectedRevision: 0, cardIndex: 0 }
+  }), /IT Raid is not allowed in this phase/);
 
   let train = createMatch({
     memberIds: ids, hostId: ids[0], progressiveElimination: false
@@ -884,8 +892,24 @@ test('RBI audit, rescue loan and net worth use original formulas', () => {
   state.phase = 'POST_ROLL';
   state = applyAction(state, { actionId: '86868686-8686-4868-8868-868686868686', actorId: ids[1], actionType: 'END_TURN', payload: { expectedRevision: 0 }, rng: () => 0.5 }).state;
   assert.equal(state.rbiAudit.licenseFee, 1000);
-  state = applyAction(state, { actionId: '87878787-8787-4878-8878-878787878787', actorId: ids[0], actionType: 'PAY_RBI_LICENSE', payload: { expectedRevision: state.revision } }).state;
+  assert.equal(state.phase, 'RBI_AUDIT_REPORT');
   assert.equal(state.players[0].cash, 14000);
+  assert.equal(state.players[1].cash, 14000);
+  assert.deepEqual({
+    nwBefore: state.rbiAudit.reportRows[0].nwBefore,
+    nwAfter: state.rbiAudit.reportRows[0].nwAfter,
+    baseLicenseFee: state.rbiAudit.reportRows[0].baseLicenseFee,
+    hearingSurcharge: state.rbiAudit.reportRows[0].hearingSurcharge,
+    paidFee: state.rbiAudit.reportRows[0].paidFee,
+    status: state.rbiAudit.reportRows[0].status
+  }, {
+    nwBefore: 15000,
+    nwAfter: 14000,
+    baseLicenseFee: 1000,
+    hearingSurcharge: 0,
+    paidFee: 1000,
+    status: 'SURVIVED_FEE'
+  });
 
   state = createMatch({ memberIds: ids, hostId: ids[0] });
   state.players[0].cash = 0;
@@ -923,6 +947,7 @@ test('RBI workout supports queued liquidation, rescue, payment and safe turn rec
   }).state;
   assert.equal(state.phase, 'RBI_WORKOUT');
   assert.equal(state.rbiAudit.licenseFee, 1000);
+  assert.equal(buildPlayerView(state, ids[0]).rbiAudit.initialNetWorthByPlayer, undefined);
   assert.throws(() => applyAction(state, {
     actionId: '94949494-9494-4494-8494-949494949494',
     actorId: ids[1], actionType: 'TOGGLE_MORTGAGE',
@@ -969,18 +994,22 @@ test('RBI workout supports queued liquidation, rescue, payment and safe turn rec
     actorId: ids[1], actionType: 'PAY_RBI_LICENSE',
     payload: { expectedRevision: state.revision }
   }).state;
-  state = applyAction(state, {
-    actionId: 'acacacac-acac-4cac-8cac-acacacacacac',
-    actorId: ids[2], actionType: 'PAY_RBI_LICENSE',
-    payload: { expectedRevision: state.revision }
-  }).state;
   assert.equal(state.phase, 'RBI_AUDIT_REPORT');
+  assert.deepEqual(state.rbiAudit.reportRows.map(row => row.status), [
+    'SURVIVED_FEE', 'SURVIVED_FEE', 'SURVIVED_FEE'
+  ]);
+  assert.equal(state.rbiAudit.reportRows.every(row =>
+    Number.isFinite(row.nwBefore) && Number.isFinite(row.nwAfter) &&
+    Number.isFinite(row.baseLicenseFee) && Number.isFinite(row.autoLiquidated)
+  ), true);
+  assert.ok(buildPlayerView(state, ids[0]).rbiAudit.initialNetWorthByPlayer);
   state = applyAction(state, {
     actionId: 'adadadad-adad-4dad-8dad-adadadadadad',
     actorId: ids[0], actionType: 'FINALIZE_RBI_AUDIT',
     payload: { expectedRevision: state.revision }
   }).state;
   assert.equal(state.phase, 'PRE_ROLL');
+  assert.equal(state.rbiAudit.initialNetWorthByPlayer, undefined);
   assert.equal(state.currentPlayerIndex, 0);
 
   const laterAudit = createMatch({ memberIds: ids.slice(0, 2), hostId: ids[0] });

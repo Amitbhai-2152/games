@@ -510,6 +510,49 @@ function canMortgageAnyProperty(state, playerId) {
   });
 }
 
+function processAutomaticRbiAuditPlayers(state) {
+  const audit = state.rbiAudit;
+  if (!audit || state.phase !== 'RBI_WORKOUT') return;
+  while (audit.queueIdx < audit.queue.length) {
+    const playerId = audit.queue[audit.queueIdx];
+    const player = state.players.find(item => item.id === playerId);
+    if (!player || player.bankrupt) {
+      audit.queueIdx += 1;
+      continue;
+    }
+    const fee = audit.licenseFee + (player.rbiHearingPending ? 500 : 0);
+    if (player.cash < fee) return;
+
+    const nwBefore = audit.initialNetWorthByPlayer?.[player.id] ?? calculateNetWorth(state, player.id);
+    const autoLiquidated = audit.liquidatedByPlayer[player.id] || 0;
+    const hearingSurcharge = player.rbiHearingPending ? 500 : 0;
+    const before = player.cash;
+    player.cash -= fee;
+    if (player.rbiHearingPending) {
+      player.rbiHearingPending = false;
+      player.financialStrikes = 0;
+    }
+    state.jackpotPot += Math.round(audit.licenseFee * 0.5);
+    recordLedger(state, player.id, 'RBI लाइसेंस एवं सॉल्वेंसी शुल्क', -fee, before, player.cash);
+    const nwAfter = calculateNetWorth(state, player.id);
+    audit.reportRows.push({
+      playerId: player.id,
+      fee,
+      netWorth: nwAfter,
+      nwBefore,
+      nwAfter,
+      baseLicenseFee: audit.licenseFee,
+      hearingSurcharge,
+      autoLiquidated,
+      paidFee: fee,
+      status: 'SURVIVED_FEE',
+      eliminated: false
+    });
+    audit.queueIdx += 1;
+  }
+  state.phase = 'RBI_AUDIT_REPORT';
+}
+
 function advanceTurn(state, rng) {
   state.doublesStreak = 0;
   let nextIndex = state.currentPlayerIndex;
@@ -534,9 +577,13 @@ function advanceTurn(state, rng) {
       reportRows: [],
       eliminatedByDefaultNames: [],
       liquidatedByPlayer: {},
+      initialNetWorthByPlayer: Object.fromEntries(
+        state.players.filter(item => !item.bankrupt).map(item => [item.id, calculateNetWorth(state, item.id)])
+      ),
       finalized: false
     };
     state.phase = 'RBI_WORKOUT';
+    processAutomaticRbiAuditPlayers(state);
     return;
   }
   if (roundIncremented && state.round > 1 && (state.round - 1) % 3 === 0) {
@@ -1050,17 +1097,24 @@ export function applyAction(current, { actionId, actorId, actionType, payload = 
         reportRows: [],
         eliminatedByDefaultNames: [],
         liquidatedByPlayer: {},
+        initialNetWorthByPlayer: Object.fromEntries(
+          state.players.filter(item => !item.bankrupt).map(item => [item.id, calculateNetWorth(state, item.id)])
+        ),
         finalized: false
       };
       state.phase = 'RBI_WORKOUT';
+      processAutomaticRbiAuditPlayers(state);
       break;
     }
     case 'PAY_RBI_LICENSE': {
       if (state.phase !== 'RBI_WORKOUT' || !state.rbiAudit) throw new Error('No RBI audit');
       const audit = state.rbiAudit;
       if (audit.queue[audit.queueIdx] !== player.id) throw new Error('Not current audit player');
-      const fee = audit.licenseFee + (player.rbiHearingPending ? 500 : 0);
+      const hearingSurcharge = player.rbiHearingPending ? 500 : 0;
+      const fee = audit.licenseFee + hearingSurcharge;
       if (player.cash < fee) throw new Error('Insufficient license fee');
+      const nwBefore = audit.initialNetWorthByPlayer?.[player.id] ?? calculateNetWorth(state, player.id);
+      const autoLiquidated = audit.liquidatedByPlayer[player.id] || 0;
       const before = player.cash;
       player.cash -= fee;
       if (player.rbiHearingPending) {
@@ -1069,9 +1123,22 @@ export function applyAction(current, { actionId, actorId, actionType, payload = 
       }
       state.jackpotPot += Math.round(audit.licenseFee * 0.5);
       recordLedger(state, player.id, 'RBI लाइसेंस एवं सॉल्वेंसी शुल्क', -fee, before, player.cash);
-      audit.reportRows.push({ playerId: player.id, fee, netWorth: calculateNetWorth(state, player.id), eliminated: false });
+      const nwAfter = calculateNetWorth(state, player.id);
+      audit.reportRows.push({
+        playerId: player.id,
+        fee,
+        netWorth: nwAfter,
+        nwBefore,
+        nwAfter,
+        baseLicenseFee: audit.licenseFee,
+        hearingSurcharge,
+        autoLiquidated,
+        paidFee: fee,
+        status: 'SURVIVED_FEE',
+        eliminated: false
+      });
       audit.queueIdx += 1;
-      if (audit.queueIdx >= audit.queue.length) state.phase = 'RBI_AUDIT_REPORT';
+      processAutomaticRbiAuditPlayers(state);
       break;
     }
     case 'DECLARE_RBI_INSOLVENCY': {
@@ -1080,19 +1147,32 @@ export function applyAction(current, { actionId, actorId, actionType, payload = 
       }
       const fee = state.rbiAudit.licenseFee + (player.rbiHearingPending ? 500 : 0);
       if (rbiRecoveryPotential(state, player) >= fee) throw new Error('Available assets can still cover the RBI fee');
-      const netWorth = calculateNetWorth(state, player.id);
+      const netWorth = state.rbiAudit.initialNetWorthByPlayer?.[player.id] ?? calculateNetWorth(state, player.id);
+      const hearingSurcharge = player.rbiHearingPending ? 500 : 0;
+      const audit = state.rbiAudit;
+      const autoLiquidated = audit.liquidatedByPlayer[player.id] || 0;
       player.bankrupt = true;
       player.cash = 0;
       Object.entries(state.ownership).forEach(([spaceId, property]) => {
         if (property.ownerId === player.id) delete state.ownership[spaceId];
       });
       state.pendingDebt = null;
-      if (state.rbiAudit) {
-        state.rbiAudit.reportRows.push({ playerId: player.id, fee: 0, netWorth, eliminated: true });
-        state.rbiAudit.queueIdx += 1;
-        state.rbiAudit.eliminatedByDefaultNames.push(player.name || String(player.id));
-        if (state.rbiAudit.queueIdx >= state.rbiAudit.queue.length) state.phase = 'RBI_AUDIT_REPORT';
-      }
+      audit.reportRows.push({
+        playerId: player.id,
+        fee: 0,
+        netWorth,
+        nwBefore: netWorth,
+        nwAfter: 0,
+        baseLicenseFee: audit.licenseFee,
+        hearingSurcharge,
+        autoLiquidated,
+        paidFee: 0,
+        status: 'ELIMINATED_FEE_DEFAULT',
+        eliminated: true
+      });
+      audit.queueIdx += 1;
+      audit.eliminatedByDefaultNames.push(player.name || String(player.id));
+      processAutomaticRbiAuditPlayers(state);
       break;
     }
     case 'DECLARE_BANKRUPTCY':
@@ -1123,10 +1203,14 @@ export function applyAction(current, { actionId, actorId, actionType, payload = 
         state.activeWorldEvent = { id: selected.id };
         state.lastEventRoundTriggered = state.round;
       }
+      delete state.rbiAudit.initialNetWorthByPlayer;
       state.phase = 'PRE_ROLL';
       break;
     }
     case 'USE_RENT_SHIELD': {
+      if (!['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION'].includes(state.phase)) {
+        throw new Error('Rent Shield is not allowed in this phase');
+      }
       const cardIndex = Number(payload.cardIndex);
       const card = player.powerCards?.[cardIndex];
       if (!card || card.used || card.type !== 'RENT_SHIELD') throw new Error('Invalid Rent Shield');
@@ -1136,6 +1220,9 @@ export function applyAction(current, { actionId, actorId, actionType, payload = 
       break;
     }
     case 'USE_IT_RAID': {
+      if (!['PRE_ROLL', 'POST_ROLL'].includes(state.phase)) {
+        throw new Error('IT Raid is not allowed in this phase');
+      }
       const cardIndex = Number(payload.cardIndex);
       const card = player.powerCards?.[cardIndex];
       if (!card || card.used || card.type !== 'IT_RAID') throw new Error('Invalid IT Raid');
@@ -1180,6 +1267,9 @@ export function applyAction(current, { actionId, actorId, actionType, payload = 
       break;
     }
     case 'USE_MAGNET_TRAP': {
+      if (!['PRE_ROLL', 'POST_ROLL'].includes(state.phase)) {
+        throw new Error('Magnet Trap is not allowed in this phase');
+      }
       const cardIndex = Number(payload.cardIndex);
       const card = player.powerCards?.[cardIndex];
       const victimId = payload.victimId;
@@ -1254,7 +1344,7 @@ export function applyAction(current, { actionId, actorId, actionType, payload = 
       if (!['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION'].includes(state.phase)) throw new Error('Trade is not allowed in this phase');
       const proposal = {
         proposerId: player.id,
-      recipientId: payload.recipientId,
+        recipientId: payload.recipientId,
         offerCash: payload.offerCash,
         requestCash: payload.requestCash,
         offerPropId: payload.offerPropId,
@@ -1403,6 +1493,9 @@ export function buildPlayerView(state, playerId) {
     pendingTradeOffer: copy.pendingTradeOffer?.recipientId === playerId || copy.pendingTradeOffer?.proposerId === playerId ? copy.pendingTradeOffer : null,
     sealedBid: copy.auction?.bids?.[playerId] ?? null
   };
+  if (copy.rbiAudit && copy.phase !== 'RBI_AUDIT_REPORT') {
+    delete copy.rbiAudit.initialNetWorthByPlayer;
+  }
   copy.pendingDebt = copy.pendingDebt?.playerId === playerId ? copy.pendingDebt : null;
   copy.pendingTradeOffer = null;
   for (const player of copy.players) {

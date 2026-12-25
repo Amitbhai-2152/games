@@ -4507,6 +4507,11 @@
                 </button>
                 <span id="gameSaveStatus" class="hidden xl:inline text-[9px] text-teal-200/80" aria-live="polite">ऑटो-सेव चालू</span>
 
+                <a id="multiplayerEntryBtn" href="./multiplayer/index.html" aria-label="ऑनलाइन मल्टीप्लेयर खेलें" title="निजी ऑनलाइन कमरा बनाएं या जुड़ें" class="px-2.5 py-1 rounded-lg bg-gradient-to-r from-teal-300 via-emerald-400 to-amber-300 hover:from-teal-200 hover:via-emerald-300 hover:to-amber-200 text-wood-950 font-black text-[11px] flex items-center gap-1 shadow-md transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-200">
+                    <i class="fa-solid fa-users"></i>
+                    <span class="hidden sm:inline">ऑनलाइन खेल</span>
+                </a>
+
                 <button onclick="openSetupModal()" class="px-2.5 py-1 rounded-lg bg-gradient-to-r from-gold-400 via-amber-500 to-yellow-600 hover:from-gold-300 hover:to-amber-400 text-wood-950 font-black text-[11px] flex items-center gap-1 shadow-md transition">
                     <i class="fa-solid fa-users-gear"></i>
                     <span>नया खेल</span>
@@ -9543,8 +9548,15 @@
                     ?`🏆 ${gameState.players[a.winnerId].name} की सबसे ऊँची वैध बोली: ${formatRupee(a.winningBid)}<div class="font-semibold text-xs text-amber-100/80 mt-1">विजेता अपनी बोली चुकाएगा; दूसरे खिलाड़ियों से कोई राशि नहीं ली जाएगी।</div>`
                     :'🤝 कोई वैध बोली नहीं आई — संपत्ति फिलहाल अनबिकी रहेगी।';
             }else{
-                while(a.humanCursor<a.humanBidders.length&&Object.prototype.hasOwnProperty.call(a.bidByPlayerId,a.humanBidders[a.humanCursor]))a.humanCursor++;
-                const id=a.humanBidders[a.humanCursor],p=id===undefined?null:gameState.players[id];
+                let id,p;
+                if (window.__royalMultiplayerActive) {
+                    id = gameState.multiplayerUserIndex;
+                    p = a.activeBidders.includes(id) ? gameState.players[id] : null;
+                    if (p && Object.prototype.hasOwnProperty.call(a.bidByPlayerId, id)) p = null;
+                } else {
+                    while(a.humanCursor<a.humanBidders.length&&Object.prototype.hasOwnProperty.call(a.bidByPlayerId,a.humanBidders[a.humanCursor]))a.humanCursor++;
+                    id=a.humanBidders[a.humanCursor];p=id===undefined?null:gameState.players[id];
+                }
                 const name=document.getElementById('auctionCurrentTurnName'),cash=document.getElementById('auctionBidderCash'),input=document.getElementById('auctionBidInput');
                 const submit=document.getElementById('auctionSubmitBidButton'),pass=document.getElementById('auctionPassBidButton');
                 if(p){
@@ -9552,11 +9564,18 @@
                     input.value='';input.min=String(a.minimumBid);input.max=String(p.cash);input.disabled=false;
                     input.placeholder=`कम से कम ${formatNumber(a.minimumBid)} • अधिकतम ${formatNumber(p.cash)}`;
                     submit.disabled=false;pass.disabled=false;
-                    document.getElementById('auctionHumanStepStatus').textContent=`गुप्त बोली ${a.humanCursor+1} / ${a.humanBidders.length} • पिछली बोलियाँ छिपी हैं`;
+                    document.getElementById('auctionHumanStepStatus').textContent=window.__royalMultiplayerActive
+                        ? 'आपकी निजी सीलबंद बोली • दूसरे खिलाड़ियों की रकम छिपी है'
+                        : `गुप्त बोली ${a.humanCursor+1} / ${a.humanBidders.length} • पिछली बोलियाँ छिपी हैं`;
                 }else{
-                    name.textContent='सभी मानव खिलाड़ी जमा कर चुके हैं';cash.textContent='बोलियाँ लॉक';
+                    const ownBidder = window.__royalMultiplayerActive &&
+                        a.activeBidders.includes(gameState.multiplayerUserIndex);
+                    name.textContent=ownBidder?'आपकी बोली लॉक है':'आप इस नीलामी के पात्र बोलीदाता नहीं हैं';
+                    cash.textContent='बोलियाँ गोपनीय';
                     input.value='';input.disabled=true;submit.disabled=true;pass.disabled=true;
-                    document.getElementById('auctionHumanStepStatus').textContent='AI बोलियाँ भी नतीजे के साथ खुलेंगी';
+                    document.getElementById('auctionHumanStepStatus').textContent=window.__royalMultiplayerActive
+                        ? 'नीलामी समाप्त होने पर सभी बोलियाँ एक साथ खुलेंगी'
+                        : 'AI बोलियाँ भी नतीजे के साथ खुलेंगी';
                 }
                 document.getElementById('auctionAIReasoningLine').textContent='🔒 अपनी वास्तविक अधिकतम बोली सोचकर भरें। किसी दूसरे खिलाड़ी की बोली या AI की बोली अभी नहीं दिखेगी।';
             }
@@ -11608,7 +11627,19 @@
             gameState.pendingBonusTurn = state.pendingBonusTurn;
             gameState.pendingDebt = state.pendingDebt;
             gameState.auction = state.auction;
-            gameState.pendingTradeOffer = null;
+            gameState.pendingTradeOffer = state.pendingTradeOffer;
+            gameState.rbiAuditContext = state.rbiAudit ? {
+                ...state.rbiAudit,
+                nextTurnPlayerIndex: state.currentPlayerIndex,
+                currentHumanWorkoutPlayerId: state.phase === 'RBI_WORKOUT'
+                    ? state.rbiAudit.queue?.[state.rbiAudit.queueIdx] ?? null
+                    : null,
+                reportRows: (state.rbiAudit.reportRows || []).map(row => ({
+                    ...row,
+                    player: state.players[row.playerId]
+                }))
+            } : null;
+            gameState.multiplayerUserIndex = state.currentUserIndex;
             gameState.rngMode = 'Server-authoritative secure RNG';
             gameState.activeTimers = [];
             gameState.actionLog = [];
@@ -11638,10 +11669,89 @@
             gameState.selectedSpaceId = state.players[state.currentPlayerIndex].position;
             renderAll();
             selectSpace(gameState.selectedSpaceId);
+            if (state.phase === 'AUCTION' && gameState.auction) {
+                renderAuctionModal();
+                document.getElementById('auctionModal').classList.remove('hidden');
+            } else if (gameState.auction?.stage !== 'REVEAL') {
+                document.getElementById('auctionModal').classList.add('hidden');
+            }
+            if (state.phase === 'TRADE_RESPONSE' && gameState.pendingTradeOffer?.recipientId === state.currentUserIndex) {
+                openTradeResponseModal();
+            } else {
+                document.getElementById('tradeResponseModal').classList.add('hidden');
+            }
+            if (state.phase === 'DEBT_SETTLEMENT' && gameState.pendingDebt?.playerId === state.currentUserIndex) {
+                openDebtModal();
+            } else {
+                document.getElementById('debtModal').classList.add('hidden');
+            }
+            if (state.phase === 'RBI_WORKOUT' && gameState.rbiAuditContext?.currentHumanWorkoutPlayerId === state.currentUserIndex) {
+                const player = state.players[state.currentUserIndex];
+                const surcharge = player.rbiHearingPending ? 500 : 0;
+                renderRbiWorkoutModalContent(player, state.rbiAuditContext.licenseFee + surcharge, surcharge);
+                document.getElementById('rbiWorkoutModal').classList.remove('hidden');
+            } else {
+                document.getElementById('rbiWorkoutModal').classList.add('hidden');
+            }
+            if (state.phase === 'RBI_AUDIT_REPORT') {
+                window.royalRenderMultiplayerRbiReport(state);
+            } else {
+                document.getElementById('rbiAuditModal').classList.add('hidden');
+            }
+            if (state.phase === 'GAME_OVER') {
+                const survivors = state.players.filter(player => !player.bankrupt);
+                renderVictoryPresentation(survivors.length === 1 ? survivors[0] : null);
+            }
         };
 
         window.royalBoardSpace = function (spaceId) {
             return BOARD_SPACES[spaceId];
+        };
+        window.royalPowerCardAllowed = function (cardIndex, phase) {
+            const player = gameState.players[gameState.multiplayerUserIndex];
+            const card = player?.powerCards?.[cardIndex];
+            return Boolean(card && !card.used && POWER_CARDS_CATALOG[card.type]?.phaseAllowed.includes(phase));
+        };
+        window.royalShowAuctionResults = function () {
+            if (!gameState.auction || gameState.auction.stage !== 'REVEAL') return;
+            renderAuctionModal();
+            document.getElementById('auctionModal').classList.remove('hidden');
+        };
+        window.royalRenderMultiplayerRbiReport = function (state) {
+            const audit = state.rbiAudit;
+            if (!audit) return;
+            document.getElementById('rbiAuditModalTitle').textContent =
+                `राउंड ${audit.completedRound} — RBI लाइसेंस एवं सॉल्वेंसी ऑडिट रिपोर्ट`;
+            const table = document.getElementById('rbiAuditStandingsTable');
+            table.replaceChildren();
+            const rows = (audit.reportRows || []).map(row => ({
+                ...row,
+                player: state.players[row.playerId]
+            })).filter(row => row.player).sort((a, b) => (b.nwAfter ?? b.netWorth ?? 0) - (a.nwAfter ?? a.netWorth ?? 0));
+            rows.forEach((row, index) => {
+                const item = document.createElement('div');
+                item.className = `p-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    row.eliminated ? 'bg-rose-950/70 border-rose-400' : 'bg-wood-950 border-gold-500/30'
+                }`;
+                const detail = document.createElement('div');
+                const name = document.createElement('strong');
+                name.textContent = `#${index + 1} ${row.player.name} — ${row.eliminated ? 'लाइसेंस शुल्क चूक — बाहर' : 'लाइसेंस नवीनीकृत ✓'}`;
+                const facts = document.createElement('div');
+                facts.textContent = `ऑडिट पूर्व संपत्ति: ${formatRupee(row.nwBefore ?? row.netWorth ?? 0)} • मूल लाइसेंस शुल्क: ${formatRupee(row.baseLicenseFee ?? audit.licenseFee)} • कुल शुल्क भुगतान: ${formatRupee(row.paidFee ?? row.fee ?? 0)}${row.hearingSurcharge ? ` • सुनवाई शुल्क: ${formatRupee(row.hearingSurcharge)}` : ''}${row.autoLiquidated ? ` • परिसंपत्ति समायोजन: +${formatRupee(row.autoLiquidated)}` : ''}`;
+                detail.append(name, facts);
+                const netWorth = document.createElement('strong');
+                netWorth.textContent = `ऑडिट पश्चात कुल संपत्ति: ${formatRupee(row.nwAfter ?? row.netWorth ?? 0)}`;
+                item.append(detail, netWorth);
+                table.append(item);
+            });
+            const alive = state.players.filter(player => !player.bankrupt);
+            const verdict = document.getElementById('rbiAuditVerdictBanner');
+            verdict.textContent = alive.length === 1
+                ? `केवल ${alive[0].name} सॉल्वेंट बचे हैं।`
+                : alive.length === 0
+                    ? 'सभी खिलाड़ी शुल्क चूक के कारण बाहर हुए।'
+                    : `${alive.length} सक्रिय खिलाड़ी शेष हैं। न्यूनतम नेट-वर्थ अकेले निष्कासन का कारण नहीं है।`;
+            document.getElementById('rbiAuditModal').classList.remove('hidden');
         };
         window.royalBeginMultiplayerRoll = function () {
             sfxDiceRoll();

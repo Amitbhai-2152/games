@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   canSubmitBoardAction,
   confirmedRollTransition,
   mapPlayerView,
   turnStatus
 } from '../multiplayer/board-state.mjs';
+
+const boardClientSource = readFileSync(new URL('../multiplayer/board.js', import.meta.url), 'utf8');
+const originalGameHtml = readFileSync(new URL('../bharatiya_vyapari_FINAL%20(2).html', import.meta.url), 'utf8');
+const lobbyHtml = readFileSync(new URL('../multiplayer/index.html', import.meta.url), 'utf8');
 
 function view(overrides = {}) {
   return {
@@ -55,6 +60,20 @@ test('rejects stale-shaped or unsupported match views', () => {
   assert.throws(() => mapPlayerView(view({ revision: -1 }), 'host-id'), /view is invalid/i);
 });
 
+test('maps completed RBI audit reports for the original report dialog', () => {
+  const state = mapPlayerView(view({
+    phase: 'RBI_AUDIT_REPORT',
+    rbiAudit: {
+      queue: ['host-id', 'guest-id'],
+      queueIdx: 2,
+      reportRows: [{ playerId: 'host-id', nwBefore: 15000, nwAfter: 14000 }],
+      liquidatedByPlayer: {}
+    }
+  }), 'guest-id');
+  assert.equal(state.phase, 'RBI_AUDIT_REPORT');
+  assert.equal(state.rbiAudit.reportRows[0].playerId, 0);
+});
+
 test('only the authenticated active player can submit the phase-appropriate action', () => {
   const preRoll = mapPlayerView(view({ phase: 'PRE_ROLL', currentPlayerIndex: 0 }), 'host-id');
   assert.equal(canSubmitBoardAction('ROLL_DICE', preRoll, 'host-id'), true);
@@ -66,6 +85,38 @@ test('only the authenticated active player can submit the phase-appropriate acti
   assert.equal(canSubmitBoardAction('BUY_PROPERTY', decision, 'guest-id'), true);
   assert.equal(canSubmitBoardAction('END_TURN', decision, 'guest-id'), false);
   assert.equal(canSubmitBoardAction('UNKNOWN', decision, 'guest-id'), false);
+});
+
+test('handleEndTurn routes to authoritative END_TURN with active-player, phase, and pending guards', () => {
+  assert.match(boardClientSource, /handleEndTurn:\s*'END_TURN'/);
+  assert.match(boardClientSource, /handle\(\?![^)]*EndTurn\$/);
+
+  const active = mapPlayerView(view({ phase: 'POST_ROLL', currentPlayerIndex: 1 }), 'guest-id');
+  assert.equal(canSubmitBoardAction('END_TURN', active, 'guest-id'), true);
+  assert.equal(canSubmitBoardAction('END_TURN', active, 'guest-id', true), false);
+  assert.equal(canSubmitBoardAction('END_TURN', active, 'host-id'), false);
+  assert.equal(canSubmitBoardAction('END_TURN', { ...active, phase: 'PRE_ROLL' }, 'guest-id'), false);
+});
+
+test('original game menu links to the multiplayer lobby without removing single-player setup', () => {
+  assert.match(originalGameHtml, /id="multiplayerEntryBtn" href="\.\/multiplayer\/index\.html"/);
+  assert.match(originalGameHtml, /onclick="openSetupModal\(\)"/);
+});
+
+test('host lobby preserves both original rule toggles in saved configuration', () => {
+  assert.match(lobbyHtml, /id="jailRentAllowed"/);
+  assert.match(lobbyHtml, /id="progressiveElimination"/);
+  assert.match(lobbyHtml, /jailRentAllowed:el\('jailRentAllowed'\)\.value==='true'/);
+  assert.match(lobbyHtml, /progressiveElimination:el\('progressiveElimination'\)\.value==='true'/);
+  assert.match(lobbyHtml, /if\(!configDirty\)/);
+});
+
+test('room roster exposes accessible seat avatars, readiness, and connection state', () => {
+  assert.match(lobbyHtml, /const seatTokens=/);
+  assert.match(lobbyHtml, /aria-label',m\.display_name/);
+  assert.match(lobbyHtml, /m\.ready\?'Ready':'Not ready'/);
+  assert.match(lobbyHtml, /connected\?'Online':'Disconnected'/);
+  assert.match(lobbyHtml, /el\('ready'\)\.onclick=async\(\)=>\{if\(!current\|\|busy\)return/);
 });
 
 test('turn status distinguishes opponent turn, dice animation, and pending decision', () => {
@@ -127,4 +178,64 @@ test('confirmed movement animation is skipped when server landing differs from t
     rollAuditLog: [{ id: 2 }]
   }), 'host-id');
   assert.equal(confirmedRollTransition(previous, next).animateMovement, false);
+});
+
+test('supports the server engine action permissions for debt, RBI, auction and trade response phases', () => {
+  const auctionView = mapPlayerView(view({
+    revision: 5,
+    phase: 'AUCTION',
+    currentPlayerIndex: 0,
+    auction: {
+      stage: 'BIDDING',
+      activeBidders: ['host-id', 'guest-id'],
+      bids: { 'host-id': null },
+      minimumBid: 200
+    }
+  }), 'guest-id');
+  assert.equal(canSubmitBoardAction('AUCTION_SEALED_BID', auctionView, 'guest-id'), true);
+  assert.equal(canSubmitBoardAction('AUCTION_SEALED_BID', auctionView, 'host-id'), false);
+
+  const tradeView = mapPlayerView(view({
+    phase: 'TRADE_RESPONSE',
+    currentPlayerIndex: 0,
+    private: {
+      pendingTradeOffer: {
+        proposerId: 'host-id',
+        recipientId: 'guest-id',
+        returnPhase: 'PRE_ROLL',
+        offerCash: 500,
+        requestCash: 0,
+        offerPropId: null,
+        requestPropId: null
+      }
+    }
+  }), 'guest-id');
+  assert.equal(canSubmitBoardAction('ACCEPT_TRADE', tradeView, 'guest-id'), true);
+  assert.equal(canSubmitBoardAction('REJECT_TRADE', tradeView, 'host-id'), false);
+
+  const debtView = mapPlayerView(view({
+    phase: 'DEBT_SETTLEMENT',
+    currentPlayerIndex: 0,
+    pendingDebt: { playerId: 'guest-id', creditorId: 'host-id', amount: 900, reason: 'Rent' }
+  }), 'guest-id');
+  assert.equal(debtView.pendingDebt.playerId, 1);
+  assert.equal(debtView.pendingDebt.creditorName, 'Host');
+  assert.equal(canSubmitBoardAction('USE_RESCUE_LOAN', debtView, 'guest-id'), true);
+  assert.equal(canSubmitBoardAction('CONFIRM_BANKRUPTCY', debtView, 'host-id'), false);
+
+  const auditView = mapPlayerView(view({
+    phase: 'RBI_WORKOUT',
+    currentPlayerIndex: 0,
+    rbiAudit: { queue: ['host-id', 'guest-id'], queueIdx: 1, reportRows: [], liquidatedByPlayer: {} }
+  }), 'guest-id');
+  assert.equal(canSubmitBoardAction('PAY_RBI_LICENSE', auditView, 'guest-id'), true);
+  assert.equal(canSubmitBoardAction('DECLARE_RBI_INSOLVENCY', auditView, 'host-id'), false);
+});
+
+test('regular maintenance is turn-bound while sealed bids and trade consent may be out of turn', () => {
+  const state = mapPlayerView(view({ phase: 'PRE_ROLL', currentPlayerIndex: 0 }), 'guest-id');
+  assert.equal(canSubmitBoardAction('BUILD_STRUCTURE', state, 'guest-id'), false);
+  assert.equal(canSubmitBoardAction('TOGGLE_MORTGAGE', state, 'guest-id'), false);
+  assert.equal(canSubmitBoardAction('PROPOSE_TRADE', state, 'guest-id'), false);
+  assert.equal(canSubmitBoardAction('PAY_BAIL', state, 'guest-id'), false);
 });
