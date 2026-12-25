@@ -14,7 +14,7 @@ Migration 011 adds `royal_cleanup_release_operational_rows()`, executable only b
 
 ## Static publish directory
 
-Run `node scripts/prepare-release-site.mjs` once from the repository root. It creates `release-site/` from a strict eight-file allowlist: the original entry page and game plus the multiplayer HTML/JS/MJS modules. It excludes SQL, Edge Function source, development documents and credentials. The script intentionally fails if `release-site/` already exists; inspect or move an old generated directory before preparing again. Publish only `release-site/` as the hosting root. Confirm the public Supabase URL and publishable key are the intended project before release.
+Run `node scripts/prepare-release-site.mjs` from the repository root. It creates `release-site/` from an explicit allowlist containing the original entry/game files, multiplayer browser modules and cinematic assets. `game-ending.mp4` is optional at build time, but the cinematic will skip playback until the root video is present. It excludes SQL, Edge Function source, development documents and credentials. The script only replaces a directory carrying its own generated allowlist manifest. Publish only `release-site/` as the hosting root. Confirm the public Supabase URL and publishable key are the intended project before release.
 
 ## Deployment sequence
 

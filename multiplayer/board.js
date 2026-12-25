@@ -15,9 +15,11 @@ import {
   mapPlayerView,
   turnStatus
 } from './board-state.mjs';
+import { collectPresentationEvents, createConfirmedRollPresenter, createPresentationEventGate } from './presentation-events.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
 if (roomId) {
+  window.__royalAuthoritativeRoomId = roomId;
   const ACTIONS = new Set([
     'ROLL_DICE', 'BUY_PROPERTY', 'PASS_PROPERTY', 'BUILD_STRUCTURE', 'SELL_STRUCTURE',
     'TOGGLE_MORTGAGE', 'PAY_BAIL', 'USE_RESCUE_LOAN', 'COMPLETE_DEBT_PAYMENT',
@@ -60,6 +62,11 @@ if (roomId) {
   const SUPPORTED_HANDLER_NAMES = new Set(Object.keys(HANDLER_ACTIONS).concat(['activatePowerCard']));
 
   let revision = -1;
+  const acceptPresentationEvent = createPresentationEventGate(256);
+  const confirmedRollPresenter = createConfirmedRollPresenter({
+    begin: () => window.royalBeginMultiplayerRoll(),
+    finish: (dice, confirmedRevision, rollId) => window.royalFinishMultiplayerRoll(dice, confirmedRevision, rollId)
+  });
   let userId;
   let busy = false;
   let visualBusy = false;
@@ -268,7 +275,7 @@ if (roomId) {
     if (actionType === 'ROLL_DICE') {
       rollingStartedAt = Date.now();
       visualActivity = 'rolling';
-      window.royalBeginMultiplayerRoll();
+      confirmedRollPresenter.begin();
     }
     updateControls(currentView);
     renderStatus();
@@ -284,6 +291,7 @@ if (roomId) {
     } catch (error) {
       setStatus(`Action was not confirmed: ${error.message}. Match state is being recovered.`, true);
       if (actionType === 'ROLL_DICE') {
+        confirmedRollPresenter.cancel();
         visualGeneration += 1;
         rollingStartedAt = 0;
         visualActivity = '';
@@ -460,11 +468,19 @@ if (roomId) {
     const remaining = Math.max(0, 460 - (Date.now() - startedAt));
     if (remaining) await new Promise(resolve => setTimeout(resolve, remaining));
     if (generation !== visualGeneration) return;
-    const diceSequence = plan.diceSequence?.length ? plan.diceSequence : [plan.dice];
-    for (const dice of diceSequence) {
+    const diceSequence = plan.diceSequence?.length ? plan.diceSequence : [{
+      id: nextView.rollAuditLog[0]?.id,
+      d1: plan.dice[0], d2: plan.dice[1]
+    }];
+    for (let index = 0; index < diceSequence.length; index += 1) {
+      const roll = diceSequence[index];
       if (generation !== visualGeneration) return;
-      window.royalFinishMultiplayerRoll(dice, nextView.revision);
-      if (dice !== diceSequence.at(-1)) await new Promise(resolve => setTimeout(resolve, 120));
+      await confirmedRollPresenter.confirm(roll, nextView.revision);
+      if (index < diceSequence.length - 1) {
+        await new Promise(resolve => setTimeout(resolve, 80));
+        if (generation !== visualGeneration) return;
+        confirmedRollPresenter.begin();
+      }
     }
     visualActivity = '';
     if (plan.animateMovement) {
@@ -492,11 +508,14 @@ if (roomId) {
     }
     const mapped = mapPlayerView(row.view_state, userId);
     if (mapped.revision !== row.revision) throw new Error('Player view revision mismatch');
-    const transition = confirmedRollTransition(currentView, mapped);
+    const previous = currentView;
+    const transition = confirmedRollTransition(previous, mapped);
+    const presentationEvents = collectPresentationEvents(previous, mapped).filter(acceptPresentationEvent);
     revision = row.revision;
     currentView = mapped;
     historyController.observeRevision(mapped.revision);
     window.royalStartMultiplayerBoard(mapped);
+    window.royalPlayMultiplayerPresentation?.(presentationEvents);
 
     if (mapped.auction?.stage === 'REVEAL') {
       const rollId = mapped.rollAuditLog[0]?.id || 0;
@@ -514,20 +533,30 @@ if (roomId) {
 
     if (transition) {
       const startedAt = rollingStartedAt || Date.now();
-      if (!rollingStartedAt) window.royalBeginMultiplayerRoll();
+      if (!rollingStartedAt) confirmedRollPresenter.begin();
       rollingStartedAt = 0;
       visualGeneration += 1;
       visualBusy = true;
       visualActivity = 'rolling';
-      void animateConfirmedRoll(transition, mapped, startedAt, visualGeneration);
+      const runGeneration = visualGeneration;
+      void animateConfirmedRoll(transition, mapped, startedAt, runGeneration).catch(error => {
+        console.warn('Confirmed dice presentation could not finish cleanly', error);
+        if (runGeneration === visualGeneration) {
+          visualBusy = false;
+          visualActivity = '';
+          updateControls(currentView);
+          renderStatus();
+        }
+      });
     } else if (rollingStartedAt) {
+      confirmedRollPresenter.cancel();
       visualGeneration += 1;
       rollingStartedAt = 0;
       visualBusy = false;
       visualActivity = '';
       window.royalFinishMultiplayerRoll(mapped.lastDice, mapped.revision);
     } else {
-      window.royalFinishMultiplayerRoll(mapped.lastDice, mapped.revision);
+      void window.royalFinishMultiplayerRoll(mapped.lastDice, mapped.revision, null, { silent: true });
     }
 
     updateControls(mapped);

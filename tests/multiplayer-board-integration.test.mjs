@@ -11,6 +11,7 @@ import {
   turnStatus
 } from '../multiplayer/board-state.mjs';
 import { validateReadyRoomRoster, validateRoomConfiguration } from '../multiplayer/room-config.mjs';
+import { collectPresentationEvents, createConfirmedRollPresenter, createPresentationEventGate, authoritativeDice } from '../multiplayer/presentation-events.mjs';
 
 const boardClientSource = readFileSync(new URL('../multiplayer/board.js', import.meta.url), 'utf8');
 const originalGameHtml = readFileSync(new URL('../bharatiya_vyapari_FINAL%20(2).html', import.meta.url), 'utf8');
@@ -499,7 +500,7 @@ test('confirmed roll animation uses only the next authoritative revision and ski
   }), 'host-id');
 
   assert.deepEqual(confirmedRollTransition(previous, next), {
-    playerIndex: 0, from: 3, to: 9, dice: [2, 4], diceSequence: [[2, 4]], steps: 6, rollsObserved: 1, animateMovement: true
+    playerIndex: 0, from: 3, to: 9, dice: [2, 4], diceSequence: [{ id: 5, playerId: 'host-id', d1: 2, d2: 4 }], steps: 6, rollsObserved: 1, animateMovement: true
   });
   assert.equal(confirmedRollTransition(previous, { ...next, revision: 10 }).animateMovement, false,
     'a skipped revision suppresses token movement while still showing server dice');
@@ -530,9 +531,93 @@ test('confirmed dice identify the actual roller and suppress movement when one r
   }), 'host-id');
   const transition = confirmedRollTransition(previous, next);
   assert.equal(transition.playerIndex, 1, 'the last authoritative roll animates the actual guest roller');
-  assert.deepEqual(transition.diceSequence, [[2, 2], [3, 5]], 'all retained dice records in the revision animate in chronological order');
+  assert.deepEqual(transition.diceSequence, [
+    { id: 21, playerId: 'host-id', d1: 2, d2: 2 },
+    { id: 22, playerId: 'guest-id', d1: 3, d2: 5 }
+  ], 'all retained dice records in the revision animate in chronological order with stable IDs');
   assert.equal(transition.rollsObserved, 2);
   assert.equal(transition.animateMovement, false, 'intermediate positions are unavailable for a multi-roll revision');
+});
+
+test('confirmed presentation emits authoritative remote and AI rolls once and suppresses reconnect gaps', () => {
+  const previous = {
+    revision: 4, phase: 'POST_ROLL', players: [{ serverId: 'human' }, { serverId: 'ai', isAI: true }],
+    rollAuditLog: [{ id: 8, playerId: 'human', d1: 1, d2: 4 }], ledger: []
+  };
+  const next = {
+    revision: 5, phase: 'POST_ROLL', players: [{ serverId: 'human' }, { serverId: 'ai', isAI: true }],
+    rollAuditLog: [
+      { id: 10, playerId: 'ai', d1: 6, d2: 6 },
+      { id: 9, playerId: 'human', d1: 2, d2: 2 },
+      ...previous.rollAuditLog
+    ],
+    ledger: [{ id: 2, playerId: 'ai', delta: 100, description: 'private data must never reach presentation' }]
+  };
+  const events = collectPresentationEvents(previous, next);
+  assert.deepEqual(events.filter(event => event.type === 'roll').map(event => authoritativeDice(event)), [[2, 2], [6, 6]]);
+  assert.equal(events.find(event => event.type === 'roll' && event.id === 10).playerIndex, 1);
+  assert.equal(JSON.stringify(events).includes('private data'), false);
+  const allow = createPresentationEventGate();
+  assert.equal(allow(events[0]), true);
+  assert.equal(allow(events[0]), false, 'Realtime retries do not repeat animation or sound triggers');
+  assert.deepEqual(collectPresentationEvents(previous, { ...next, revision: 7 }), [], 'a refresh that skips revisions does not replay old presentation');
+});
+
+test('confirmed public ledgers trigger bounded effects and lifecycle dialogue without leaking payloads', () => {
+  const previous = { revision: 20, phase: 'POST_ROLL', players: [{ serverId: 'p1', bankrupt: false }], ledger: [], rollAuditLog: [] };
+  const next = {
+    revision: 21, phase: 'DEBT_SETTLEMENT',
+    players: [{ serverId: 'p1', bankrupt: true }],
+    ledger: [{ id: 301, playerId: 'p1', delta: -900, description: 'sealed offer hidden text' }],
+    rollAuditLog: []
+  };
+  const events = collectPresentationEvents(previous, next);
+  assert.deepEqual(events.map(event => event.type), ['ledger', 'debt', 'bankruptcy']);
+  assert.equal(JSON.stringify(events).includes('sealed offer'), false);
+  assert.equal(authoritativeDice({ type: 'roll', id: 2, d1: 7, d2: 2 }), null);
+  assert.deepEqual(collectPresentationEvents(next, { ...next, revision: 22 }), [], 'unchanged confirmed state creates no duplicate dialogue or sound');
+});
+
+test('multiplayer dice and audiovisual hooks preserve server authority, remote sound, and cinematic silence', () => {
+  const start = originalGameHtml.indexOf('window.royalBeginMultiplayerRoll = function () {', originalGameHtml.indexOf('const multiplayerFinishedRolls'));
+  const finish = originalGameHtml.indexOf('window.royalFinishMultiplayerRoll = async function', start);
+  const animationEnd = originalGameHtml.indexOf('window.royalPlayMultiplayerPresentation = function', finish);
+  const diceSource = originalGameHtml.slice(start, animationEnd);
+  const presentationSource = originalGameHtml.slice(animationEnd, originalGameHtml.indexOf('window.royalAnimateMultiplayerMovement', animationEnd));
+  assert.match(diceSource, /die\.animate\(/, '3D die roll uses frame-synchronized Web Animations when available');
+  assert.match(diceSource, /performance\.now\(\)/, 'fallback animation derives rotation from elapsed time');
+  assert.match(diceSource, /await landing\.finished/, 'authoritative landing waits for the easing animation');
+  assert.match(diceSource, /Number\.isInteger\(face\).*face < 1.*face > 6/s, 'only valid server-provided faces can be applied');
+  assert.doesNotMatch(diceSource, /Math\.random\(/, 'the multiplayer visual path never rolls client dice');
+  assert.match(diceSource, /sfxDiceRoll\(\)/, 'local, remote human, and AI roll starts reuse the original sound');
+  assert.match(diceSource, /multiplayerFinishedRolls\.has\(key\)/, 'duplicate confirmed roll ids are idempotent');
+  assert.match(presentationSource, /multiplayerPresentationSeen\.has\(key\)/, 'duplicate Realtime events cannot repeat dialogue or effects');
+  assert.match(presentationSource, /triggerAutomaticTaunt\(5/, 'confirmed doubles reuse the original dialogue');
+  assert.match(originalGameHtml, /if \(window\.__royalCinematicActive\) return;/, 'gameplay tones stop while the ending cinematic owns audio');
+  assert.match(originalGameHtml, /if \(window\.__royalCinematicActive\) return;\s*ensureAudio\(\);/, 'dialogue does not overlap the ending cinematic');
+  assert.match(boardClientSource, /collectPresentationEvents\(previous, mapped\)\.filter\(acceptPresentationEvent\)/, 'only new consecutive confirmed events reach presentation hooks');
+});
+
+test('roll presenter deduplicates local, remote, AI, and multi-roll audio-animation callbacks', async () => {
+  const starts = [];
+  const finishes = [];
+  const presenter = createConfirmedRollPresenter({
+    begin: () => starts.push('roll-sound-and-animation'),
+    finish: async (dice, revision, id) => finishes.push({ dice, revision, id })
+  });
+  presenter.begin(); // local cosmetic roll begins immediately on accepted input
+  presenter.begin(); // repeated UI/realtime start is ignored
+  assert.equal(await presenter.confirm({ type: 'roll', id: 31, d1: 4, d2: 2 }, 40), true);
+  assert.equal(await presenter.confirm({ type: 'roll', id: 31, d1: 1, d2: 1 }, 40), false, 'duplicate confirmation cannot replace the original result');
+  assert.equal(await presenter.confirm({ type: 'roll', id: 32, d1: 5, d2: 5 }, 40), true, 'the next AI roll starts its own presentation');
+  assert.equal(await presenter.confirm({ type: 'roll', id: 33, d1: 1, d2: 3 }, 40), true, 'a further confirmed human roll is presented in order');
+  assert.equal(await presenter.confirm({ type: 'roll', id: 34, d1: 7, d2: 2 }, 40), false, 'invalid client-like faces are rejected');
+  assert.deepEqual(finishes, [
+    { dice: [4, 2], revision: 40, id: 31 },
+    { dice: [5, 5], revision: 40, id: 32 },
+    { dice: [1, 3], revision: 40, id: 33 }
+  ]);
+  assert.equal(starts.length, 3, 'each authoritative roll starts one sound/animation and the local start is not duplicated');
 });
 
 test('confirmed movement animation is skipped when server landing differs from the dice path', () => {

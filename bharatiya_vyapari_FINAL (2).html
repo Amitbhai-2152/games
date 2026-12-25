@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>भारतीय व्यापारी — शाही 3D बोर्ड गेम (2–8 खिलाड़ी)</title>
+    <link rel="stylesheet" href="./multiplayer/cinematic.css">
     <!-- Tailwind CSS -->
     <!-- Tailwind utility CSS bundled locally to avoid a runtime CDN dependency. -->
     <style>
@@ -5705,6 +5706,7 @@
         </section>
     </div>
 
+    <script type="module" src="./multiplayer/cinematic.js"></script>
     <script>
         /* ==============================================================
            मानक भारतीय मुद्रा एवं संख्या फ़ॉर्मेटिंग (STANDARD WESTERN DIGITS ONLY)
@@ -5736,12 +5738,13 @@
                 if (AudioContextClass) audioCtx = new AudioContextClass();
             }
             if (audioCtx && audioCtx.state === 'suspended') {
-                audioCtx.resume();
+                audioCtx.resume().catch(() => {});
             }
             return audioCtx;
         }
 
         function playTone(freq, type = 'sine', duration = 0.12, delay = 0, gainVal = 0.12) {
+            if (window.__royalCinematicActive) return;
             const ctx = ensureAudio();
             if (!ctx) return;
             const osc = ctx.createOscillator();
@@ -6970,6 +6973,8 @@
         function initGameFromConfig() {
             clearAllGameTimers();
 
+            gameState.cinematicId = window.crypto?.randomUUID?.() || `single-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
             // किसी पिछले गेम से बचा ऑडिट/चेतावनी स्टेट नए गेम में न जाए।
             gameState.rbiAuditContext = null;
             gameState.lastAuditWarningRound = 0;
@@ -8110,6 +8115,7 @@
         }
 
         function triggerTauntReaction(tauntIndex, customSpeakerName = null) {
+            if (window.__royalCinematicActive) return;
             ensureAudio();
             const taunt = HINDI_TAUNTS[tauntIndex] || HINDI_TAUNTS[0];
             const currentPlayer = gameState.players[gameState.currentPlayerIndex];
@@ -10697,6 +10703,15 @@
             modal.classList.remove('hidden');
             const primaryAction = document.getElementById('victoryNewGameButton');
             if (primaryAction && typeof primaryAction.focus === 'function') primaryAction.focus();
+            if (typeof window !== 'undefined' && typeof window.royalPlayEnding === 'function') {
+                const multiplayer = window.__royalMultiplayerActive === true;
+                window.royalPlayEnding({
+                    phase: gameState.phase,
+                    multiplayer,
+                    authoritative: multiplayer && gameState.phase === 'GAME_OVER',
+                    key: multiplayer ? window.__royalAuthoritativeRoomId : gameState.cinematicId
+                });
+            }
         }
 
         function launchVictoryConfetti() {
@@ -11598,6 +11613,10 @@
 
         let royalMultiplayerBoardInitialized = false;
         let multiplayerMovementCleanup = null;
+        let multiplayerDiceGeneration = 0;
+        let multiplayerDiceRolling = false;
+        const multiplayerFinishedRolls = new Map();
+        const multiplayerPresentationSeen = new Set();
         const multiplayerArchivedHistory = { ledger: [], dice: [] };
         window.royalStartMultiplayerBoard = function (state) {
             if (multiplayerMovementCleanup) multiplayerMovementCleanup();
@@ -11807,6 +11826,140 @@
             updateDieDOM('die2', dice[1]);
             document.getElementById('diceResultText').textContent =
                 `Server dice: ${dice[0]} + ${dice[1]} = ${dice[0] + dice[1]} · revision ${revision}`;
+        };
+        window.royalBeginMultiplayerRoll = function () {
+            if (multiplayerDiceRolling) return false;
+            multiplayerDiceRolling = true;
+            multiplayerDiceGeneration += 1;
+            sfxDiceRoll();
+            for (const id of ['die1', 'die2']) {
+                const die = document.getElementById(id);
+                if (!die) continue;
+                if (typeof die.animate === 'function' && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                    die.__royalRollAnimation?.cancel();
+                    die.__royalRollAnimation = die.animate([
+                        { transform: 'rotateX(0deg) rotateY(0deg) rotateZ(0deg) translateY(0px)' },
+                        { transform: 'rotateX(180deg) rotateY(160deg) rotateZ(120deg) translateY(-9px)' },
+                        { transform: 'rotateX(360deg) rotateY(360deg) rotateZ(360deg) translateY(0px)' }
+                    ], { duration: 840, iterations: Infinity, easing: 'linear' });
+                } else if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                    die.__royalRollStartedAt = performance.now();
+                    const spin = now => {
+                        if (!multiplayerDiceRolling || !Number.isFinite(die.__royalRollStartedAt)) return;
+                        const elapsed = Math.max(0, now - die.__royalRollStartedAt);
+                        const angle = (elapsed * 0.48) % 360;
+                        die.style.transform = `rotateX(${angle}deg) rotateY(${angle * 1.17}deg) rotateZ(${angle * 0.73}deg) translateY(${Math.sin(elapsed / 95) * -7}px)`;
+                        die.__royalRollRaf = requestAnimationFrame(spin);
+                    };
+                    die.__royalRollRaf = requestAnimationFrame(spin);
+                }
+            }
+            return true;
+        };
+        window.royalFinishMultiplayerRoll = async function (dice, revision, rollId = null, options = {}) {
+            if (!Array.isArray(dice) || dice.length !== 2 || dice.some(face => !Number.isInteger(face) || face < 1 || face > 6)) return false;
+            if (options?.silent && !multiplayerDiceRolling) {
+                updateDieDOM('die1', dice[0]);
+                updateDieDOM('die2', dice[1]);
+                return true;
+            }
+            const key = Number.isSafeInteger(rollId) ? String(rollId) : null;
+            if (key && multiplayerFinishedRolls.has(key)) return multiplayerFinishedRolls.get(key);
+            if (key) {
+                while (multiplayerFinishedRolls.size >= 128) multiplayerFinishedRolls.delete(multiplayerFinishedRolls.keys().next().value);
+                multiplayerFinishedRolls.set(key, Promise.resolve(true));
+            }
+            if (!multiplayerDiceRolling) {
+                multiplayerDiceRolling = true;
+                multiplayerDiceGeneration += 1;
+                sfxDiceRoll();
+            }
+            const generation = ++multiplayerDiceGeneration;
+            const diceElements = ['die1', 'die2'].map(id => document.getElementById(id)).filter(Boolean);
+            const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const settle = async die => {
+                const rolling = die.__royalRollAnimation;
+                const startTransform = getComputedStyle(die).transform;
+                rolling?.cancel();
+                if (die.__royalRollRaf) cancelAnimationFrame(die.__royalRollRaf);
+                die.__royalRollRaf = null;
+                die.__royalRollStartedAt = null;
+                die.__royalRollAnimation = null;
+                die.classList.remove('die-rolling');
+                if (reduced) { die.style.transform = ''; return; }
+                if (typeof die.animate !== 'function') {
+                    die.style.transition = 'transform 320ms cubic-bezier(.16,.82,.3,1)';
+                    die.style.transform = 'rotate(0deg) translateY(0px)';
+                    await new Promise(resolve => setTimeout(resolve, 320));
+                    if (generation === multiplayerDiceGeneration) die.style.transition = '';
+                    return;
+                }
+                const landing = die.animate([
+                    { transform: startTransform === 'none' ? 'rotate(0deg)' : startTransform, offset: 0 },
+                    { transform: 'rotate(12deg) translateY(-3px)', offset: 0.35 },
+                    { transform: 'rotate(-5deg) translateY(1px)', offset: 0.72 },
+                    { transform: 'rotate(0deg) translateY(0px)', offset: 1 }
+                ], { duration: 320, easing: 'cubic-bezier(.16,.82,.3,1)', fill: 'both' });
+                die.__royalRollAnimation = landing;
+                try { await landing.finished; } catch (_) {}
+                if (generation === multiplayerDiceGeneration) {
+                    landing.cancel();
+                    die.__royalRollAnimation = null;
+                }
+            };
+            await Promise.all(diceElements.map(settle));
+            if (generation !== multiplayerDiceGeneration) return false;
+            sfxStep();
+            updateDieDOM('die1', dice[0]);
+            updateDieDOM('die2', dice[1]);
+            const result = document.getElementById('diceResultText');
+            if (result) result.textContent = `Server dice: ${dice[0]} + ${dice[1]} = ${dice[0] + dice[1]} Â· revision ${revision}`;
+            multiplayerDiceRolling = false;
+            return true;
+        };
+        window.royalPlayMultiplayerPresentation = function (events) {
+            if (!Array.isArray(events) || window.__royalCinematicActive) return;
+            for (const event of events) {
+                const key = `${event.type}:${event.id}`;
+                if (multiplayerPresentationSeen.has(key)) continue;
+                multiplayerPresentationSeen.add(key);
+                while (multiplayerPresentationSeen.size > 256) multiplayerPresentationSeen.delete(multiplayerPresentationSeen.values().next().value);
+                const player = Number.isInteger(event.playerIndex) ? gameState.players[event.playerIndex] : null;
+                if (event.type === 'roll' && event.d1 === event.d2) {
+                    triggerAutomaticTaunt(5, `multiplayer-doubles-${event.id}`, player?.name || null);
+                } else if (event.type === 'ledger' && event.category === 'auction-won') {
+                    triggerAutomaticTaunt(4, `multiplayer-auction-${event.id}`, player?.name || null);
+                } else if (event.type === 'ledger' && event.category === 'jackpot') {
+                    showCenterScreenBanner('🎰', 'दोहरा छक्का (6+6) जैकपॉट!', `${player?.name || 'खिलाड़ी'} ने स्वर्ण तिजोरी जीती!`, `${formatRupee(Math.abs(event.delta || 0))} का जैकपॉट मिला!`);
+                } else if (event.type === 'ledger' && event.category === 'property-purchase' && event.delta <= -2500) {
+                    triggerAutomaticTaunt(5, `multiplayer-premium-property-${event.id}`, player?.name || null);
+                } else if (event.type === 'ledger' && event.category === 'construction') {
+                    sfxBuild();
+                } else if (event.type === 'ledger' && event.category === 'jail') {
+                    sfxJail();
+                } else if (event.type === 'jail') {
+                    sfxJail();
+                } else if (event.type === 'ledger' && event.category === 'rbi') {
+                    sfxWorldEventAlert();
+                } else if (event.type === 'world-event') {
+                    sfxWorldEventAlert();
+                    if (gameState.activeWorldEvent) showCenterScreenBanner(
+                        gameState.activeWorldEvent.icon || '🌪️', 'ब्रेकिंग न्यूज़: नया भारतीय इवेंट!',
+                        gameState.activeWorldEvent.name, gameState.activeWorldEvent.desc
+                    );
+                } else if (event.type === 'ledger' && event.category === 'rent' && event.delta <= -1200) {
+                    triggerAutomaticTaunt(2, `multiplayer-heavy-rent-${event.id}`, player?.name || null);
+                } else if (event.type === 'ledger' && event.category === 'card') {
+                    sfxPowerCard();
+                } else if (event.type === 'ledger' && Number.isFinite(event.delta)) {
+                    if (event.delta > 0) sfxCash();
+                    else if (event.delta < 0) sfxPay();
+                } else if (event.type === 'debt') {
+                    triggerAutomaticTaunt(2, `multiplayer-debt-${event.id}`);
+                } else if (event.type === 'bankruptcy') {
+                    triggerAutomaticTaunt(3, `multiplayer-bankruptcy-${event.id}`, player?.name || null);
+                }
+            }
         };
         window.royalAnimateMultiplayerMovement = async function (playerIndex, from, steps) {
             if (!steps || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;

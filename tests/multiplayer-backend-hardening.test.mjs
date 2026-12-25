@@ -251,9 +251,13 @@ test('anonymous auth can pass Turnstile tokens without replacing existing sessio
 
 test('prepared static publish directory contains only the explicit frontend allowlist', () => {
   const manifest = fs.readFileSync(path.join(root, 'release-site', '.royal-release-manifest'), 'utf8').trim().split('\n');
-  assert.equal(manifest.length, 8);
+  assert.equal(manifest.length, 12 + Number(manifest.includes('game-ending.mp4')));
   assert.ok(manifest.includes('multiplayer/client.js'));
   assert.ok(manifest.includes('multiplayer/board.js'));
+  assert.ok(manifest.includes('multiplayer/presentation-events.mjs'));
+  assert.ok(manifest.includes('multiplayer/cinematic.js'));
+  assert.ok(manifest.includes('multiplayer/cinematic.css'));
+  assert.ok(manifest.includes('multiplayer/cinematic-state.mjs'));
   assert.ok(manifest.every(file => !/\.sql$|supabase|functions\/|credential|secret/i.test(file)));
   assert.doesNotMatch(fs.readFileSync(path.join(root, 'release-site', 'multiplayer', 'client.js'), 'utf8'), /SUPABASE_SERVICE_ROLE_KEY/);
 });
