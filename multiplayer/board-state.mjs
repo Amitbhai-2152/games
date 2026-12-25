@@ -255,3 +255,105 @@ export function confirmedRollTransition(previous, next) {
     animateMovement: distance === steps && distance > 0
   };
 }
+
+export function createAiAdvanceController({
+  advance,
+  recover,
+  getView,
+  onSuccess = () => {},
+  onFailure = () => {},
+  schedule = setTimeout,
+  cancel = clearTimeout,
+  maxRetries = 3
+}) {
+  let pending = false;
+  let requestedRevision = -1;
+  let retryRevision = -1;
+  let retryCount = 0;
+  let exhaustedRevision = -1;
+  let retryTimer = null;
+  let disposed = false;
+
+  function clearRetry() {
+    if (retryTimer !== null) cancel(retryTimer);
+    retryTimer = null;
+  }
+
+  function resetForRevision(revision) {
+    if (retryRevision === revision) return;
+    clearRetry();
+    retryRevision = revision;
+    retryCount = 0;
+    exhaustedRevision = -1;
+    requestedRevision = -1;
+  }
+
+  async function run(view) {
+    const requested = view.revision;
+    pending = true;
+    requestedRevision = requested;
+    try {
+      await advance(requested);
+      retryCount = 0;
+      clearRetry();
+      onSuccess();
+      await recover();
+    } catch (error) {
+      requestedRevision = -1;
+      await recover();
+      const latest = getView();
+      if (disposed || latest?.revision !== requested || !latest.aiActionPending) return;
+      retryCount += 1;
+      if (retryCount <= maxRetries) {
+        const delay = Math.min(8000, 500 * (2 ** (retryCount - 1)));
+        onFailure(error, { retrying: true, attempt: retryCount, delay });
+        clearRetry();
+        retryTimer = schedule(() => {
+          retryTimer = null;
+          const current = getView();
+          if (!disposed && current?.revision === requested && current.aiActionPending) void request(current);
+        }, delay);
+      } else {
+        exhaustedRevision = requested;
+        onFailure(error, { retrying: false, attempt: retryCount, delay: 0 });
+      }
+    } finally {
+      pending = false;
+      const latest = getView();
+      if (!disposed && latest?.revision > requested && latest.aiActionPending) void request(latest);
+    }
+  }
+
+  function request(view = getView()) {
+    if (disposed || !view?.aiActionPending) return Promise.resolve(false);
+    resetForRevision(view.revision);
+    if (pending || retryTimer !== null || requestedRevision === view.revision || exhaustedRevision === view.revision) {
+      return Promise.resolve(false);
+    }
+    return run(view).then(() => true);
+  }
+
+  function update(view) {
+    if (view) resetForRevision(view.revision);
+    return request(view);
+  }
+
+  function retry() {
+    clearRetry();
+    retryCount = 0;
+    exhaustedRevision = -1;
+    requestedRevision = -1;
+    return request(getView());
+  }
+
+  function reconnect() {
+    return retry();
+  }
+
+  function dispose() {
+    disposed = true;
+    clearRetry();
+  }
+
+  return { request, update, retry, reconnect, dispose };
+}

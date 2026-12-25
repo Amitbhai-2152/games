@@ -102,6 +102,22 @@ test('duplicate action replay is idempotent', () => {
   assert.equal(replay.state.revision, state.revision);
 });
 
+test('roll history preserves dice-before-ledger order for a jackpot roll', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.jackpotPot = 3000;
+  const result = applyAction(state, {
+    actionId: 'd1d1d1d1-d1d1-41d1-81d1-d1d1d1d1d1d1',
+    actorId: ids[0],
+    actionType: 'ROLL_DICE',
+    payload: { expectedRevision: 0 },
+    rng: () => 4294967291 / 4294967296
+  });
+  assert.deepEqual(result.historyEntries.map(entry => entry.eventType), ['dice', 'ledger']);
+  assert.equal(result.historyEntries[0].eventData.sum, 12);
+  assert.equal(new Set(result.historyEntries.map(entry => entry.eventType + ':' + entry.eventData.id)).size, 2);
+});
+
 test('buy, mortgage, redemption and rent preserve original formulas', () => {
   const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
   let state = createMatch({ memberIds: ids, hostId: ids[0], startingCash: 15000 });
@@ -1423,6 +1439,26 @@ test('human turn commits atomically with the following server AI turn', () => {
   assert.ok(transition.state.actionLog.some(entry => entry.actorId === 'ai:1' && entry.actionType === 'BUY_PROPERTY'));
 });
 
+test('auto-run AI history includes the outer human action exactly once', () => {
+  const humanId = '80000000-0000-4000-8000-000000000011';
+  const state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [1] });
+  state.phase = 'ACTION_DECISION';
+  state.players[0].position = 4;
+  const transition = applyAction(state, {
+    actionId: '84848484-8484-4848-8848-848484848484',
+    actorId: humanId,
+    actionType: 'BUY_PROPERTY',
+    payload: { expectedRevision: 0 },
+    autoRunAI: true,
+    rng: () => 0.5
+  });
+  const purchaseEvents = transition.historyEntries.filter(entry =>
+    entry.eventType === 'ledger' && entry.eventData.description.includes('खरीद')
+  );
+  assert.equal(purchaseEvents.length, 1);
+  assert.equal(purchaseEvents[0].eventData.playerId, humanId);
+});
+
 test('consecutive AI seats are processed in bounded, recoverable revisions', () => {
   const humanIds = ['81000000-0000-4000-8000-000000000001'];
   let state = createMatch({
@@ -1527,6 +1563,7 @@ test('AI accepts favorable trades and settles debt through validated rescue acti
   };
   state.ownership[1] = { ownerId: aiId, houses: 0, mortgaged: false, buildCosts: [] };
   state.ownership[2] = { ownerId: humanId, houses: 0, mortgaged: false, buildCosts: [] };
+  assert.equal(buildPlayerView(state, humanId).serverAiPending, true);
   state = applyAction(state, {
     actionId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     actorId: aiId,
@@ -1538,6 +1575,7 @@ test('AI accepts favorable trades and settles debt through validated rescue acti
   assert.equal(state.ownership[1].ownerId, humanId);
   assert.equal(state.ownership[2].ownerId, aiId);
   assert.ok(state.actionLog.some(entry => entry.actionType === 'ACCEPT_TRADE'));
+  assert.notEqual(state.phase, 'TRADE_RESPONSE', 'authoritative AI recovery completes the pending response');
 
   state = createMatch({ memberIds: [humanId], hostId: humanId, playerCount: 2, aiSeats: [0] });
   state.phase = 'TRADE_RESPONSE';
@@ -1575,6 +1613,7 @@ test('AI accepts favorable trades and settles debt through validated rescue acti
     jackpotShareRate: 0.5,
     continuation: { kind: 'RETURN_PHASE', phase: 'POST_ROLL' }
   };
+  assert.equal(buildPlayerView(state, humanId).serverAiPending, true);
   state = applyAction(state, {
     actionId: 'abababab-abab-4bab-8bab-abababababab',
     actorId: aiId,
@@ -1588,6 +1627,7 @@ test('AI accepts favorable trades and settles debt through validated rescue acti
   assert.equal(state.players[0].rescueUsed, true);
   assert.ok(state.actionLog.some(entry => entry.actionType === 'USE_RESCUE_LOAN'));
   assert.ok(state.actionLog.some(entry => entry.actionType === 'COMPLETE_DEBT_PAYMENT'));
+  assert.notEqual(state.phase, 'DEBT_SETTLEMENT', 'authoritative AI recovery completes debt settlement');
 });
 
 test('AI preserves even construction, mortgage redemption, power-card and bail choices', () => {
@@ -1769,6 +1809,11 @@ test('AI debt liquidation exceeds 96 actions without losing idempotency or credi
     rng: () => 0.5
   };
   const transition = applyAction(state, request);
+  assert.ok(transition.historyEntries.length > 100, 'nested AI ledger history survives more than 100 generated entries');
+  const historyKeys = transition.historyEntries.map(entry => '{0}:{1}'.replace('{0}', entry.eventType).replace('{1}', entry.eventData.id));
+  assert.equal(new Set(historyKeys).size, historyKeys.length, 'each ledger or dice event is archived once');
+  const ledgerIds = transition.historyEntries.filter(entry => entry.eventType === 'ledger').map(entry => entry.eventData.id);
+  assert.deepEqual(ledgerIds, [...ledgerIds].sort((a, b) => a - b), 'ledger events retain chronological order');
   assert.equal(transition.state.players[0].bankrupt, true);
   assert.ok(transition.state.actionLog.filter(entry => entry.actionType === 'SELL_STRUCTURE').length > 60);
   assert.ok(transition.state.actionLog.some(entry => entry.actionType === 'TOGGLE_MORTGAGE'));
@@ -1865,6 +1910,20 @@ test('disconnect recovery returns latest private view and hides bids', () => {
   assert.equal(recovered.status, 'IN_MATCH');
   assert.equal(recovered.private.sealedBid, 700);
   assert.equal(recovered.auction.bids[ids[1]], null);
+});
+
+test('ENG-02 serverAiPending exposes debt settlement and trade response phases', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  const state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.players[1].isAI = true;
+  state.phase = 'DEBT_SETTLEMENT';
+  state.pendingDebt = { playerId: ids[1] };
+  const view = buildPlayerView(state, ids[0]);
+  assert.equal(view.serverAiPending, true);
+  state.phase = 'TRADE_RESPONSE';
+  state.pendingTradeOffer = { recipientId: ids[1] };
+  const view2 = buildPlayerView(state, ids[0]);
+  assert.equal(view2.serverAiPending, true);
 });
 
 console.log(`RESULT ${passed} multiplayer engine security tests passed`);

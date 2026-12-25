@@ -788,13 +788,16 @@ function rollServerDie(rng) {
 
 function recordLedger(state, playerId, description, delta, before, after, counterparty = 'भारतीय रिज़र्व बैंक') {
   state.ledgerSequence = (state.ledgerSequence || 0) + 1;
-  state.ledger.unshift({ id: state.ledgerSequence, round: state.round, playerId, description, delta, before, after, counterparty });
+  const eventData = { id: state.ledgerSequence, round: state.round, playerId, description, delta, before, after, counterparty };
+  state.ledger.unshift(eventData);
+  state._historyCapture?.push({ eventType: 'ledger', eventData });
 }
 
 function recordRollAudit(state, playerId, d1, d2, sum) {
   state.rollSequence = (state.rollSequence || 0) + 1;
   const entry = { id: state.rollSequence, playerId, d1, d2, sum, serverRandom: true };
   state.rollAuditLog.unshift(entry);
+  state._historyCapture?.push({ eventType: 'dice', eventData: entry });
   return entry;
 }
 
@@ -1239,7 +1242,7 @@ function replaceState(target, source) {
   Object.assign(target, source);
 }
 
-function applyAiSubAction(state, actorId, actionType, payload, rng, actionEntries) {
+function applyAiSubAction(state, actorId, actionType, payload, rng, actionEntries, historyEntries) {
   if (!globalThis.crypto?.randomUUID) throw new Error('Secure AI action identifiers are unavailable');
   const actionId = globalThis.crypto.randomUUID();
   const result = applyAction(state, {
@@ -1253,9 +1256,12 @@ function applyAiSubAction(state, actorId, actionType, payload, rng, actionEntrie
   });
   replaceState(state, result.state);
   actionEntries.push({ actionId, actorId, actionType, payload });
+  if (historyEntries && Array.isArray(result.historyEntries)) {
+    for (const entry of result.historyEntries) historyEntries.push(entry);
+  }
 }
 
-function runAiDebtWorkout(state, player, rng, actionEntries) {
+function runAiDebtWorkout(state, player, rng, actionEntries, historyEntries) {
   const debt = state.pendingDebt;
   if (!debt || debt.playerId !== player.id) return false;
   if (player.cash < debt.amount) {
@@ -1263,29 +1269,29 @@ function runAiDebtWorkout(state, player, rng, actionEntries) {
       .filter(spaceId => aiCanSellEvenly(state, player.id, spaceId))
       .sort((a, b) => aiStructureSalePriority(state, player, a) - aiStructureSalePriority(state, player, b));
     if (sellable.length) {
-      applyAiSubAction(state, player.id, 'SELL_STRUCTURE', { spaceId: sellable[0] }, rng, actionEntries);
+      applyAiSubAction(state, player.id, 'SELL_STRUCTURE', { spaceId: sellable[0] }, rng, actionEntries, historyEntries);
       return true;
     }
     if (!player.rescueUsed && player.cash + 2000 >= debt.amount) {
-      applyAiSubAction(state, player.id, 'USE_RESCUE_LOAN', {}, rng, actionEntries);
+      applyAiSubAction(state, player.id, 'USE_RESCUE_LOAN', {}, rng, actionEntries, historyEntries);
       return true;
     }
     const mortgageable = Object.keys(state.ownership).map(Number)
       .filter(spaceId => aiCanMortgage(state, player.id, spaceId))
       .sort((a, b) => aiMortgageLiquidationPriority(state, player, a) - aiMortgageLiquidationPriority(state, player, b));
     if (mortgageable.length) {
-      applyAiSubAction(state, player.id, 'TOGGLE_MORTGAGE', { spaceId: mortgageable[0] }, rng, actionEntries);
+      applyAiSubAction(state, player.id, 'TOGGLE_MORTGAGE', { spaceId: mortgageable[0] }, rng, actionEntries, historyEntries);
       return true;
     }
     if (!player.rescueUsed) {
-      applyAiSubAction(state, player.id, 'USE_RESCUE_LOAN', {}, rng, actionEntries);
+      applyAiSubAction(state, player.id, 'USE_RESCUE_LOAN', {}, rng, actionEntries, historyEntries);
       return true;
     }
   }
   if (player.cash >= debt.amount) {
-    applyAiSubAction(state, player.id, 'COMPLETE_DEBT_PAYMENT', {}, rng, actionEntries);
+    applyAiSubAction(state, player.id, 'COMPLETE_DEBT_PAYMENT', {}, rng, actionEntries, historyEntries);
   } else {
-    applyAiSubAction(state, player.id, 'CONFIRM_BANKRUPTCY', { confirm: true }, rng, actionEntries);
+    applyAiSubAction(state, player.id, 'CONFIRM_BANKRUPTCY', { confirm: true }, rng, actionEntries, historyEntries);
   }
   return true;
 }
@@ -1311,47 +1317,47 @@ function aiRecoveryPotential(state, player) {
   return player.cash + structureRefund + mortgagePotential + rescuePotential;
 }
 
-function runAiRbiWorkout(state, player, rng, actionEntries) {
+function runAiRbiWorkout(state, player, rng, actionEntries, historyEntries) {
   const audit = state.rbiAudit;
   if (!audit || audit.queue[audit.queueIdx] !== player.id) return false;
   const fee = audit.licenseFee + (player.rbiHearingPending ? 500 : 0);
   if (aiRecoveryPotential(state, player) < fee) {
-    applyAiSubAction(state, player.id, 'DECLARE_RBI_INSOLVENCY', {}, rng, actionEntries);
+    applyAiSubAction(state, player.id, 'DECLARE_RBI_INSOLVENCY', {}, rng, actionEntries, historyEntries);
     return true;
   }
   if (player.cash >= fee) {
-    applyAiSubAction(state, player.id, 'PAY_RBI_LICENSE', {}, rng, actionEntries);
+    applyAiSubAction(state, player.id, 'PAY_RBI_LICENSE', {}, rng, actionEntries, historyEntries);
     return true;
   }
   const sellable = Object.keys(state.ownership).map(Number)
     .filter(spaceId => aiCanSellEvenly(state, player.id, spaceId))
     .sort((a, b) => aiStructureSalePriority(state, player, a) - aiStructureSalePriority(state, player, b));
   if (sellable.length) {
-    applyAiSubAction(state, player.id, 'SELL_STRUCTURE', { spaceId: sellable[0] }, rng, actionEntries);
+    applyAiSubAction(state, player.id, 'SELL_STRUCTURE', { spaceId: sellable[0] }, rng, actionEntries, historyEntries);
     return true;
   }
   if (!player.rescueUsed && player.cash + 2000 >= fee) {
-    applyAiSubAction(state, player.id, 'USE_RESCUE_LOAN', {}, rng, actionEntries);
+    applyAiSubAction(state, player.id, 'USE_RESCUE_LOAN', {}, rng, actionEntries, historyEntries);
     return true;
   }
   const mortgageable = Object.keys(state.ownership).map(Number)
     .filter(spaceId => aiCanMortgage(state, player.id, spaceId))
     .sort((a, b) => aiMortgageLiquidationPriority(state, player, a) - aiMortgageLiquidationPriority(state, player, b));
   if (mortgageable.length) {
-    applyAiSubAction(state, player.id, 'TOGGLE_MORTGAGE', { spaceId: mortgageable[0] }, rng, actionEntries);
+    applyAiSubAction(state, player.id, 'TOGGLE_MORTGAGE', { spaceId: mortgageable[0] }, rng, actionEntries, historyEntries);
     return true;
   }
   if (!player.rescueUsed) {
-    applyAiSubAction(state, player.id, 'USE_RESCUE_LOAN', {}, rng, actionEntries);
+    applyAiSubAction(state, player.id, 'USE_RESCUE_LOAN', {}, rng, actionEntries, historyEntries);
     return true;
   }
-  applyAiSubAction(state, player.id, 'DECLARE_RBI_INSOLVENCY', {}, rng, actionEntries);
+  applyAiSubAction(state, player.id, 'DECLARE_RBI_INSOLVENCY', {}, rng, actionEntries, historyEntries);
   return true;
 }
 
-function runAiPostRoll(state, player, rng, actionEntries) {
+function runAiPostRoll(state, player, rng, actionEntries, historyEntries) {
   if (state.pendingBonusTurn) {
-    applyAiSubAction(state, player.id, 'END_TURN', {}, rng, actionEntries);
+    applyAiSubAction(state, player.id, 'END_TURN', {}, rng, actionEntries, historyEntries);
     return;
   }
   if (!state.aiTurnProgress || state.aiTurnProgress.playerId !== player.id) {
@@ -1360,7 +1366,7 @@ function runAiPostRoll(state, player, rng, actionEntries) {
   if (state.aiTurnProgress.redemptions < 4) {
     const plan = aiBestMortgageRedemption(state, player);
     if (plan) {
-      applyAiSubAction(state, player.id, 'TOGGLE_MORTGAGE', { spaceId: plan.spaceId }, rng, actionEntries);
+      applyAiSubAction(state, player.id, 'TOGGLE_MORTGAGE', { spaceId: plan.spaceId }, rng, actionEntries, historyEntries);
       state.aiTurnProgress.redemptions += 1;
       return;
     }
@@ -1368,7 +1374,7 @@ function runAiPostRoll(state, player, rng, actionEntries) {
   if (state.aiTurnProgress.builds < 8) {
     const plan = aiBestBuildOption(state, player);
     if (plan) {
-      applyAiSubAction(state, player.id, 'BUILD_STRUCTURE', { spaceId: plan.spaceId }, rng, actionEntries);
+      applyAiSubAction(state, player.id, 'BUILD_STRUCTURE', { spaceId: plan.spaceId }, rng, actionEntries, historyEntries);
       state.aiTurnProgress.builds += 1;
       return;
     }
@@ -1376,13 +1382,13 @@ function runAiPostRoll(state, player, rng, actionEntries) {
   const cardIndex = (player.powerCards || []).findIndex(card => card.type === 'MAGNET_TRAP' && !card.used);
   const trap = aiBestTrapOpportunity(state, player);
   if (cardIndex !== -1 && trap) {
-    applyAiSubAction(state, player.id, 'USE_MAGNET_TRAP', { cardIndex, victimId: trap.victim.id }, rng, actionEntries);
+    applyAiSubAction(state, player.id, 'USE_MAGNET_TRAP', { cardIndex, victimId: trap.victim.id }, rng, actionEntries, historyEntries);
     return;
   }
-  applyAiSubAction(state, player.id, 'END_TURN', {}, rng, actionEntries);
+  applyAiSubAction(state, player.id, 'END_TURN', {}, rng, actionEntries, historyEntries);
 }
 
-function runAiAutomation(state, rng, actionEntries) {
+function runAiAutomation(state, rng, actionEntries, historyEntries) {
   let initialActorId = null;
   for (let step = 0; step < BOARD_SPACES.length * 5 + 20; step++) {
     if (state.status !== 'IN_MATCH') return;
@@ -1392,16 +1398,16 @@ function runAiAutomation(state, rng, actionEntries) {
     else if (actorId !== initialActorId && state.phase !== 'DEBT_SETTLEMENT') return;
     const player = state.players.find(item => item.id === actorId);
     if (state.phase === 'DEBT_SETTLEMENT') {
-      if (!runAiDebtWorkout(state, player, rng, actionEntries)) return;
+      if (!runAiDebtWorkout(state, player, rng, actionEntries, historyEntries)) return;
       continue;
     }
     if (state.phase === 'RBI_WORKOUT') {
-      if (!runAiRbiWorkout(state, player, rng, actionEntries)) return;
+      if (!runAiRbiWorkout(state, player, rng, actionEntries, historyEntries)) return;
       continue;
     }
     if (state.phase === 'TRADE_RESPONSE') {
       const assessment = aiTradeOfferAssessment(state, player, state.pendingTradeOffer);
-      applyAiSubAction(state, player.id, assessment.accepted ? 'ACCEPT_TRADE' : 'REJECT_TRADE', {}, rng, actionEntries);
+      applyAiSubAction(state, player.id, assessment.accepted ? 'ACCEPT_TRADE' : 'REJECT_TRADE', {}, rng, actionEntries, historyEntries);
       continue;
     }
     if (state.phase === 'AUCTION') {
@@ -1409,43 +1415,43 @@ function runAiAutomation(state, rng, actionEntries) {
       const decision = aiSealedAuctionBid(state, player, space, state.auction);
       state.auction.bidReasons ||= {};
       state.auction.bidReasons[player.id] = decision.reason;
-      applyAiSubAction(state, player.id, 'AUCTION_SEALED_BID', { bid: decision.bid }, rng, actionEntries);
+      applyAiSubAction(state, player.id, 'AUCTION_SEALED_BID', { bid: decision.bid }, rng, actionEntries, historyEntries);
       continue;
     }
     if (state.phase === 'PRE_ROLL') {
       const playerId = player.id;
       const plan = aiPowerPlan(state, player);
       if (plan.shieldIndex !== -1) {
-        applyAiSubAction(state, playerId, 'USE_RENT_SHIELD', { cardIndex: plan.shieldIndex }, rng, actionEntries);
+        applyAiSubAction(state, playerId, 'USE_RENT_SHIELD', { cardIndex: plan.shieldIndex }, rng, actionEntries, historyEntries);
       }
       if (state.phase !== 'PRE_ROLL' || state.players.find(item => item.id === playerId)?.bankrupt) continue;
       if (plan.raidIndex !== -1) {
-        applyAiSubAction(state, playerId, 'USE_IT_RAID', { cardIndex: plan.raidIndex }, rng, actionEntries);
+        applyAiSubAction(state, playerId, 'USE_IT_RAID', { cardIndex: plan.raidIndex }, rng, actionEntries, historyEntries);
       }
       if (state.phase !== 'PRE_ROLL' || state.players.find(item => item.id === playerId)?.bankrupt) continue;
       const currentPlayer = state.players.find(item => item.id === playerId);
       if (currentPlayer.inJail && aiShouldPayBail(state, currentPlayer)) {
-        applyAiSubAction(state, playerId, 'PAY_BAIL', {}, rng, actionEntries);
+        applyAiSubAction(state, playerId, 'PAY_BAIL', {}, rng, actionEntries, historyEntries);
       }
       if (state.phase !== 'PRE_ROLL' || state.players.find(item => item.id === playerId)?.bankrupt) continue;
       if (plan.trainIndex !== -1 && plan.trainTarget) {
         applyAiSubAction(state, playerId, 'USE_VANDE_BHARAT', {
           cardIndex: plan.trainIndex,
           targetSpaceId: plan.trainTarget.space.id
-        }, rng, actionEntries);
+        }, rng, actionEntries, historyEntries);
         continue;
       }
-      applyAiSubAction(state, playerId, 'ROLL_DICE', {}, rng, actionEntries);
+      applyAiSubAction(state, playerId, 'ROLL_DICE', {}, rng, actionEntries, historyEntries);
       continue;
     }
     if (state.phase === 'ACTION_DECISION') {
       const space = BOARD_SPACES[player.position];
       const decision = aiPurchaseDecision(state, player, space);
-      applyAiSubAction(state, player.id, decision.shouldBuy ? 'BUY_PROPERTY' : 'PASS_PROPERTY', {}, rng, actionEntries);
+      applyAiSubAction(state, player.id, decision.shouldBuy ? 'BUY_PROPERTY' : 'PASS_PROPERTY', {}, rng, actionEntries, historyEntries);
       continue;
     }
     if (state.phase === 'POST_ROLL') {
-      runAiPostRoll(state, player, rng, actionEntries);
+      runAiPostRoll(state, player, rng, actionEntries, historyEntries);
       continue;
     }
     return;
@@ -1477,8 +1483,8 @@ export function applyAction(current, {
   validateActionPayload(actionType, payload);
 
   const state = clone(current);
-  const previousLedgerSequence = state.ledgerSequence || 0;
-  const previousRollSequence = state.rollSequence || 0;
+  const generatedHistoryEntries = [];
+  state._historyCapture = generatedHistoryEntries;
   if (state.status !== 'IN_MATCH') throw new Error('Match is not active');
   if (payload.expectedRevision !== undefined && payload.expectedRevision !== state.revision) throw new Error('Stale revision');
   if (actionType === 'RUN_AI_TURN') {
@@ -2102,8 +2108,11 @@ export function applyAction(current, {
       throw new Error(`Unsupported action type: ${actionType}`);
   }
 
+  delete state._historyCapture;
+  const historyBeforeAutomation = generatedHistoryEntries;
   const aiActionEntries = [];
-  if (actionType === 'RUN_AI_TURN' || autoRunAI) runAiAutomation(state, rng, aiActionEntries);
+  const aiHistoryEntries = [];
+  if (actionType === 'RUN_AI_TURN' || autoRunAI) runAiAutomation(state, rng, aiActionEntries, aiHistoryEntries);
   const alive = state.players.filter(item => !item.bankrupt);
   if (alive.length === 1) {
     state.status = 'FINISHED';
@@ -2112,14 +2121,9 @@ export function applyAction(current, {
     state.status = 'FINISHED';
     state.phase = 'GAME_OVER';
   }
-  const historyEntries = [
-    ...state.ledger.filter(entry => entry.id > previousLedgerSequence)
-      .sort((a, b) => a.id - b.id)
-      .map(eventData => ({ eventType: 'ledger', eventData })),
-    ...state.rollAuditLog.filter(entry => entry.id > previousRollSequence)
-      .sort((a, b) => a.id - b.id)
-      .map(eventData => ({ eventType: 'dice', eventData }))
-  ];
+  const historyEntries = (actionType === 'RUN_AI_TURN' || autoRunAI)
+    ? [...historyBeforeAutomation, ...aiHistoryEntries]
+    : historyBeforeAutomation;
   state.ledger = state.ledger.slice(0, 100);
   state.rollAuditLog = state.rollAuditLog.slice(0, 100);
   if (internalAiAction) {
@@ -2147,7 +2151,7 @@ export function applyAction(current, {
 export function buildPlayerView(state, playerId) {
   const copy = clone(state);
   copy.serverAiPending = Boolean(getAiActorForPhase(state) &&
-    ['PRE_ROLL', 'ACTION_DECISION', 'POST_ROLL', 'AUCTION', 'RBI_WORKOUT'].includes(state.phase));
+    ['PRE_ROLL', 'ACTION_DECISION', 'POST_ROLL', 'AUCTION', 'RBI_WORKOUT', 'DEBT_SETTLEMENT', 'TRADE_RESPONSE'].includes(state.phase));
   copy.actionLog = copy.actionLog.slice(-50).map(entry => ({
     actionId: entry.actionId,
     actorId: entry.actorId,

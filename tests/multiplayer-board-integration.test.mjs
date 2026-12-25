@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import {
   canSubmitBoardAction,
   confirmedRollTransition,
+  createAiAdvanceController,
   mapPlayerView,
   turnStatus
 } from '../multiplayer/board-state.mjs';
@@ -68,9 +69,11 @@ test('maps AI seats as non-human and requests their turn only through the server
   assert.equal(state.aiActionPending, true);
   assert.equal(state.auction.bidReasons[0], 'AI valuation reason');
   assert.equal(state.auction.results[0].playerId, 0);
-  assert.match(boardClientSource, /advanceAiTurn\(roomId, view\.revision\)/);
-  assert.match(boardClientSource, /shouldAdvanceAi\(view\)/);
-  assert.match(boardClientSource, /aiAdvancePending/);
+  assert.match(boardClientSource, /advance: expectedRevision => advanceAiTurn\(roomId, expectedRevision\)/);
+  assert.match(boardClientSource, /aiController\.update\(view\)/);
+  assert.match(boardClientSource, /window\.royalRetryAiAdvance/);
+  assert.match(boardClientSource, /button\.textContent = 'Retry AI'/);
+  assert.match(boardClientSource, /aiController\.reconnect\(\)/);
 });
 
 test('rejects an account without a private player view', () => {
@@ -279,4 +282,91 @@ test('regular maintenance is turn-bound while sealed bids and trade consent may 
   assert.equal(canSubmitBoardAction('TOGGLE_MORTGAGE', state, 'guest-id'), false);
   assert.equal(canSubmitBoardAction('PROPOSE_TRADE', state, 'guest-id'), false);
   assert.equal(canSubmitBoardAction('PAY_BAIL', state, 'guest-id'), false);
+});
+
+test('AI recovery retries at the same revision with bounded backoff and deduplicates requests', async () => {
+  let current = { revision: 7, aiActionPending: true };
+  let attempts = 0;
+  const scheduled = [];
+  const failures = [];
+  const controller = createAiAdvanceController({
+    advance: async () => { attempts += 1; throw new Error('temporary failure'); },
+    recover: async () => {},
+    getView: () => current,
+    onFailure: (_error, retry) => failures.push(retry),
+    schedule: (fn, delay) => {
+      const task = { fn, delay, cancelled: false };
+      scheduled.push(task);
+      return task;
+    },
+    cancel: task => { task.cancelled = true; }
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+
+  await controller.update(current);
+  await controller.update(current);
+  assert.equal(attempts, 1, 'a scheduled retry blocks duplicate realtime requests at the same revision');
+  assert.equal(scheduled[0].delay, 500);
+
+  current = { revision: 8, aiActionPending: false };
+  await controller.update(current);
+  assert.equal(scheduled[0].cancelled, true, 'newer authoritative state cancels an outdated retry');
+  controller.dispose();
+
+  current = { revision: 9, aiActionPending: true };
+  attempts = 0;
+  scheduled.length = 0;
+  const retryController = createAiAdvanceController({
+    advance: async () => { attempts += 1; throw new Error('offline'); },
+    recover: async () => {},
+    getView: () => current,
+    schedule: (fn, delay) => {
+      const task = { fn, delay };
+      scheduled.push(task);
+      return task;
+    },
+    cancel: () => {}
+  });
+  await retryController.update(current);
+  for (const expectedDelay of [500, 1000, 2000]) {
+    const task = scheduled.at(-1);
+    assert.equal(task.delay, expectedDelay);
+    task.fn();
+    await tick();
+    await tick();
+  }
+  assert.equal(attempts, 4, 'automatic retries stop after three retries');
+  await retryController.update(current);
+  assert.equal(attempts, 4, 'an exhausted revision does not loop automatically');
+  await retryController.retry();
+  assert.equal(attempts, 5, 'manual recovery can retry the same exhausted revision');
+  retryController.dispose();
+});
+
+test('AI recovery after network reconnection can retry an exhausted revision', async () => {
+  let attempts = 0;
+  const current = { revision: 12, aiActionPending: true };
+  const scheduled = [];
+  const controller = createAiAdvanceController({
+    advance: async () => { attempts += 1; throw new Error('offline'); },
+    recover: async () => {},
+    getView: () => current,
+    schedule: fn => {
+      const task = { fn };
+      scheduled.push(task);
+      return task;
+    },
+    cancel: () => {}
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  await controller.update(current);
+  for (let retry = 0; retry < 3; retry += 1) {
+    scheduled.at(-1).fn();
+    await tick();
+    await tick();
+  }
+  assert.equal(attempts, 4);
+  await controller.reconnect();
+  assert.equal(attempts, 5);
+  controller.dispose();
 });

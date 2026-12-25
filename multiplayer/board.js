@@ -8,6 +8,7 @@ import {
 import {
   canSubmitBoardAction,
   confirmedRollTransition,
+  createAiAdvanceController,
   mapPlayerView,
   turnStatus
 } from './board-state.mjs';
@@ -62,8 +63,7 @@ if (roomId) {
   let visualActivity = '';
   let rollingStartedAt = 0;
   let visualGeneration = 0;
-  let aiAdvancePending = false;
-  let aiRequestedRevision = -1;
+  let aiController;
   let unsubscribe;
   let recoveryTimer;
   let recoveryPromise;
@@ -437,26 +437,8 @@ if (roomId) {
     renderStatus();
   }
 
-  function shouldAdvanceAi(view) {
-    return view.aiActionPending === true;
-  }
-
   function requestAiAdvance(view) {
-    if (!shouldAdvanceAi(view) || aiAdvancePending || aiRequestedRevision === view.revision) return;
-    aiAdvancePending = true;
-    aiRequestedRevision = view.revision;
-    void advanceAiTurn(roomId, view.revision)
-      .then(() => recover())
-      .catch(async error => {
-        aiRequestedRevision = -1;
-        await recover();
-        if (currentView?.revision > view.revision) return;
-        setStatus(`AI turn could not be completed: ${error.message}. The match state is unchanged; retry after reconnecting.`, true);
-      })
-      .finally(() => {
-        aiAdvancePending = false;
-        if (currentView?.revision > view.revision) requestAiAdvance(currentView);
-      });
+    if (aiController) void aiController.update(view);
   }
 
   function applyView(row, clearError = false) {
@@ -524,6 +506,33 @@ if (roomId) {
     return recoveryPromise;
   }
 
+  aiController = createAiAdvanceController({
+    advance: expectedRevision => advanceAiTurn(roomId, expectedRevision),
+    recover,
+    getView: () => currentView,
+    onSuccess: () => { stickyError = ''; },
+    onFailure: (error, retry) => {
+      setStatus(
+        retry.retrying
+          ? `AI turn could not be completed: ${error.message}. Retrying...`
+          : `AI turn could not be completed: ${error.message}. The match state is unchanged.`,
+        true
+      );
+      if (!retry.retrying) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Retry AI';
+        button.style.marginLeft = '10px';
+        button.addEventListener('click', () => {
+          setStatus('Retrying AI turn…', false, true);
+          void aiController.retry();
+        }, { once: true });
+        panel.append(' ', button);
+      }
+    }
+  });
+  window.royalRetryAiAdvance = () => void aiController.retry();
+
   installHandlerGuards();
   const controlObserver = new MutationObserver(() => {
     if (currentView) updateControls(currentView);
@@ -577,7 +586,10 @@ if (roomId) {
 
   window.royalMultiplayerRequest = (actionType, payload = {}) => void dispatch(actionType, payload);
   window.royalMultiplayerUnsupported = showUnsupported;
-  window.addEventListener('online', () => void recover());
+  window.addEventListener('online', () => {
+    void recover();
+    void aiController.reconnect();
+  });
   window.addEventListener('offline', () => setStatus('Network disconnected. Match state is preserved for recovery.', true));
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) void recover();
@@ -611,6 +623,7 @@ if (roomId) {
   else window.addEventListener('load', initializeMatch, { once: true });
   window.addEventListener('pagehide', () => {
     clearTimeout(recoveryTimer);
+    aiController.dispose();
     controlObserver.disconnect();
     if (unsubscribe) unsubscribe();
   }, { once: true });
