@@ -11,7 +11,7 @@ import {
   turnStatus
 } from '../multiplayer/board-state.mjs';
 import { validateReadyRoomRoster, validateRoomConfiguration } from '../multiplayer/room-config.mjs';
-import { collectPresentationEvents, createConfirmedRollPresenter, createPresentationEventGate, authoritativeDice, withTimeout } from '../multiplayer/presentation-events.mjs';
+import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, authoritativeDice, withTimeout } from '../multiplayer/presentation-events.mjs';
 
 const boardClientSource = readFileSync(new URL('../multiplayer/board.js', import.meta.url), 'utf8');
 const presentationEventsSource = readFileSync(new URL('../multiplayer/presentation-events.mjs', import.meta.url), 'utf8');
@@ -628,6 +628,107 @@ test('confirmed public ledgers trigger bounded effects and lifecycle dialogue wi
   assert.deepEqual(collectPresentationEvents(next, { ...next, revision: 22 }), [], 'unchanged confirmed state creates no duplicate dialogue or sound');
 });
 
+test('multiplayer broadcast uses confirmed public events, deduplicates recovery, and excludes private details', () => {
+  const previous = {
+    revision: 30, round: 2, phase: 'AUCTION', players: [
+      { serverId: 'human-id', name: 'Host', position: 4, isAI: false, inJail: false, bankrupt: false },
+      { serverId: 'ai-id', name: '<AI>', position: 8, isAI: true, inJail: false, bankrupt: false }
+    ],
+    ownership: {}, rollAuditLog: [], ledger: [], auction: { stage: 'BIDDING', spaceId: 12 }
+  };
+  const next = {
+    ...previous, revision: 31,
+    players: [previous.players[0], { ...previous.players[1], position: 11 }],
+    rollAuditLog: [{ id: 91, playerId: 'ai-id', d1: 4, d2: 3 }],
+    ledger: [{ id: 75, playerId: 'ai-id', delta: -900, description: 'sealed bid reason and private trade payload' }],
+    auction: {
+      stage: 'REVEAL', spaceId: 12, winnerId: 1, winningBid: 1800,
+      results: [{ playerId: 'ai-id', bid: 1800, reason: 'private AI valuation' }]
+    }
+  };
+  const events = collectPresentationEvents(previous, next);
+  assert.ok(events.some(event => event.type === 'roll' && event.isAI));
+  assert.ok(events.some(event => event.type === 'movement' && event.from === 8 && event.to === 11));
+  assert.deepEqual(events.find(event => event.type === 'auction-result'), {
+    type: 'auction-result', id: 'auction:2:12:', spaceId: 12, winnerIndex: 1, winningBid: 1800, playerIndex: null, isAI: false
+  });
+  assert.equal(JSON.stringify(events).includes('private'), false);
+  assert.equal(JSON.stringify(events).includes('sealed bid reason'), false);
+  assert.equal(events.find(event => event.type === 'ledger')?.category, null, 'trade-related rows never receive a broadcast category');
+
+  const allow = createPresentationEventGate();
+  const movement = events.find(event => event.type === 'movement');
+  assert.equal(allow(movement), true);
+  assert.equal(allow(movement), false, 'duplicate confirmed revisions cannot write the broadcast twice');
+  const liveAuctionResult = events.find(event => event.type === 'auction-result');
+  assert.equal(allow(liveAuctionResult), true);
+  const snapshot = collectPresentationSnapshot(next);
+  assert.equal(snapshot.length, 3, 'refresh recovery is bounded to recent public dice, ledger rows, and auction state');
+  const auctionResult = snapshot.find(event => event.type === 'auction-result');
+  assert.equal(allow(auctionResult), false, 'reconnect snapshot IDs deduplicate an auction result already received live');
+  assert.equal(JSON.stringify(snapshot).includes('private'), false);
+  assert.match(boardClientSource, /isConsecutiveView\s*=\s*previous\s*&&\s*mapped\.revision === previous\.revision \+ 1/);
+  assert.match(boardClientSource, /isConsecutiveView\s*\?\s*collectPresentationEvents\(previous, mapped\)\s*:\s*collectPresentationSnapshot\(mapped\)/);
+  assert.match(originalGameHtml, /const broadcast = \(message, tone = 'slate'\) => addLog\(message, tone, key\)/);
+  assert.match(originalGameHtml, /event\.type === 'movement'/);
+  assert.match(originalGameHtml, /event\.type === 'auction-result'/);
+  assert.match(originalGameHtml, /escapeBroadcastText\(player\?\.name/);
+});
+
+test('broadcast history survives 25 state replacements and bounds refresh, duplicate, match-switch, and retention behavior', () => {
+  const history = createMultiplayerBroadcastHistory(100);
+  assert.equal(history.setMatch('room-a'), true);
+  const visibleMessages = [];
+  const restoreAsGameStateReplacement = () => {
+    visibleMessages.length = 0;
+    const entries = history.snapshot();
+    for (let index = entries.length - 1; index >= 0; index -= 1) visibleMessages.unshift(entries[index].message);
+  };
+
+  for (let revision = 1; revision <= 25; revision += 1) {
+    restoreAsGameStateReplacement();
+    const message = `Confirmed public gameplay event ${revision}`;
+    assert.equal(history.append(`room-a:ledger:${revision}`, message, 'amber'), true);
+    visibleMessages.unshift(message);
+    assert.equal(visibleMessages[0], message, 'new entries retain the original newest-first ordering');
+    assert.equal(visibleMessages.length, revision, `revision ${revision} keeps all earlier confirmed messages visible`);
+    assert.ok(visibleMessages.includes('Confirmed public gameplay event 1'));
+  }
+
+  restoreAsGameStateReplacement();
+  assert.equal(visibleMessages.length, 25, 'authoritative state replacement restores the complete retained log');
+  assert.equal(history.append('room-a:ledger:25', 'duplicate event 25', 'amber'), false);
+  restoreAsGameStateReplacement();
+  assert.equal(visibleMessages.length, 25, 'a repeated revision does not duplicate or remove visible entries');
+
+  const refreshed = createMultiplayerBroadcastHistory(100);
+  refreshed.setMatch('room-a');
+  for (let revision = 21; revision <= 25; revision += 1) {
+    refreshed.append(`room-a:ledger:${revision}`, `Recovered public event ${revision}`, 'slate');
+  }
+  assert.deepEqual(refreshed.snapshot().map(entry => entry.message), [
+    'Recovered public event 25', 'Recovered public event 24', 'Recovered public event 23',
+    'Recovered public event 22', 'Recovered public event 21'
+  ], 'refresh recovery keeps available recent public commentary in newest-first order');
+  assert.equal(refreshed.setMatch('room-b'), true);
+  assert.deepEqual(refreshed.snapshot(), [], 'switching matches clears only the prior match history');
+
+  const limited = createMultiplayerBroadcastHistory(100);
+  limited.setMatch('room-limit');
+  for (let event = 1; event <= 125; event += 1) limited.append(`event:${event}`, `Message ${event}`);
+  const retained = limited.snapshot();
+  assert.equal(retained.length, 100);
+  assert.equal(retained[0].message, 'Message 125');
+  assert.equal(retained.at(-1).message, 'Message 26');
+
+  const rendererStart = originalGameHtml.indexOf('window.royalStartMultiplayerBoard = function (state)');
+  const rendererEnd = originalGameHtml.indexOf('window.royalAppendMultiplayerHistory = function', rendererStart);
+  const stateReplacementRenderer = originalGameHtml.slice(rendererStart, rendererEnd);
+  assert.match(stateReplacementRenderer, /restoreMultiplayerBroadcastHistory\(\)/);
+  assert.match(originalGameHtml, /history\.append\(broadcastKey, message, tone\)/);
+  assert.match(originalGameHtml, /multiplayerPresentationSeen\.clear\(\)/);
+});
+
 test('multiplayer dice and audiovisual hooks preserve server authority, remote sound, and cinematic silence', () => {
   const start = originalGameHtml.indexOf('window.royalBeginMultiplayerRoll = function () {');
   const finish = originalGameHtml.indexOf('window.royalFinishMultiplayerRoll = function', start);
@@ -661,7 +762,7 @@ test('multiplayer dice and audiovisual hooks preserve server authority, remote s
   assert.match(originalGameHtml, /if \(window\.__royalCinematicActive\) return;/, 'gameplay tones stop while the ending cinematic owns audio');
   assert.match(tauntSource, /if \(window\.__royalCinematicActive\) return;/, 'dialogue does not overlap the ending cinematic');
   assert.match(tauntSource, /sfxTaunt\(taunt\.id\)/, 'the original taunt renderer and sound remain intact');
-  assert.match(boardClientSource, /collectPresentationEvents\(previous, mapped\)\.filter\(acceptPresentationEvent\)/, 'only new consecutive confirmed events reach presentation hooks');
+  assert.match(boardClientSource, /isConsecutiveView\s*\?\s*collectPresentationEvents\(previous, mapped\)\s*:\s*collectPresentationSnapshot\(mapped\)\)\.filter\(acceptPresentationEvent\)/, 'only new consecutive confirmed events or bounded recovery snapshots reach presentation hooks');
   assert.match(presentationEventsSource, /minimumRollMs = 450/);
   assert.match(presentationEventsSource, /maximumRollMs = 900/);
   assert.match(presentationEventsSource, /maximumLandingMs = 300/);

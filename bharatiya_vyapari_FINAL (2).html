@@ -11636,8 +11636,7 @@
         /* ==============================================================
            समाचार लॉग एवं मोडल नियंत्रण
            ============================================================== */
-        function addLog(message, tone = 'slate') {
-            const container = document.getElementById('actionLogContainer');
+        function createActionLogEntry(message, tone = 'slate') {
             const entry = document.createElement('div');
             const toneColors = {
                 gold: 'border-gold-400 text-amber-200 bg-amber-950/40',
@@ -11648,7 +11647,47 @@
             };
             entry.className = `p-2 rounded-lg border-l-2 text-[11px] leading-snug ${toneColors[tone] || toneColors.slate}`;
             entry.innerHTML = message;
-            container.prepend(entry);
+            return entry;
+        }
+
+        function multiplayerBroadcastSignature(entries) {
+            return JSON.stringify(entries.map(entry => entry.key));
+        }
+
+        function restoreMultiplayerBroadcastHistory() {
+            const history = window.__royalBroadcastHistory;
+            const container = document.getElementById('actionLogContainer');
+            if (!history || !container) return;
+            const entries = history.snapshot();
+            const signature = multiplayerBroadcastSignature(entries);
+            if (container.dataset.multiplayerBroadcastKeys === signature && container.childElementCount === entries.length) return;
+            const previousScrollTop = container.scrollTop;
+            container.replaceChildren();
+            for (let index = entries.length - 1; index >= 0; index -= 1) {
+                const entry = entries[index];
+                container.prepend(createActionLogEntry(entry.message, entry.tone));
+            }
+            container.dataset.multiplayerBroadcastKeys = signature;
+            container.scrollTop = previousScrollTop;
+        }
+
+        function addLog(message, tone = 'slate', broadcastKey = null) {
+            const container = document.getElementById('actionLogContainer');
+            const isMultiplayerBroadcast = Boolean(window.__royalAuthoritativeRoomId && broadcastKey);
+            const history = isMultiplayerBroadcast ? window.__royalBroadcastHistory : null;
+            if (history && !history.append(broadcastKey, message, tone)) return false;
+            container.prepend(createActionLogEntry(message, tone));
+            if (history) {
+                if (container.childElementCount > 100) container.lastElementChild?.remove();
+                container.dataset.multiplayerBroadcastKeys = multiplayerBroadcastSignature(history.snapshot());
+            }
+            return true;
+        }
+
+        function escapeBroadcastText(value) {
+            return String(value ?? '').replace(/[&<>"']/g, character => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            })[character]);
         }
 
         function setToast(text) {
@@ -11711,6 +11750,11 @@
         };
         window.royalStartMultiplayerBoard = function (state) {
             if (multiplayerMovementCleanup) multiplayerMovementCleanup();
+            const matchChanged = window.__royalBroadcastHistory?.setMatch(window.__royalAuthoritativeRoomId) === true;
+            if (matchChanged) {
+                multiplayerPresentationSeen.clear();
+                window.__royalResetPresentationEventGate?.();
+            }
             if (!royalMultiplayerBoardInitialized) {
                 setupConfig.playerCount = state.players.length;
                 setupConfig.startingCash = state.config.startingCash;
@@ -11756,8 +11800,7 @@
             gameState.actionLog = [];
             gameState.finalShowdownAnnounced = state.players.filter(player => !player.bankrupt).length === 2;
             gameState.lastEventRoundTriggered = state.round;
-            const actionLog = document.getElementById('actionLogContainer');
-            if (actionLog) actionLog.replaceChildren();
+            restoreMultiplayerBroadcastHistory();
             gameState.rollAuditLog = state.rollAuditLog.map(entry => ({
                 ...entry,
                 rollNum: entry.id,
@@ -11960,12 +12003,67 @@
             });
         };        window.royalPlayMultiplayerPresentation = function (events) {
             if (!Array.isArray(events) || window.__royalCinematicActive) return;
+            const hasAuctionResult = events.some(event => event.type === 'auction-result');
             for (const event of events) {
                 const key = `${event.type}:${event.id}`;
                 if (multiplayerPresentationSeen.has(key)) continue;
                 multiplayerPresentationSeen.add(key);
                 while (multiplayerPresentationSeen.size > 256) multiplayerPresentationSeen.delete(multiplayerPresentationSeen.values().next().value);
                 const player = Number.isInteger(event.playerIndex) ? gameState.players[event.playerIndex] : null;
+                const actor = `${event.isAI ? '🤖 ' : ''}${escapeBroadcastText(player?.name || 'खिलाड़ी')}`;
+                const space = Number.isInteger(event.spaceId) ? BOARD_SPACES[event.spaceId] : null;
+                const spaceName = escapeBroadcastText(space?.name || 'संपत्ति');
+                const amount = Number.isFinite(event.delta) ? formatRupee(Math.abs(event.delta)) : '';
+                const broadcast = (message, tone = 'slate') => addLog(message, tone, key);
+                if (event.type === 'roll') {
+                    broadcast(`🎲 ${actor} ने पासा फेंका: ${event.d1} + ${event.d2} = ${event.d1 + event.d2}।`, 'amber');
+                } else if (event.type === 'movement') {
+                    const landedSpace = Number.isInteger(event.to) ? BOARD_SPACES[event.to] : null;
+                    broadcast(`🚶 ${actor} ${escapeBroadcastText(landedSpace?.name || 'अगले खाने')} पर पहुँचे।`, 'slate');
+                } else if (event.type === 'auction-start') {
+                    broadcast(`📣 ${spaceName} की सीलबंद नीलामी शुरू हुई।`, 'amber');
+                } else if (event.type === 'auction-result') {
+                    const winner = Number.isInteger(event.winnerIndex) ? gameState.players[event.winnerIndex] : null;
+                    broadcast(winner
+                        ? `🏆 ${winner.isAI ? '🤖 ' : ''}${escapeBroadcastText(winner.name || 'खिलाड़ी')} ने ${spaceName} को ${formatRupee(event.winningBid)} में जीता।`
+                        : `🤝 ${spaceName} की नीलामी में कोई विजेता नहीं रहा।`, 'gold');
+                } else if (event.type === 'jail') {
+                    broadcast(`🚔 ${actor} कारागार पहुँचे।`, 'rose');
+                } else if (event.type === 'bankruptcy') {
+                    broadcast(`💥 ${actor} दिवालिया घोषित हुए।`, 'rose');
+                } else if (event.type === 'debt') {
+                    broadcast('⚠️ ऋण भुगतान लंबित है; खिलाड़ी अपनी सार्वजनिक संपत्ति से भुगतान या समाधान चुन सकते हैं।', 'rose');
+                } else if (event.type === 'world-event') {
+                    const worldEventName = escapeBroadcastText(gameState.activeWorldEvent?.name || 'नया भारतीय इवेंट');
+                    broadcast(`🌪️ लाइव इवेंट सक्रिय: ${worldEventName}।`, 'amber');
+                } else if (event.type === 'victory') {
+                    const winner = gameState.players.find(candidate => !candidate.bankrupt);
+                    broadcast(winner
+                        ? `👑 ${escapeBroadcastText(winner.name || 'खिलाड़ी')} ने मुकाबला जीत लिया!`
+                        : '🤝 मुकाबला बराबरी पर समाप्त हुआ।', 'gold');
+                } else if (event.type === 'ledger') {
+                    if (event.category === 'auction-won' && !hasAuctionResult) {
+                        broadcast(`🏆 ${actor} ने सीलबंद नीलामी में ${spaceName} जीती।`, 'gold');
+                    } else if (event.category === 'property-purchase' && event.delta < 0) {
+                        broadcast(`🏛️ ${actor} ने ${spaceName} संपत्ति ${amount} में खरीद ली।`, 'emerald');
+                    } else if (event.category === 'rent' && event.delta < 0) {
+                        broadcast(`💸 ${actor} ने ${spaceName} का ${amount} किराया चुकाया।`, 'rose');
+                    } else if (event.category === 'construction' && event.delta < 0) {
+                        broadcast(`🏗️ ${actor} ने ${spaceName} में निर्माण पर ${amount} खर्च किए।`, 'gold');
+                    } else if (event.category === 'mortgage') {
+                        broadcast(`🏦 ${actor} ने सार्वजनिक संपत्ति पर गिरवी कार्रवाई की।`, 'amber');
+                    } else if (event.category === 'jail' && event.delta < 0) {
+                        broadcast(`🔓 ${actor} ने कारागार से बाहर आने का जुर्माना चुकाया।`, 'amber');
+                    } else if (event.category === 'rbi') {
+                        broadcast(`🏛️ ${actor} का RBI शुल्क या सॉल्वेंसी लेनदेन ${amount} दर्ज हुआ।`, 'amber');
+                    } else if (event.category === 'jackpot') {
+                        broadcast(`🎰 ${actor} ने दोहरे छक्के पर ${amount} का जैकपॉट जीता।`, 'gold');
+                    } else if (event.category === 'card') {
+                        broadcast(`🃏 ${actor} की सार्वजनिक चाल के बाद भाग्य या सौभाग्य का परिणाम दर्ज हुआ।`, 'amber');
+                    } else if (event.category === 'cashflow' && Number.isFinite(event.delta)) {
+                        broadcast(`💰 ${actor} के खाते में सार्वजनिक नकद लेनदेन ${event.delta < 0 ? '−' : '+'}${amount} दर्ज हुआ।`, 'slate');
+                    }
+                }
                 if (event.type === 'roll' && event.d1 === event.d2) {
                     triggerAutomaticTaunt(5, `multiplayer-doubles-${event.id}`, player?.name || null);
                 } else if (event.type === 'ledger' && event.category === 'auction-won') {

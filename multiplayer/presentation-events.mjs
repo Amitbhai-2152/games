@@ -1,6 +1,7 @@
 function publicLedgerCategory(description) {
   const text = typeof description === 'string' ? description : '';
   if (/सीलबंद नीलामी में .+ जीता/u.test(text)) return 'auction-won';
+  if (/(?:trade|offer|व्यापार|प्रस्ताव)/iu.test(text)) return null;
   if (/दोहरा छक्का/u.test(text)) return 'jackpot';
   if (/ संपत्ति खरीद$/u.test(text)) return 'property-purchase';
   if (/किराया/u.test(text)) return 'rent';
@@ -10,6 +11,7 @@ function publicLedgerCategory(description) {
   if (/RBI|रिज़र्व बैंक/u.test(text)) return 'rbi';
   if (/दिवालियापन/u.test(text)) return 'bankruptcy';
   if (/पास|कार्ड/u.test(text)) return 'card';
+  if (/वेतन|शुल्क|भुगतान|कैशबैक/u.test(text)) return 'cashflow';
   return null;
 }
 
@@ -40,6 +42,35 @@ export function collectPresentationEvents(previous, next) {
     });
   }
 
+  const oldPositions = new Map((previous.players || []).map(player => [player.serverId, player.position]));
+  for (const player of (next.players || [])) {
+    const from = oldPositions.get(player.serverId);
+    if (player.serverId && Number.isInteger(from) && Number.isInteger(player.position) && from !== player.position) {
+      events.push({ type: 'movement', id: `revision:${next.revision}:${player.serverId}`, playerId: player.serverId, from, to: player.position });
+    }
+  }
+
+  const oldAuction = previous.auction;
+  const nextAuction = next.auction;
+  if (nextAuction?.stage === 'BIDDING' &&
+      (oldAuction?.stage !== 'BIDDING' || oldAuction?.spaceId !== nextAuction.spaceId)) {
+    events.push({
+      type: 'auction-start', id: `auction:${next.round}:${nextAuction.spaceId}:${nextAuction.initiatorId || ''}`,
+      spaceId: Number.isInteger(nextAuction.spaceId) && nextAuction.spaceId >= 0 && nextAuction.spaceId < 40
+        ? nextAuction.spaceId : null
+    });
+  }
+  if (nextAuction?.stage === 'REVEAL' && oldAuction?.stage !== 'REVEAL') {
+    const winnerIndex = Number.isInteger(nextAuction.winnerId) ? nextAuction.winnerId : null;
+    events.push({
+      type: 'auction-result', id: `auction:${next.round}:${nextAuction.spaceId}:${nextAuction.initiatorId || ''}`,
+      spaceId: Number.isInteger(nextAuction.spaceId) && nextAuction.spaceId >= 0 && nextAuction.spaceId < 40
+        ? nextAuction.spaceId : null,
+      winnerIndex, winningBid: winnerIndex === null || !Number.isSafeInteger(nextAuction.winningBid) || nextAuction.winningBid < 0
+        ? 0 : nextAuction.winningBid
+    });
+  }
+
   if (previous.phase !== 'DEBT_SETTLEMENT' && next.phase === 'DEBT_SETTLEMENT') {
     events.push({ type: 'debt', id: `revision:${next.revision}` });
   }
@@ -63,20 +94,119 @@ export function collectPresentationEvents(previous, next) {
   }
 
   const playerOrder = new Map((next.players || []).map((player, index) => [player.serverId, index]));
+  const ownershipSpaceFor = (event, playerIndex) => {
+    if (event.category === 'rent') return next.players?.[playerIndex]?.position ?? null;
+    if (!['property-purchase', 'construction', 'mortgage'].includes(event.category)) return null;
+    const spaceIds = new Set([...Object.keys(previous.ownership || {}), ...Object.keys(next.ownership || {})]);
+    for (const rawId of spaceIds) {
+      const spaceId = Number(rawId);
+      const before = previous.ownership?.[rawId];
+      const after = next.ownership?.[rawId];
+      if (event.category === 'property-purchase' && after?.ownerId === playerIndex && before?.ownerId !== playerIndex) return spaceId;
+      if (event.category === 'construction' && after?.ownerId === playerIndex && after.houses !== before?.houses) return spaceId;
+      if (event.category === 'mortgage' && after?.ownerId === playerIndex && after.mortgaged !== before?.mortgaged) return spaceId;
+    }
+    return null;
+  };
   return events.map(event => ({
     ...event,
-    playerIndex: event.playerId ? (playerOrder.get(event.playerId) ?? null) : null
+    playerIndex: event.playerId ? (playerOrder.get(event.playerId) ?? null) : null,
+    isAI: event.playerId ? next.players[playerOrder.get(event.playerId)]?.isAI === true : false,
+    ...(event.type === 'ledger' ? { spaceId: ownershipSpaceFor(event, playerOrder.get(event.playerId)) } : {})
+  }));
+}
+
+/** Render a bounded public snapshot after page refresh without replaying private data. */
+export function collectPresentationSnapshot(view) {
+  if (!view || !Number.isSafeInteger(view.revision)) return [];
+  const players = view.players || [];
+  const playerOrder = new Map(players.map((player, index) => [player.serverId, index]));
+  const events = [];
+  for (const row of (view.rollAuditLog || []).slice(0, 5).reverse()) {
+    if (Number.isSafeInteger(row?.id) && Number.isInteger(row.d1) && row.d1 >= 1 && row.d1 <= 6 &&
+        Number.isInteger(row.d2) && row.d2 >= 1 && row.d2 <= 6) {
+      events.push({ type: 'roll', id: row.id, playerId: row.playerId, d1: row.d1, d2: row.d2 });
+    }
+  }
+  for (const row of (view.ledger || []).slice(0, 5).reverse()) {
+    if (!Number.isSafeInteger(row?.id)) continue;
+    events.push({
+      type: 'ledger', id: row.id,
+      playerId: typeof row.playerId === 'string' ? row.playerId : null,
+      delta: Number.isFinite(row.delta) ? row.delta : null,
+      category: publicLedgerCategory(row.description)
+    });
+  }
+  if (view.auction?.stage === 'BIDDING' || view.auction?.stage === 'REVEAL') {
+    const auction = view.auction;
+    const spaceId = Number.isInteger(auction.spaceId) && auction.spaceId >= 0 && auction.spaceId < 40
+      ? auction.spaceId : null;
+    if (auction.stage === 'BIDDING') {
+      events.push({
+        type: 'auction-start', id: `auction:${view.round}:${auction.spaceId}:${auction.initiatorId || ''}`, spaceId
+      });
+    } else {
+      const winnerIndex = Number.isInteger(auction.winnerId) ? auction.winnerId : null;
+      events.push({
+        type: 'auction-result', id: `auction:${view.round}:${auction.spaceId}:${auction.initiatorId || ''}`,
+        spaceId, winnerIndex,
+        winningBid: winnerIndex === null || !Number.isSafeInteger(auction.winningBid) || auction.winningBid < 0
+          ? 0 : auction.winningBid
+      });
+    }
+  }
+  return events.map(event => ({
+    ...event,
+    playerIndex: event.playerId ? (playerOrder.get(event.playerId) ?? null) : null,
+    isAI: event.playerId ? players[playerOrder.get(event.playerId)]?.isAI === true : false,
+    ...(event.type === 'ledger' && event.category === 'rent'
+      ? { spaceId: players[playerOrder.get(event.playerId)]?.position ?? null }
+      : {})
   }));
 }
 
 /** Small bounded idempotency gate shared by the live adapter and tests. */
 export function createPresentationEventGate(limit = 256) {
   const seen = new Set();
-  return event => {
+  const accept = event => {
     if (!event || event.id === undefined || seen.has(`${event.type}:${event.id}`)) return false;
     seen.add(`${event.type}:${event.id}`);
     while (seen.size > limit) seen.delete(seen.values().next().value);
     return true;
+  };
+  accept.reset = () => seen.clear();
+  return accept;
+}
+
+/** Match-scoped, newest-first log that survives replacement of authoritative game state. */
+export function createMultiplayerBroadcastHistory(limit = 100) {
+  const capacity = Number.isSafeInteger(limit) && limit > 0 ? limit : 100;
+  let matchId = null;
+  const entries = [];
+  const seen = new Set();
+  return {
+    setMatch(nextMatchId) {
+      const next = String(nextMatchId ?? '');
+      if (matchId === next) return false;
+      matchId = next;
+      entries.length = 0;
+      seen.clear();
+      return true;
+    },
+    append(key, message, tone = 'slate') {
+      const eventKey = String(key ?? '');
+      if (!eventKey || seen.has(eventKey)) return false;
+      seen.add(eventKey);
+      entries.unshift({ key: eventKey, message: String(message ?? ''), tone: String(tone || 'slate') });
+      while (entries.length > capacity) {
+        const expired = entries.pop();
+        seen.delete(expired.key);
+      }
+      return true;
+    },
+    snapshot() {
+      return entries.map(entry => ({ ...entry }));
+    }
   };
 }
 
