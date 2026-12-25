@@ -7,6 +7,7 @@ import {
   createMatch,
   getServerAiActor
 } from '../../../multiplayer/engine.mjs';
+import { validateReadyRoomRoster } from '../../../multiplayer/room-config.mjs';
 
 const MAX_REQUEST_BYTES = 32 * 1024;
 const MAX_ACTION_PAYLOAD_BYTES = 2 * 1024;
@@ -193,21 +194,15 @@ Deno.serve(async request => {
       .order('seat');
     if (membersError || !members) return respond({ error: 'Room roster unavailable' }, 500);
 
-    const config = room.config as {
-      playerCount?: number;
-      startingCash?: number;
-      jailRentAllowed?: boolean;
-      progressiveElimination?: boolean;
-      aiSeats?: number[];
-    };
-    const aiSeats = config.aiSeats || [];
-    if (!Number.isInteger(config.playerCount) || !Array.isArray(aiSeats) ||
-      members.length !== config.playerCount! - aiSeats.length ||
-      members.some(member => !member.ready || !Number.isInteger(member.seat))) {
+    let config: ReturnType<typeof validateReadyRoomRoster>;
+    try {
+      config = validateReadyRoomRoster(room.config, members, user.id);
+    } catch {
       return respond({ error: 'Room is not ready' }, 409);
     }
+    const aiSeats = config.aiSeats;
 
-    const names = Array.from({ length: config.playerCount! }, (_, seat) => {
+    const names = Array.from({ length: config.playerCount }, (_, seat) => {
       if (aiSeats.includes(seat)) return `AI ${seat + 1}`;
       return members.find(member => member.seat === seat)?.display_name || '';
     });

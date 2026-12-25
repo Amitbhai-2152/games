@@ -10,6 +10,7 @@ import {
   mapPlayerView,
   turnStatus
 } from '../multiplayer/board-state.mjs';
+import { validateReadyRoomRoster, validateRoomConfiguration } from '../multiplayer/room-config.mjs';
 
 const boardClientSource = readFileSync(new URL('../multiplayer/board.js', import.meta.url), 'utf8');
 const originalGameHtml = readFileSync(new URL('../bharatiya_vyapari_FINAL%20(2).html', import.meta.url), 'utf8');
@@ -43,6 +44,63 @@ test('maps authorized server player IDs and ownership onto board seat indices', 
   assert.equal(state.players[1].id, 1);
   assert.equal(state.ownership[6].ownerId, 0);
   assert.deepEqual(state.lastDice, [2, 4]);
+});
+
+test('configuration validator preserves each supported player count and rule option', () => {
+  for (const playerCount of [2, 3, 4, 5, 6, 7, 8]) {
+    const config = {
+      playerCount, startingCash: 25000, jailRentAllowed: false,
+      progressiveElimination: true, aiSeats: playerCount > 2 ? [playerCount - 1] : []
+    };
+    assert.equal(validateRoomConfiguration(config), config);
+  }
+});
+
+test('configuration validation rejects missing, null, extra, and mistyped values', () => {
+  const valid = {
+    playerCount: 2, startingCash: 15000, jailRentAllowed: true,
+    progressiveElimination: false, aiSeats: []
+  };
+  for (const config of [
+    null, undefined, [], { ...valid, aiSeats: undefined },
+    { ...valid, playerCount: null }, { ...valid, playerCount: '2' }, { ...valid, playerCount: 2.5 },
+    { ...valid, startingCash: null }, { ...valid, startingCash: '15000' },
+    { ...valid, jailRentAllowed: null }, { ...valid, jailRentAllowed: 'true' },
+    { ...valid, progressiveElimination: null }, { ...valid, progressiveElimination: 1 },
+    { ...valid, unexpected: true }
+  ]) assert.throws(() => validateRoomConfiguration(config));
+});
+
+test('configuration rejects invalid AI seat types, duplicates, range and all-AI allocations', () => {
+  const valid = {
+    playerCount: 3, startingCash: 40000, jailRentAllowed: true,
+    progressiveElimination: true, aiSeats: [2]
+  };
+  for (const aiSeats of [[1, 1], [3], [-1], [1.5], ['1'], [0, 1, 2]]) {
+    assert.throws(() => validateRoomConfiguration({ ...valid, aiSeats }));
+  }
+});
+
+test('ready roster validation blocks seat reduction conflicts, AI overlap, unready members and non-host starts', () => {
+  const config = {
+    playerCount: 3, startingCash: 15000, jailRentAllowed: true,
+    progressiveElimination: true, aiSeats: [2]
+  };
+  const members = [
+    { user_id: 'host', seat: 0, ready: true },
+    { user_id: 'guest', seat: 1, ready: true }
+  ];
+  assert.equal(validateReadyRoomRoster(config, members, 'host'), config);
+  assert.throws(() => validateReadyRoomRoster({ ...config, playerCount: 2, aiSeats: [] }, [
+    ...members, { user_id: 'third', seat: 2, ready: true }
+  ], 'host'), /not ready/);
+  assert.throws(() => validateReadyRoomRoster({ ...config, aiSeats: [] }, [
+    ...members, { user_id: 'third', seat: 3, ready: true }
+  ], 'host'), /seat/);
+  assert.throws(() => validateReadyRoomRoster(config, [...members, { user_id: 'third', seat: 2, ready: true }], 'host'), /not ready/);
+  assert.throws(() => validateReadyRoomRoster(config, [{ ...members[0], ready: false }, members[1]], 'host'), /not ready/);
+  assert.throws(() => validateReadyRoomRoster(config, [members[0], { ...members[1], seat: 2 }], 'host'), /seat/);
+  assert.throws(() => validateReadyRoomRoster(config, members, 'other-host'), /host/);
 });
 
 test('history pagination deduplicates rows, preserves cursor after errors, and retries', async () => {

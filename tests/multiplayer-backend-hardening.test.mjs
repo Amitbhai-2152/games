@@ -3,8 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = process.cwd();
+const lobbyMigration = fs.readFileSync(path.join(root, 'multiplayer', '001_lobby.sql'), 'utf8');
 const edge = fs.readFileSync(path.join(root, 'supabase', 'functions', 'royal-action', 'index.ts'), 'utf8');
 const migration = fs.readFileSync(path.join(root, 'multiplayer', '007_authoritative_start_and_hardening.sql'), 'utf8');
+const stateMigration = fs.readFileSync(path.join(root, 'multiplayer', '002_match_state.sql'), 'utf8');
+const lobbyControlsMigration = fs.readFileSync(path.join(root, 'multiplayer', '004_lobby_controls.sql'), 'utf8');
+const stagedSubmissionMigration = fs.readFileSync(path.join(root, 'multiplayer', '006_authoritative_submission.sql'), 'utf8');
 const aiMigration = fs.readFileSync(path.join(root, 'multiplayer', '008_server_authoritative_ai.sql'), 'utf8');
 const timestampedAiMigration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261225000800_royal_server_authoritative_ai.sql'), 'utf8');
 const client = fs.readFileSync(path.join(root, 'multiplayer', 'client.js'), 'utf8');
@@ -13,6 +17,8 @@ const board = fs.readFileSync(path.join(root, 'multiplayer', 'board.js'), 'utf8'
 const gameHtml = fs.readFileSync(path.join(root, 'bharatiya_vyapari_FINAL (2).html'), 'utf8');
 const historyMigration = fs.readFileSync(path.join(root, 'multiplayer', '009_match_history_pagination.sql'), 'utf8');
 const timestampedHistoryMigration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261225000900_royal_match_history_pagination.sql'), 'utf8');
+const configMigration = fs.readFileSync(path.join(root, 'multiplayer', '010_configuration_and_transaction_hardening.sql'), 'utf8');
+const timestampedConfigMigration = fs.readFileSync(path.join(root, 'supabase', 'migrations', '20261225001000_royal_configuration_and_transaction_hardening.sql'), 'utf8');
 
 function test(name, fn) {
   try {
@@ -27,7 +33,7 @@ function test(name, fn) {
 test('match start derives identity from verified auth and validates host/readiness server-side', () => {
   assert.match(edge, /auth\.getUser\(\)/);
   assert.match(edge, /room\.host_id !== user\.id/);
-  assert.match(edge, /member\.ready/);
+  assert.match(edge, /validateReadyRoomRoster\(room\.config, members, user\.id\)/);
   assert.match(edge, /royal_start_authoritative_match/);
   assert.match(migration, /room\.host_id <> p_host_id/);
   assert.match(migration, /not ready/);
@@ -38,6 +44,27 @@ test('match start derives identity from verified auth and validates host/readine
   assert.doesNotMatch(edge, /actorId:\s*body\./);
 });
 
+test('strict room configuration rejects nulls, wrong JSON types, invalid seat layouts, and occupied-seat reductions', () => {
+  assert.equal(timestampedConfigMigration, configMigration);
+  assert.match(edge, /validateReadyRoomRoster\(room\.config, members, user\.id\)/);
+  assert.match(configMigration, /royal_room_config_is_valid\(p_config\)/);
+  assert.match(configMigration, /jsonb_typeof\(p_config->'playerCount'\) is distinct from 'number'/);
+  assert.match(configMigration, /jsonb_typeof\(p_config->'startingCash'\) is distinct from 'number'/);
+  assert.match(configMigration, /jsonb_typeof\(p_config->'jailRentAllowed'\) is distinct from 'boolean'/);
+  assert.match(configMigration, /jsonb_typeof\(p_config->'progressiveElimination'\) is distinct from 'boolean'/);
+  assert.match(configMigration, /jsonb_typeof\(p_config->'aiSeats'\) is distinct from 'array'/);
+  assert.match(configMigration, /seats\.value::text !~ '\^\(0\|\[1-9\]\[0-9\]\*\)\$'/);
+  assert.match(configMigration, /Configuration conflicts with occupied human seats/);
+  assert.match(configMigration, /room\.status is distinct from 'LOBBY'/);
+  assert.match(configMigration, /room\.host_id is distinct from auth\.uid\(\)/);
+  assert.match(edge, /room\.host_id !== user\.id/);
+  assert.match(edge, /room\.status !== 'LOBBY'/);
+  const setConfig = configMigration.slice(configMigration.indexOf('create or replace function public.royal_set_config'),
+    configMigration.indexOf('create or replace function public.royal_start_authoritative_match'));
+  assert.ok(setConfig.indexOf('for update') < setConfig.indexOf('royal_room_config_is_valid'));
+  assert.ok(setConfig.indexOf('Configuration conflicts with occupied human seats') < setConfig.indexOf('update public.royal_rooms'));
+});
+
 test('authoritative commit is locked, revision-checked, atomic, and duplicate-result replayable', () => {
   const commitStart = migration.indexOf('create or replace function public.royal_commit_authoritative_transition');
   assert.notEqual(commitStart, -1);
@@ -45,6 +72,9 @@ test('authoritative commit is locked, revision-checked, atomic, and duplicate-re
   assert.match(commit, /for update/);
   assert.match(commit, /match_row\.revision <> p_expected_revision/);
   assert.match(commit, /old_action\.payload <> p_payload/);
+  assert.match(commit, /old_action\.actor_id <> p_actor_id/);
+  assert.match(commit, /old_action\.action_type <> p_action_type/);
+  assert.match(commit, /old_action\.expected_revision <> p_expected_revision/);
   assert.match(commit, /return old_action\.result/);
   assert.ok(commit.indexOf('select * into old_action') < commit.indexOf("status='IN_MATCH'"),
     'exact duplicates must replay even when the original action finished the room');
@@ -55,11 +85,37 @@ test('authoritative commit is locked, revision-checked, atomic, and duplicate-re
   assert.match(commit, /p_private_state->>'status' is distinct from 'IN_MATCH'/);
   assert.match(commit, /p_private_state->>'status' is distinct from 'FINISHED'/);
   assert.match(commit, /insert into public\.royal_match_history/);
+  assert.ok(commit.indexOf('select * into match_row') < commit.indexOf('select * into old_action'));
+  assert.ok(commit.indexOf('if match_row.revision <> p_expected_revision') < commit.indexOf('update public.royal_matches'));
+  assert.ok(commit.indexOf('insert into public.royal_match_history') < commit.indexOf('return p_result'));
   assert.match(commit, /jsonb_array_length\(p_private_state->'ledger'\) > 100/);
   assert.match(commit, /jsonb_array_length\(p_private_state->'rollAuditLog'\) > 100/);
   assert.match(commit, /grant execute on function public\.royal_commit_authoritative_transition[\s\S]*to service_role/);
   assert.match(commit, /royal_check_rate_limit\(p_actor_id,'match-action'/);
   assert.doesNotMatch(migration, /grant execute on function public\.royal_commit_authoritative_transition\([^;]*to authenticated/);
+  assert.match(configMigration, /royal_match_action_result_matches_request[\s\S]*not valid/);
+  assert.match(configMigration, /jsonb_typeof\(result->'revision'\) is not distinct from 'number'/);
+  assert.match(configMigration, /result->>'revision' is not distinct from applied_revision::text/);
+  assert.match(configMigration, /result->>'actionId' is not distinct from action_id::text/);
+  assert.match(configMigration, /result->>'actionType' is not distinct from action_type/);
+});
+
+test('effective privilege guards preserve member reads and keep private tables and authoritative RPCs restricted', () => {
+  assert.match(configMigration, /has_table_privilege\('anon','public\.royal_rooms','SELECT'\)/);
+  assert.match(configMigration, /has_table_privilege\('authenticated','public\.royal_player_views','SELECT'\)/);
+  assert.match(configMigration, /has_table_privilege\('authenticated','public\.royal_matches','SELECT'\)/);
+  assert.match(configMigration, /has_table_privilege\('authenticated','public\.royal_match_history','SELECT'\)/);
+  assert.match(configMigration, /has_table_privilege\('authenticated','public\.royal_player_views','INSERT'\)/);
+  assert.match(configMigration, /has_function_privilege\('authenticated','public\.royal_start_authoritative_match/);
+  assert.match(configMigration, /has_function_privilege\('service_role','public\.royal_commit_authoritative_transition/);
+  assert.match(configMigration, /relrowsecurity/);
+  assert.match(configMigration, /set search_path=''/);
+  assert.match(stateMigration, /using\(user_id=auth\.uid\(\) and public\.royal_is_member\(room_id\)\)/);
+  assert.match(lobbyMigration, /using\(public\.royal_is_member\(id\)\)/);
+  assert.match(lobbyMigration, /using\(public\.royal_is_member\(room_id\)\)/);
+  assert.match(historyMigration, /m\.room_id=p_room_id and m\.user_id=auth\.uid\(\)/);
+  assert.match(historyMigration, /where h\.room_id=p_room_id/);
+  assert.match(configMigration, /m\.room_id=p_room_id/);
 });
 
 test('backend rejects oversized bodies and client-controlled system actions', () => {
@@ -177,10 +233,12 @@ test('player views redact opponents’ hidden power cards and sealed bids', () =
 });
 
 test('all new security-definer RPCs pin search_path and client grants are restricted', () => {
-  const declarations = [...`${migration}\n${aiMigration}`.matchAll(/create or replace function public\.([\w]+)\([\s\S]*?\$\$;/g)];
+  const declarations = [...`${lobbyMigration}\n${stateMigration}\n${lobbyControlsMigration}\n${stagedSubmissionMigration}\n${migration}\n${aiMigration}\n${historyMigration}\n${configMigration}`
+    .matchAll(/create(?: or replace)? function public\.([\w]+)\([\s\S]*?\$\$;/g)];
   assert.ok(declarations.length >= 10);
   for (const declaration of declarations) {
-    assert.match(declaration[0], /security definer set search_path=''/, declaration[1]);
+    if (/security definer/.test(declaration[0])) assert.match(declaration[0], /security definer set search_path=''/, declaration[1]);
+    else assert.match(declaration[0], /set search_path=''/, declaration[1]);
   }
   assert.match(migration, /revoke all on function public\.royal_start_authoritative_match[\s\S]*from public,anon,authenticated/);
   assert.match(migration, /revoke all on function public\.royal_commit_authoritative_transition[\s\S]*from public,anon,authenticated/);
