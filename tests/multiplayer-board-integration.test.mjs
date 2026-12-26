@@ -1621,3 +1621,47 @@ test('manual meme send uses only ids 6-11 in multiplayer, with no local duplicat
   time += 5000; active = false;
   assert.equal(await request(0), 'inactive');
 });
+
+test('meme launcher is above the board and opens a standalone responsive dialog, not a clipped details panel', () => {
+  const launcher = originalGameHtml.indexOf('id="memeAudioOpen"');
+  const banner = originalGameHtml.indexOf('id="worldEventBanner"');
+  const board = originalGameHtml.indexOf('id="physicalBoardWrapper"');
+  const bodyEnd = originalGameHtml.indexOf('</main>');
+  const panel = originalGameHtml.indexOf('<dialog id="memeAudioPanel"');
+  assert.ok(banner < launcher && launcher < board);
+  assert.ok(bodyEnd > board && panel > bodyEnd, 'dialog outside clipped board/main');
+  assert.match(originalGameHtml, /id="memeAudioOpen"[^>]*aria-controls="memeAudioPanel"/);
+  assert.equal([...originalGameHtml.matchAll(/data-open-meme-panel(?=\s)/g)].length, 2);
+  assert.match(originalGameHtml, /#memeAudioPanel:not\(\[open\]\)\s*\{\s*display: none/);
+  assert.match(originalGameHtml, /#memeAudioPanel \{[^}]*max-height: min\(88vh, 88dvh\); overflow: auto/s);
+  const moduleSource = readFileSync(new URL('../multiplayer/meme-audio.mjs', import.meta.url), 'utf8');
+  const cinematic = readFileSync(new URL('../multiplayer/cinematic.js', import.meta.url), 'utf8');
+  assert.match(moduleSource, /panel\.showModal\(\)/);
+  assert.match(moduleSource, /close\?\.addEventListener\('click', closePanel\)/);
+  assert.match(cinematic, /royalMemeAudio\?\.closePanel\?\.\(\);/);
+});
+
+test('both manual meme launchers open the dialog, close controls dismiss it, and cinematic prevents opening', async () => {
+  const { bindMemePanel } = await import('../multiplayer/meme-audio.mjs');
+  const emitter = () => {
+    const listeners = {};
+    return { addEventListener(name, fn) { listeners[name] = fn; }, fire(name, event = {}) { listeners[name]?.(event); } };
+  };
+  const panel = { ...emitter(), open: false, opens: 0, closes: 0,
+    showModal() { this.open = true; this.opens++; },
+    close() { this.open = false; this.closes++; },
+    getBoundingClientRect() { return {left: 10, right: 200, top: 20, bottom: 200}; }
+  };
+  let cinematic = false;
+  const top = emitter(), live = emitter(), close = emitter();
+  const closePanel = bindMemePanel({ panel, close, launchers:[top,live], isCinematic:()=>cinematic });
+  top.fire('click'); assert.equal(panel.open,true);
+  live.fire('click'); assert.equal(panel.opens,1);
+  close.fire('click'); assert.equal(panel.open,false);
+  live.fire('click'); assert.equal(panel.opens,2);
+  panel.fire('click',{target:panel,clientX:50,clientY:50}); assert.equal(panel.open,true);
+  panel.fire('click',{target:panel,clientX:0,clientY:0}); assert.equal(panel.open,false);
+  cinematic = true; top.fire('click'); assert.equal(panel.open,false);
+  cinematic = false; top.fire('click'); closePanel(); assert.equal(panel.open,false);
+  assert.equal(panel.closes,3);
+});

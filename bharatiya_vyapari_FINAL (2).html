@@ -3950,6 +3950,35 @@
             animation: eventPulseBorder 2.6s infinite ease-in-out;
         }
 
+        /* Manual meme launcher is above the board, outside the cropped lower dialogue area. */
+        .royal-meme-launch {
+            display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+            gap: .22rem; min-height: 34px; padding: .25rem .5rem; border-radius: .55rem;
+            border: 1px solid #facc15; background: #fbbf24; color: #261303;
+            font-size: 11px; font-weight: 900; white-space: nowrap; cursor: pointer;
+        }
+        .royal-meme-launch:focus-visible, #memeAudioPanel button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+        #memeAudioPanel {
+            position: fixed; inset: 0; margin: auto; width: min(92vw, 460px);
+            max-width: 92vw; max-height: min(88vh, 88dvh); overflow: auto;
+            box-sizing: border-box; padding: 1rem; border: 2px solid #d4a845;
+            border-radius: 1rem; background: #241307; color: #fff1c7; z-index: 100;
+            box-shadow: 0 16px 70px #000a; overscroll-behavior: contain;
+        }
+        #memeAudioPanel:not([open]) { display: none; }
+        #memeAudioPanel[open] { display: block; }
+        #memeAudioPanel::backdrop { background: rgba(0,0,0,.7); }
+        #memeAudioPanel .royal-meme-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .5rem; margin-block: .9rem; }
+        #memeAudioPanel button { min-height: 44px; padding: .5rem; border: 1px solid #b89142; border-radius: .6rem; background: #4a2a10; color: #ffedb9; font-weight: 800; font-size: 12px; cursor: pointer; overflow-wrap: anywhere; touch-action: manipulation; }
+        #memeAudioPanel button:hover { background: #69401b; }
+        #memeAudioPanel .royal-meme-heading, #memeAudioPanel .royal-meme-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
+        #memeAudioPanel h2 { font-size: 17px; font-weight: 900; color: #fde68a; margin: 0; }
+        #memeAudioStatus { font-size: 12px; }
+        @media (max-width: 767px), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+            .royal-meme-launch { min-height: 44px; padding-inline: .42rem; }
+            #memeAudioPanel { padding: .75rem; }
+        }
+
         /* Laptop Fullscreen & Widescreen Cockpit Optimizations */
         @media (min-width: 1024px) {
             body.laptop-cockpit-mode {
@@ -4881,6 +4910,7 @@
                     <span id="worldEventRoundsLeft" class="text-[9.5px] font-extrabold bg-black/40 border border-gold-400/50 text-gold-300 px-2 py-0.5 rounded-lg">
                         अगला इवेंट: राउंड 3
                     </span>
+                    <button id="memeAudioOpen" type="button" class="royal-meme-launch" data-open-meme-panel aria-haspopup="dialog" aria-controls="memeAudioPanel">😂 मीम / Meme</button>
                 </div>
             </div>
 
@@ -5001,6 +5031,7 @@
                     <span class="text-[10.5px] font-extrabold text-gold-300 flex items-center gap-1 shrink-0">
                         <i class="fa-solid fa-masks-theater text-amber-400"></i> लाइव डायलॉग:
                     </span>
+                    <button type="button" class="royal-meme-launch" data-open-meme-panel aria-haspopup="dialog" aria-controls="memeAudioPanel">😂 मीम ऑडियो</button>
                     <button id="autoTauntsToggle" type="button" onclick="toggleAutoTaunts()" aria-pressed="true"
                         class="px-2.5 py-1 rounded-lg bg-emerald-950 border border-emerald-400 text-emerald-200 text-[9px] font-black tracking-wide">
                         ⚡ AUTO ON
@@ -5032,21 +5063,6 @@
                         </button>
                     </div>
                 </div>
-                <details id="memeAudioPanel" class="mt-1 border-t border-gold-500/30 pt-1 text-amber-100">
-                    <summary class="cursor-pointer py-1 text-[11px] font-bold text-gold-300">🎧 मीम ऑडियो</summary>
-                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 py-1">
-                        <button type="button" data-royal-meme="0" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Aayein</button>
-                        <button type="button" data-royal-meme="1" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Are baap re</button>
-                        <button type="button" data-royal-meme="2" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Abhi maza aayega na bhidu</button>
-                        <button type="button" data-royal-meme="3" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Fahh / Faah</button>
-                        <button type="button" data-royal-meme="4" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Dhin tana Dhin</button>
-                        <button type="button" data-royal-meme="5" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Ye kya bak rahe ho</button>
-                    </div>
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <button id="memeAudioToggle" type="button" aria-pressed="true" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 px-2 py-1 text-[11px] font-bold text-gold-300">मीम ध्वनि: चालू</button>
-                        <span id="memeAudioStatus" role="status" class="text-[10px] text-amber-200"></span>
-                    </div>
-                </details>
             </div>
         </section>
 
@@ -5997,6 +6013,25 @@
     </div>
 
     <script type="module" src="./multiplayer/cinematic.js"></script>
+    <dialog id="memeAudioPanel" aria-labelledby="memeAudioTitle">
+        <div class="royal-meme-heading">
+            <h2 id="memeAudioTitle">😂 मीम ऑडियो / Meme Soundboard</h2>
+            <button id="memeAudioClose" type="button" autofocus aria-label="मीम पैनल बंद करें">बंद ✕</button>
+        </div>
+                    <div class="royal-meme-grid">
+                        <button type="button" data-royal-meme="0" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Aayein</button>
+                        <button type="button" data-royal-meme="1" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Are baap re</button>
+                        <button type="button" data-royal-meme="2" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Abhi maza aayega na bhidu</button>
+                        <button type="button" data-royal-meme="3" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Fahh / Faah</button>
+                        <button type="button" data-royal-meme="4" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Dhin tana Dhin</button>
+                        <button type="button" data-royal-meme="5" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Ye kya bak rahe ho</button>
+                    </div>
+        <div class="royal-meme-footer">
+            <button id="memeAudioToggle" type="button" aria-pressed="true">मीम ध्वनि: चालू</button>
+            <span id="memeAudioStatus" role="status"></span>
+        </div>
+    </dialog>
+
     <script type="module" src="./multiplayer/meme-audio.mjs"></script>
     <script>
         /* ==============================================================

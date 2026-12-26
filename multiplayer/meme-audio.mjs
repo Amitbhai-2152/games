@@ -62,12 +62,42 @@ export function createManualMemeSender({ isMultiplayer, isActive, send, play, no
   };
 }
 
+export function bindMemePanel({ panel, close, launchers, isCinematic = () => false }) {
+  function closePanel() {
+    if (!panel?.open) return;
+    if (typeof panel.close === 'function') panel.close();
+    else panel.removeAttribute('open');
+  }
+  for (const launcher of launchers) {
+    launcher.addEventListener('click', () => {
+      if (!panel || panel.open || isCinematic()) return;
+      if (typeof panel.showModal === 'function') panel.showModal();
+      else panel.setAttribute('open', '');
+    });
+  }
+  close?.addEventListener('click', closePanel);
+  panel?.addEventListener('click', event => {
+    if (event.target === panel) {
+      const bounds = panel.getBoundingClientRect();
+      if (event.clientX < bounds.left || event.clientX > bounds.right ||
+          event.clientY < bounds.top || event.clientY > bounds.bottom) closePanel();
+    }
+  });
+  return closePanel;
+}
+
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   let enabled = true;
   try { enabled = localStorage.getItem('royal-meme-audio') !== 'off'; } catch {}
   const player = createMemePlayer({
     allowed: () => enabled && !document.hidden && window.royalCanPlayMemeAudio?.() === true,
     makeAudio: file => new Audio(new URL('../assets/memes/' + file, import.meta.url).href)
+  });
+  const closePanel = bindMemePanel({
+    panel: document.getElementById('memeAudioPanel'),
+    close: document.getElementById('memeAudioClose'),
+    launchers: document.querySelectorAll('[data-open-meme-panel]'),
+    isCinematic: () => window.__royalCinematicActive === true
   });
   const button = document.getElementById('memeAudioToggle');
   const status = document.getElementById('memeAudioStatus');
@@ -100,7 +130,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     });
   }
   paint();
-  window.royalMemeAudio = player;
+  window.royalMemeAudio = { ...player, closePanel };
   window.addEventListener('pagehide', player.stop);
   document.addEventListener('visibilitychange', () => { if (document.hidden) player.stop(); });
 }
