@@ -1928,3 +1928,42 @@ test('timed-out local session read releases shared authentication gate and never
   late({data:{session:null}}); await flushControlledTasks();
   assert.equal(anonymous,0);
 });
+
+test('early network recovery initializes board shell before first render; later page load cannot overwrite tokens', () => {
+  let builds=0, hidden=0, saves=0;
+  const sandbox={
+    applyLaptopCockpitClass(){},populatePrintedCenterTables(){},populateLuckFortuneModalTables(){},renderSetupModalUI(){},
+    buildBoardDOM(){builds++;},URLSearchParams,location:{search:'?multiplayerRoom=room'},
+    document:{getElementById:()=>({classList:{add(){hidden++;}}})},window:{},
+    initializeGamePersistence(){saves++;}
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(originalGameHtml.slice(originalGameHtml.indexOf('        let initialBoardShellReady = false;'),originalGameHtml.indexOf('        function setSetupPlayerCount(')),sandbox);
+  sandbox.ensureInitialBoardShell();
+  sandbox.window.onload();
+  assert.equal(builds,1);assert.equal(hidden,1);assert.equal(saves,0);
+  assert.match(originalGameHtml,/window\.royalStartMultiplayerBoard = function \(state\) \{\s*ensureInitialBoardShell\(\)/);
+});
+
+test('foreground watchdog coalesces heartbeats and reads even when realtime reports healthy', async () => {
+  let reads=0, beats=0, finish;
+  const sandbox={
+    disposed:false,document:{hidden:false},heartbeatPending:false,currentView:{phase:'PRE_ROLL'},
+    unsubscribe:()=>{},initializationPromise:null,roomId:'room',
+    heartbeat:()=>{beats++;return new Promise(resolve=>{finish=resolve;});},
+    withTimeout:promise=>promise,recover:async()=>{reads++;},
+    requireRecovery(){},scheduleRecoveryFallback(){},initializeMatch:async()=>{}
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(boardClientSource.slice(boardClientSource.indexOf('  function heartbeatAndRecover('),boardClientSource.indexOf('  const initializeMatch =')),sandbox);
+  sandbox.heartbeatAndRecover();sandbox.heartbeatAndRecover();
+  assert.equal(beats,1);assert.equal(reads,1);
+  finish();await flushControlledTasks();
+  sandbox.document.hidden=true;sandbox.heartbeatAndRecover();
+  assert.equal(beats,1);
+  sandbox.document.hidden=false;sandbox.heartbeatAndRecover();
+  assert.equal(beats,2);assert.equal(reads,2);
+  finish();await flushControlledTasks();
+  sandbox.currentView.phase='GAME_OVER';sandbox.heartbeatAndRecover();
+  assert.equal(beats,2);
+});
