@@ -337,6 +337,8 @@ if (roomId) {
     busy = true;
     const expectedRevision = revision;
     if (actionType === 'ROLL_DICE') {
+      // A new legal roll must not inherit a preceding presentation.
+      cancelCosmeticRoll();
       rollingStartedAt = Date.now();
       visualActivity = 'rolling';
       confirmedRollPresenter.begin();
@@ -529,17 +531,22 @@ if (roomId) {
   async function animateConfirmedRoll(plan, nextView, generation) {
     if (generation !== visualGeneration) return;
     const diceSequence = plan.diceSequence?.length ? plan.diceSequence : [{
-      id: nextView.rollAuditLog[0]?.id,
+      type: 'roll', id: nextView.rollAuditLog[0]?.id,
       d1: plan.dice[0], d2: plan.dice[1]
     }];
     for (let index = 0; index < diceSequence.length; index += 1) {
       const roll = diceSequence[index];
       if (generation !== visualGeneration) return;
-      await confirmedRollPresenter.confirm(roll, nextView.revision);
+      const presented = await confirmedRollPresenter.confirm(roll, nextView.revision);
       if (generation !== visualGeneration) return;
+      if (!presented) {
+        // Never leave cosmetic state latched if a confirmation cannot be presented.
+        confirmedRollPresenter.settle(nextView.lastDice, nextView.revision);
+        break;
+      }
     }
     visualActivity = '';
-    if (plan.animateMovement) {
+    if (plan.animateMovement && currentView.revision === nextView.revision) {
       visualBusy = true;
       visualActivity = 'moving';
       renderStatus();
@@ -558,7 +565,8 @@ if (roomId) {
 
   function cancelCosmeticRoll() {
     if (!rollingStartedAt && visualActivity !== 'rolling') return;
-    confirmedRollPresenter.cancel();
+    if (!rollingStartedAt && currentView) confirmedRollPresenter.settle(currentView.lastDice, currentView.revision);
+    else confirmedRollPresenter.cancel();
     visualGeneration += 1;
     rollingStartedAt = 0;
     if (visualActivity === 'rolling') {
@@ -590,6 +598,9 @@ if (roomId) {
     auctionReveal.update(mapped.auction);
 
     if (transition) {
+      // Preserve the local tumble awaiting its first confirmation, but cancel
+      // an older confirmed presentation when a newer roll supersedes it.
+      if (visualActivity === 'rolling' && !rollingStartedAt) confirmedRollPresenter.cancel();
       rollingStartedAt = 0;
       visualGeneration += 1;
       visualBusy = true;
@@ -610,8 +621,9 @@ if (roomId) {
       visualBusy = false;
       visualActivity = '';
       confirmedRollPresenter.settle(mapped.lastDice, mapped.revision);
-    } else {
-      void window.royalFinishMultiplayerRoll(mapped.lastDice, mapped.revision, null, { silent: true });
+    } else if (visualActivity !== 'rolling') {
+      // An unrelated revision must not interrupt the confirmed tumble/landing.
+      confirmedRollPresenter.settle(mapped.lastDice, mapped.revision);
     }
 
     updateControls(mapped);

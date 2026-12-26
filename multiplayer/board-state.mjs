@@ -302,7 +302,7 @@ export function confirmedRollTransition(previous, next) {
       Number.isInteger(entry.d1) && entry.d1 >= 1 && entry.d1 <= 6 &&
       Number.isInteger(entry.d2) && entry.d2 >= 1 && entry.d2 <= 6)
     .sort((left, right) => left.id - right.id)
-    .map(entry => ({ id: entry.id, playerId: entry.playerId, d1: entry.d1, d2: entry.d2 }));
+    .map(entry => ({ type: 'roll', id: entry.id, playerId: entry.playerId, d1: entry.d1, d2: entry.d2 }));
   const distance = before ? (after.position - before.position + 40) % 40 : -1;
   const steps = dice[0] + dice[1];
   return {

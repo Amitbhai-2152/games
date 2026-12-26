@@ -693,7 +693,7 @@ test('confirmed roll animation uses only the next authoritative revision and ski
   }), 'host-id');
 
   assert.deepEqual(confirmedRollTransition(previous, next), {
-    playerIndex: 0, from: 3, to: 9, dice: [2, 4], diceSequence: [{ id: 5, playerId: 'host-id', d1: 2, d2: 4 }], steps: 6, rollsObserved: 1, animateMovement: true
+    playerIndex: 0, from: 3, to: 9, dice: [2, 4], diceSequence: [{ type: 'roll', id: 5, playerId: 'host-id', d1: 2, d2: 4 }], steps: 6, rollsObserved: 1, animateMovement: true
   });
   assert.equal(confirmedRollTransition(previous, { ...next, revision: 10 }).animateMovement, false,
     'a skipped revision suppresses token movement while still showing server dice');
@@ -725,8 +725,8 @@ test('confirmed dice identify the actual roller and suppress movement when one r
   const transition = confirmedRollTransition(previous, next);
   assert.equal(transition.playerIndex, 1, 'the last authoritative roll animates the actual guest roller');
   assert.deepEqual(transition.diceSequence, [
-    { id: 21, playerId: 'host-id', d1: 2, d2: 2 },
-    { id: 22, playerId: 'guest-id', d1: 3, d2: 5 }
+    { type: 'roll', id: 21, playerId: 'host-id', d1: 2, d2: 2 },
+    { type: 'roll', id: 22, playerId: 'guest-id', d1: 3, d2: 5 }
   ], 'all retained dice records in the revision animate in chronological order with stable IDs');
   assert.equal(transition.rollsObserved, 2);
   assert.equal(transition.animateMovement, false, 'intermediate positions are unavailable for a multi-roll revision');
@@ -1694,4 +1694,66 @@ test('preloaded audio can be reused; obsolete play rejection cannot cancel a new
   const source=readFileSync(new URL('../multiplayer/meme-audio.mjs',import.meta.url),'utf8');
   assert.match(source,/audio.preload = 'auto'/);
   assert.doesNotMatch(source,/!document.hidden/);
+});
+
+test('real board revision wiring presents repeated human/AI rolls, same faces, and unrelated revisions without latching', async () => {
+  const clock = createControlledTimers();
+  const calls = [];
+  const presenter = createConfirmedRollPresenter({
+    begin: () => calls.push(['begin', clock.now()]),
+    finish: (dice, revision, id) => {
+      calls.push(['land', id, ...dice]);
+      return new Promise(resolve => clock.schedule(resolve, 200));
+    },
+    stop: () => calls.push(['stop']),
+    apply: dice => calls.push(['snapshot', ...dice]),
+    now: clock.now, schedule: clock.schedule, cancelSchedule: clock.cancel
+  });
+  const sandbox = {
+    confirmedRollPresenter: presenter, confirmedRollTransition, mapPlayerView,
+    collectPresentationEvents, collectPresentationSnapshot, acceptPresentationEvent: createPresentationEventGate(),
+    userId: 'host-id', revision: -1, currentView: null, stickyError: '',
+    rollingStartedAt: 0, visualGeneration: 0, visualActivity: '', visualBusy: false,
+    historyController: { observeRevision() {} }, auctionReveal: { update() {} },
+    updateControls() {}, renderStatus() {}, requestAiAdvance() {},
+    window: { royalStartMultiplayerBoard() {}, royalAnimateMultiplayerMovement: async () => {} },
+    console
+  };
+  vm.createContext(sandbox);
+  const animate = boardClientSource.slice(boardClientSource.indexOf('  async function animateConfirmedRoll('), boardClientSource.indexOf('  function requestAiAdvance('));
+  const apply = boardClientSource.slice(boardClientSource.indexOf('  function applyView('), boardClientSource.indexOf('  function recover('));
+  vm.runInContext(animate + apply, sandbox);
+  const records = [];
+  let rev = 1;
+  const applyRow = (dice, phase = 'POST_ROLL') => {
+    const state = view({ revision: rev++, phase, lastDice: dice, rollAuditLog: records.slice() });
+    sandbox.applyView({ revision: state.revision, view_state: state });
+  };
+  applyRow([1, 1], 'PRE_ROLL');
+  calls.length = 0;
+  for (let i = 1; i <= 6; i++) {
+    const dice = i === 4 ? [6, 1] : [2, 3]; // identical numbers must still roll again
+    if (i % 2) {
+      sandbox.rollingStartedAt = clock.now() + 1;
+      sandbox.visualActivity = 'rolling';
+      presenter.begin();
+    }
+    records.unshift({ id: i, playerId: i % 2 ? 'host-id' : 'guest-id', d1: dice[0], d2: dice[1] });
+    applyRow(dice);
+    clock.advance(100);
+    applyRow(dice, 'PRE_ROLL'); // e.g. early end turn must not silently stop the tumble
+    await flushControlledTasks();
+    assert.equal(calls.filter(c => c[0] === 'snapshot').length, i - 1);
+    clock.advance(350);
+    await flushControlledTasks();
+    assert.deepEqual(calls.filter(c => c[0] === 'land').at(-1), ['land', i, ...dice]);
+    clock.advance(200);
+    await new Promise(setImmediate);
+    assert.equal(sandbox.visualBusy, false);
+    assert.equal(sandbox.visualActivity, '');
+    applyRow(dice, 'PRE_ROLL'); // no fresh dice, no new tumble
+  }
+  assert.equal(calls.filter(c => c[0] === 'begin').length, 6);
+  assert.equal(calls.filter(c => c[0] === 'land').length, 6);
+  assert.equal(calls.filter(c => c[0] === 'snapshot').length, 6);
 });
