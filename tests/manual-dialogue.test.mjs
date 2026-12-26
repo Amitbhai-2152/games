@@ -115,7 +115,7 @@ test('all six meme events travel the same authenticated room-scoped path and ded
 
 test('additive migration extends the original RPC and constraint without relaxing security or mutating game state', () => {
   const sql = readFileSync(new URL('../multiplayer/013_manual_meme_audio.sql', import.meta.url),'utf8');
-  const copy = readFileSync(new URL('../supabase/migrations/20261225001300_royal_manual_meme_audio.sql', import.meta.url),'utf8');
+  const copy = readFileSync(new URL('../supabase/migrations/20261226063035_royal_manual_meme_audio.sql', import.meta.url),'utf8');
   assert.equal(copy,sql);
   assert.match(sql,/check \(dialogue_id between 0 and 11\)/);
   const originalFunction = migration.slice(migration.indexOf('create or replace function public.royal_send_manual_dialogue('),migration.indexOf('\ndo $$'));
