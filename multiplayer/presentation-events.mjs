@@ -15,6 +15,17 @@ function publicLedgerCategory(description) {
   return null;
 }
 
+/** Legacy snapshots do not contain an action ID. Never key a retained result by the current round. */
+export function auctionWorkflowKey(auction) {
+  if (!auction) return '';
+  if (typeof auction.workflowId === 'string' && auction.workflowId) return auction.workflowId;
+  return `auction:legacy:${JSON.stringify([
+    auction.spaceId, auction.initiatorId ?? null, auction.minimumBid ?? null,
+    auction.stage === 'REVEAL' ? (auction.results || []).map(row => [row.playerId, row.bid]) : [],
+    auction.winnerId ?? null, auction.winningBid ?? null
+  ])}`;
+}
+
 /** Collect only newly confirmed, public presentation facts from consecutive views. */
 export function collectPresentationEvents(previous, next) {
   if (!previous || !next || !Number.isSafeInteger(previous.revision) ||
@@ -53,17 +64,17 @@ export function collectPresentationEvents(previous, next) {
   const oldAuction = previous.auction;
   const nextAuction = next.auction;
   if (nextAuction?.stage === 'BIDDING' &&
-      (oldAuction?.stage !== 'BIDDING' || oldAuction?.spaceId !== nextAuction.spaceId)) {
+      (oldAuction?.stage !== 'BIDDING' || auctionWorkflowKey(oldAuction) !== auctionWorkflowKey(nextAuction))) {
     events.push({
-      type: 'auction-start', id: `auction:${next.round}:${nextAuction.spaceId}:${nextAuction.initiatorId || ''}`,
+      type: 'auction-start', id: auctionWorkflowKey(nextAuction),
       spaceId: Number.isInteger(nextAuction.spaceId) && nextAuction.spaceId >= 0 && nextAuction.spaceId < 40
         ? nextAuction.spaceId : null
     });
   }
-  if (nextAuction?.stage === 'REVEAL' && oldAuction?.stage !== 'REVEAL') {
+  if (nextAuction?.stage === 'REVEAL' && (oldAuction?.stage !== 'REVEAL' || auctionWorkflowKey(oldAuction) !== auctionWorkflowKey(nextAuction))) {
     const winnerIndex = Number.isInteger(nextAuction.winnerId) ? nextAuction.winnerId : null;
     events.push({
-      type: 'auction-result', id: `auction:${next.round}:${nextAuction.spaceId}:${nextAuction.initiatorId || ''}`,
+      type: 'auction-result', id: auctionWorkflowKey(nextAuction),
       spaceId: Number.isInteger(nextAuction.spaceId) && nextAuction.spaceId >= 0 && nextAuction.spaceId < 40
         ? nextAuction.spaceId : null,
       winnerIndex, winningBid: winnerIndex === null || !Number.isSafeInteger(nextAuction.winningBid) || nextAuction.winningBid < 0
@@ -143,12 +154,12 @@ export function collectPresentationSnapshot(view) {
       ? auction.spaceId : null;
     if (auction.stage === 'BIDDING') {
       events.push({
-        type: 'auction-start', id: `auction:${view.round}:${auction.spaceId}:${auction.initiatorId || ''}`, spaceId
+        type: 'auction-start', id: auctionWorkflowKey(auction), spaceId
       });
     } else {
       const winnerIndex = Number.isInteger(auction.winnerId) ? auction.winnerId : null;
       events.push({
-        type: 'auction-result', id: `auction:${view.round}:${auction.spaceId}:${auction.initiatorId || ''}`,
+        type: 'auction-result', id: auctionWorkflowKey(auction),
         spaceId, winnerIndex,
         winningBid: winnerIndex === null || !Number.isSafeInteger(auction.winningBid) || auction.winningBid < 0
           ? 0 : auction.winningBid
@@ -207,6 +218,57 @@ export function createMultiplayerBroadcastHistory(limit = 100) {
     snapshot() {
       return entries.map(entry => ({ ...entry }));
     }
+  };
+}
+
+/** Match-scoped bounded dismissal memory that can survive a page refresh. */
+export function createWorkflowDismissalTracker(storage, storageKey, limit = 100) {
+  const capacity = Number.isSafeInteger(limit) && limit > 0 ? limit : 100;
+  let dismissed = [];
+  try {
+    const saved = JSON.parse(storage?.getItem(storageKey) || '[]');
+    if (Array.isArray(saved)) dismissed = saved.filter(key => typeof key === 'string').slice(-capacity);
+  } catch { dismissed = []; }
+  const keys = new Set(dismissed);
+  return {
+    has(workflowId) { return keys.has(String(workflowId ?? '')); },
+    dismiss(workflowId) {
+      const key = String(workflowId ?? '');
+      if (!key || keys.has(key)) return false;
+      keys.add(key);
+      while (keys.size > capacity) keys.delete(keys.values().next().value);
+      try { storage?.setItem(storageKey, JSON.stringify([...keys])); } catch { /* In-memory deduplication still applies. */ }
+      return true;
+    }
+  };
+}
+
+/** Own the result timer separately from live bidding. Persist display immediately so refresh cannot replay it. */
+export function createAuctionRevealController({ dismissals, show, hide, schedule = setTimeout, cancelSchedule = clearTimeout }) {
+  let activeKey = '';
+  let timer = null;
+  const cancel = () => {
+    if (timer !== null) cancelSchedule(timer);
+    timer = null;
+    activeKey = '';
+  };
+  return {
+    update(auction) {
+      if (auction?.stage !== 'REVEAL') { cancel(); return; }
+      const key = auctionWorkflowKey(auction);
+      if (key === activeKey) return;
+      cancel();
+      if (dismissals.has(key)) { hide(); return; }
+      show();
+      dismissals.dismiss(key);
+      activeKey = key;
+      timer = schedule(() => {
+        if (activeKey !== key) return;
+        hide();
+        cancel();
+      }, 4200);
+    },
+    dispose: cancel
   };
 }
 

@@ -1,6 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { isFreshManualDialogueEvent } from './manual-dialogue.mjs';
-const client = createClient('https://rbpplsyftqzojpvloezz.supabase.co','sb_publishable__Jbh2PPbxQCh5756gJsmRg_gXtUlbmM');
+const client = createClient('https://rbpplsyftqzojpvloezz.supabase.co','sb_publishable__Jbh2PPbxQCh5756gJsmRg_gXtUlbmM',{
+ auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}
+});
 let authPending;
 let turnstileScript;
 let captchaWidget;
@@ -33,10 +35,11 @@ function captchaToken(){
   }catch(error){reject(error);}
  }));
 }
-async function authenticate(){
+async function authenticate(allowAnonymous=true){
  if(!authPending) authPending=(async()=>{
  const {data,error}=await client.auth.getSession(); if(error) throw error;
  if(data.session) return data.session.user;
+ if(!allowAnonymous) throw new Error('This match belongs to another authenticated session. Restore that browser session to reconnect.');
  const token=await captchaToken();
  const result=await client.auth.signInAnonymously({options:token?{captchaToken:token}:{}});
  if(result.error) throw result.error;
@@ -44,25 +47,31 @@ async function authenticate(){
  })().finally(()=>{authPending=null});
  return authPending;
 }
-export async function getCurrentUserId(){
- const user=await authenticate();
+export async function getCurrentUserId(options={}){
+ const user=await authenticate(options.allowAnonymous!==false);
  if(!user?.id)throw new Error('Authentication required');
  return user.id;
 }
-async function rpc(name,args){await authenticate();const {data,error}=await client.rpc(name,args);if(error)throw error;return data;}
-async function invokeAction(body){await authenticate();const {data,error}=await client.functions.invoke('royal-action',{body});if(error)throw error;return data;}
+async function rpc(name,args,allowAnonymous=true){await authenticate(allowAnonymous);const {data,error}=await client.rpc(name,args);if(error)throw error;return data;}
+async function invokeAction(body,allowAnonymous=true){await authenticate(allowAnonymous);const {data,error}=await client.functions.invoke('royal-action',{body});if(error)throw error;return data;}
 export async function createRoom(name){
  const result=await invokeAction({operation:'room-create',displayName:name});
  if(typeof result?.roomId!=='string')throw new Error('Room creation response is invalid');
  return result.roomId;
 }
 export async function joinRoom(code,name){
+ // RLS exposes only rooms in which this authenticated identity already has a seat.
+ // Reopening an existing invitation must not overwrite the host's name or create a second identity.
+ await authenticate();
+ const existing=await client.from('royal_rooms').select('id').eq('code',code).maybeSingle();
+ if(existing.error)throw existing.error;
+ if(existing.data?.id){await heartbeat(existing.data.id);return existing.data.id;}
  const result=await invokeAction({operation:'room-join',inviteCode:code,displayName:name});
  if(typeof result?.roomId!=='string')throw new Error('Room join response is invalid');
  return result.roomId;
 }
 export async function readRoom(id){
- await authenticate();
+ await authenticate(false);
  const room=await client.from('royal_rooms').select('id,code,host_id,status,config,revision').eq('id',id).single();
  if(room.error)throw room.error;
  const members=await client.from('royal_members').select('user_id,display_name,joined_at,ready,seat,connected,last_seen_at').eq('room_id',id).order('joined_at');
@@ -72,18 +81,19 @@ export async function readRoom(id){
 }
 
 export async function heartbeat(roomId){
- return rpc('royal_heartbeat',{p_room_id:roomId});
+ await authenticate(false);
+ const {data,error}=await client.rpc('royal_heartbeat',{p_room_id:roomId});if(error)throw error;return data;
 }
 
 export async function startMatch(roomId){
- await authenticate();
+ await authenticate(false);
  const {data,error}=await client.functions.invoke('royal-action',{body:{operation:'start',roomId}});
  if(error)throw error;
  return data;
 }
 
 export async function readPlayerView(roomId){
- await authenticate();
+ await authenticate(false);
  const {data:session,error:sessionError}=await client.auth.getSession();
  if(sessionError)throw sessionError;
  const userId=session.session?.user?.id;
@@ -102,11 +112,11 @@ export async function readMatchHistoryPage(roomId,cursor=null,pageSize=50){
  return await rpc('royal_read_match_history',{
   p_room_id:roomId,p_before_revision:cursor?.appliedRevision??null,
   p_before_event_index:cursor?.eventIndex??null,p_page_size:pageSize
- });
+ },false);
 }
 
 export async function submitMatchAction(roomId,action){
- await authenticate();
+ await authenticate(false);
  const {data,error}=await client.functions.invoke('royal-action',{
   body:{
    operation:'action',roomId,
@@ -124,14 +134,14 @@ export async function submitMatchAction(roomId,action){
 export async function sendManualDialogue(roomId,dialogueId,eventId=crypto.randomUUID()){
  if(typeof roomId!=='string'||!roomId||!Number.isInteger(dialogueId)||dialogueId<0||dialogueId>5||
   typeof eventId!=='string'||!/^[0-9a-f-]{36}$/i.test(eventId))throw new Error('Invalid manual dialogue');
- const result=await invokeAction({operation:'manual-dialogue',roomId,dialogueId,eventId});
+ const result=await invokeAction({operation:'manual-dialogue',roomId,dialogueId,eventId},false);
  if(!result?.event||result.event.room_id!==roomId||result.event.event_id!==eventId)throw new Error('Manual dialogue response is invalid');
  return result.event;
 }
 
 export async function advanceAiTurn(roomId,expectedRevision){
  if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new Error('Invalid AI turn revision');
- await authenticate();
+ await authenticate(false);
  const {data,error}=await client.functions.invoke('royal-action',{
   body:{operation:'ai-turn',roomId,actionId:crypto.randomUUID(),expectedRevision}
  });
@@ -140,27 +150,27 @@ export async function advanceAiTurn(roomId,expectedRevision){
 }
 
 export async function setReady(roomId,ready){
- return rpc('royal_set_ready',{p_room_id:roomId,p_ready:ready});
+ return rpc('royal_set_ready',{p_room_id:roomId,p_ready:ready},false);
 }
 
 export async function setRoomConfig(roomId,config){
- return rpc('royal_set_config',{p_room_id:roomId,p_config:config});
+ return rpc('royal_set_config',{p_room_id:roomId,p_config:config},false);
 }
 
 export async function leaveRoom(roomId){
- return rpc('royal_leave_room',{p_room_id:roomId});
+ return rpc('royal_leave_room',{p_room_id:roomId},false);
 }
 
 export function subscribeToRoom(roomId,onChange){
  const channel=client.channel(`royal-room:${roomId}`)
   .on('postgres_changes',{event:'*',schema:'public',table:'royal_rooms',filter:`id=eq.${roomId}`},onChange)
   .on('postgres_changes',{event:'*',schema:'public',table:'royal_members',filter:`room_id=eq.${roomId}`},onChange);
- channel.subscribe();
+ channel.subscribe(status=>{if(status==='SUBSCRIBED')onChange();});
  return ()=>client.removeChannel(channel);
 }
 
 export async function subscribeToPlayerView(roomId,onChange,onStatus=()=>{},onDialogue=()=>{}){
- await authenticate();
+ await authenticate(false);
  const {data,error}=await client.auth.getSession();
  if(error)throw error;
  const userId=data.session?.user?.id;

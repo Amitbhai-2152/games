@@ -4484,6 +4484,133 @@
             #mobileQuickNav button { min-height: 40px; }
         }
 
+        /* Phase S3: the multiplayer phone shell keeps the board and next action in view. */
+        #royalMobileStatus, #mobileActionDock, #mobileDrawerScrim,
+        #mobileQuickNav [data-mobile-view] { display: none; }
+        @media (max-width: 767px) {
+            body.royal-multiplayer-active #mobileQuickNav [data-mobile-view] { display: flex; }
+            body.royal-multiplayer-active #mobileQuickNav [data-solo-nav] { display: none; }
+        }
+        @media (max-width: 767px) {
+            body.royal-multiplayer-active { padding-bottom: calc(8.25rem + env(safe-area-inset-bottom)) !important; }
+            body.royal-multiplayer-active > header > div > div:first-child { display: none; }
+            body.royal-multiplayer-active > header > div > div:last-child {
+                width: auto; flex: 1 1 auto; justify-content: flex-end; flex-wrap: nowrap;
+            }
+            body.royal-multiplayer-active > header > div > div:last-child > :not(#toolbarMore):not(#fullscreenBtn):not(#toggle3DBtn) { display: none !important; }
+            body.royal-multiplayer-active > header > div > div:last-child > #toolbarMore {
+                display: block; flex: 0 0 auto; width: auto;
+            }
+            body.royal-multiplayer-active #toolbarMore > summary {
+                width: auto; min-width: 48px; padding-inline: .8rem;
+            }
+            body.royal-multiplayer-active #toolbarMore[open]::details-content {
+                position: fixed; top: calc(3.1rem + env(safe-area-inset-top)); right: .4rem;
+                z-index: 70; width: min(94vw, 340px); max-height: 72dvh; overflow-y: auto;
+                height: auto; border-radius: .8rem; box-shadow: 0 14px 40px #000b;
+            }
+            body.royal-multiplayer-active #royalMobileStatus {
+                display: flex; position: sticky; top: calc(3rem + env(safe-area-inset-top)); z-index: 29;
+                min-height: 38px; align-items: center; justify-content: space-between; gap: .4rem;
+                padding: .25rem .55rem; border-bottom: 1px solid rgba(234,179,8,.45);
+                background: rgba(20,9,4,.96); color: #fef3c7; font-size: .7rem;
+            }
+            #royalMobileStatus > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            #royalMobileStatus #mobileCurrentTurn { flex: 1 1 auto; text-align: center; font-weight: 800; color: #fcd34d; }
+            #royalMobileStatus #mobileOwnCash { flex: 0 0 auto; font-weight: 900; color: #6ee7b7; }
+            body.royal-multiplayer-active #mobileActionDock {
+                display: block; position: fixed; z-index: 48; left: 0; right: 0;
+                bottom: calc(3.7rem + env(safe-area-inset-bottom)); padding: .25rem .5rem;
+                border-top: 1px solid rgba(234,179,8,.38); background: rgba(20,9,4,.97);
+                box-shadow: 0 -5px 20px #0008;
+            }
+            body.royal-multiplayer-active #mobileActionDock #centerActionButtons {
+                display: flex; flex-wrap: nowrap; width: 100%; gap: .35rem;
+            }
+            body.royal-multiplayer-active #mobileActionDock #centerActionButtons button {
+                flex: 1 1 0; width: 100%; min-height: 48px; margin: 0;
+                font-size: clamp(.76rem, 3.3vw, .95rem); line-height: 1.15;
+            }
+            body.royal-multiplayer-active #mobileActionDock #centerActionButtons button.hidden { display: none !important; }
+            body.royal-multiplayer-active #mobileContextActions:not(:empty) {
+                display: flex; flex-wrap: nowrap; gap: .35rem; width: 100%; padding-top: .2rem;
+            }
+            body.royal-multiplayer-active #mobileContextActions button {
+                flex: 1 1 0; width: 100%; min-height: 46px; font-size: .8rem; line-height: 1.15;
+            }
+            body.royal-multiplayer-active #mobileQuickNav {
+                display: flex; z-index: 49; min-height: calc(3.7rem + env(safe-area-inset-bottom));
+                padding: .2rem .2rem calc(.2rem + env(safe-area-inset-bottom)); gap: .08rem;
+            }
+            body.royal-multiplayer-active #mobileQuickNav button {
+                min-width: 0; min-height: 44px; flex: 1 1 0; padding: .25rem .05rem;
+                color: #fde68a; border-radius: .5rem; touch-action: manipulation;
+            }
+            body.royal-multiplayer-active #mobileQuickNav button[aria-current="page"] {
+                color: #fff; background: rgba(180,83,9,.48); outline: 1px solid rgba(252,211,77,.55);
+            }
+            body.royal-multiplayer-active #mobileQuickNav button i { font-size: .9rem; }
+            body.royal-multiplayer-active #mobileQuickNav button span {
+                display: block; max-width: 100%; font-size: clamp(.48rem, 2vw, .61rem);
+                line-height: 1.1; text-align: center; white-space: nowrap;
+            }
+            body.royal-multiplayer-active #mobileDrawerScrim {
+                display: none; position: fixed; z-index: 40; inset: 0;
+                background: rgba(0,0,0,.64); touch-action: manipulation;
+            }
+            body.royal-multiplayer-active.mobile-drawer-open #mobileDrawerScrim { display: block; }
+            body.royal-multiplayer-active #leftPanelSection,
+            body.royal-multiplayer-active #rightPanelSection { display: none; }
+            body.royal-multiplayer-active.mobile-drawer-left #leftPanelSection,
+            body.royal-multiplayer-active.mobile-drawer-right #rightPanelSection {
+                display: flex; position: fixed; z-index: 45; top: calc(5.65rem + env(safe-area-inset-top));
+                bottom: calc(7.4rem + env(safe-area-inset-bottom)); left: .35rem; right: .35rem;
+                width: auto; max-height: none; overflow-y: auto; overscroll-behavior: contain;
+                padding: .45rem; border: 1px solid rgba(234,179,8,.65); border-radius: 1rem;
+                background: rgba(24,12,6,.99); box-shadow: 0 18px 48px #000c;
+            }
+            body.royal-multiplayer-active #centerBoardSection { grid-column: 1; gap: .35rem; }
+            body.royal-multiplayer-active #centerPrintedTables { display: none; }
+            body.royal-multiplayer-active #worldEventBanner { margin: 0; padding: .3rem .45rem; font-size: .65rem; }
+            body.royal-multiplayer-active #centerEventToast { min-height: 0; padding-block: .2rem; }
+            body.royal-multiplayer-active #centerBoardSection .board-perspective-stage { padding: 0; }
+            body.royal-multiplayer-active .physical-board-wrapper {
+                width: min(100%, calc(100vw - 12px)); max-width: none; padding: 3px; border-radius: 10px;
+            }
+            body.royal-multiplayer-active #activeTurnBanner { margin: .2rem 0; }
+            body.royal-multiplayer-active #diceResultText { min-height: 0; margin: 0; }
+            body.royal-multiplayer-active #mobileQuickNav button,
+            body.royal-multiplayer-active #mobileActionDock button,
+            body.royal-multiplayer-active .power-card-item button { touch-action: manipulation; }
+            body.royal-multiplayer-active div[id$="Modal"] button { min-height: 44px; touch-action: manipulation; }
+            body.royal-multiplayer-active div[id$="Modal"] input,
+            body.royal-multiplayer-active div[id$="Modal"] select { min-height: 44px; font-size: 16px; }
+        }
+        @media (max-width: 380px) {
+            body.royal-multiplayer-active #royalMobileStatus { font-size: .63rem; }
+            body.royal-multiplayer-active #mobileCurrentTurn { max-width: 45vw; }
+            body.royal-multiplayer-active #mobileActionDock #centerActionButtons button { min-height: 46px; padding-inline: .35rem; }
+            body.royal-multiplayer-active.mobile-drawer-left #leftPanelSection,
+            body.royal-multiplayer-active.mobile-drawer-right #rightPanelSection {
+                top: calc(5.35rem + env(safe-area-inset-top)); bottom: calc(7.1rem + env(safe-area-inset-bottom));
+            }
+        }
+        @media (max-width: 767px) and (orientation: landscape) {
+            body.royal-multiplayer-active #royalMobileStatus { min-height: 32px; }
+            body.royal-multiplayer-active #mobileActionDock { bottom: calc(3rem + env(safe-area-inset-bottom)); }
+            body.royal-multiplayer-active #mobileQuickNav { min-height: calc(3rem + env(safe-area-inset-bottom)); }
+            body.royal-multiplayer-active.mobile-drawer-left #leftPanelSection,
+            body.royal-multiplayer-active.mobile-drawer-right #rightPanelSection {
+                top: calc(5rem + env(safe-area-inset-top)); bottom: calc(6rem + env(safe-area-inset-bottom));
+            }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            body.royal-multiplayer-active #mobileActionDock *,
+            body.royal-multiplayer-active #mobileQuickNav *,
+            body.royal-multiplayer-active #leftPanelSection *,
+            body.royal-multiplayer-active #rightPanelSection * { scroll-behavior: auto !important; animation-duration: .01ms !important; }
+        }
+
 </style>
 </head>
 <body class="min-h-screen flex flex-col justify-between pb-16 lg:pb-0">
@@ -4591,6 +4718,12 @@
             </div>
         </div>
     </header>
+
+    <div id="royalMobileStatus" aria-label="मैच की स्थिति">
+        <span id="mobileRoundStatus">राउंड 1</span>
+        <span id="mobileCurrentTurn">खिलाड़ी की बारी</span>
+        <span id="mobileOwnCash">आप ₹0</span>
+    </div>
 
     <script>
         (() => {
@@ -4731,7 +4864,7 @@
                         <div class="board-center z-10">
                             
                             <!-- शीर्ष भाग: छपी हुई भाग्य एवं सौभाग्य तालिकाएं (2 से 12) -->
-                            <div class="grid grid-cols-2 gap-1.5 w-full relative z-10 shrink-0">
+                            <div id="centerPrintedTables" class="grid grid-cols-2 gap-1.5 w-full relative z-10 shrink-0">
                                 <!-- भाग्य (LUCK 2-12) -->
                                 <div onclick="openLuckFortuneModal()" class="bg-wood-950/90 hover:bg-wood-950 border border-amber-500/60 rounded-lg p-1 sm:p-1.5 cursor-pointer transition shadow">
                                     <div class="flex items-center justify-between border-b border-amber-500/40 pb-0.5 mb-0.5">
@@ -4896,7 +5029,7 @@
             </div>
 
             <!-- त्वरित पारदर्शिता एवं व्यापार केंद्र -->
-            <div class="grid grid-cols-3 gap-2">
+            <div id="mobileAdditionalControls" class="grid grid-cols-3 gap-2">
                 <button onclick="openTradeModal()" class="p-2.5 rounded-xl bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-400/50 text-emerald-200 flex flex-col items-center justify-center gap-1 shadow transition">
                     <i class="fa-solid fa-handshake text-emerald-400 text-sm"></i>
                     <span class="text-[10px] font-extrabold">आपसी व्यापार</span>
@@ -4926,27 +5059,50 @@
         </section>
     </main>
 
-    <!-- मोबाइल बॉटम नेविगेशन बार (Mobile Quick Navigation Bar) -->
-    <nav id="mobileQuickNav" class="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-wood-950/95 backdrop-blur-md border-t-2 border-gold-600/60 px-2 py-1.5 flex items-center justify-around shadow-2xl">
-        <button onclick="scrollToSection('centerBoardSection')" class="flex flex-col items-center text-[10px] font-bold text-gold-300 py-1 px-2">
+    <div id="mobileDrawerScrim" aria-hidden="true" onclick="royalMobileNavigate('close')"></div>
+    <div id="mobileActionDock" aria-label="मुख्य खेल कार्रवाई">
+        <div id="mobileContextActions" aria-label="संपत्ति का निर्णय"></div>
+    </div>
+    <!-- मोबाइल नेविगेशन: बोर्ड और खेल के सहायक पैनल -->
+    <nav id="mobileQuickNav" class="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-wood-950/95 backdrop-blur-md border-t-2 border-gold-600/60 px-2 py-1.5 flex items-center justify-around shadow-2xl" aria-label="खेल नेविगेशन">
+        <button data-solo-nav onclick="scrollToSection('centerBoardSection')" class="flex flex-col items-center text-[10px] font-bold text-gold-300 py-1 px-2">
+            <i class="fa-solid fa-chess-board text-sm mb-0.5"></i><span>बोर्ड</span>
+        </button>
+        <button data-solo-nav onclick="scrollToSection('leftPanelSection')" class="flex flex-col items-center text-[10px] font-bold text-amber-200 py-1 px-2">
+            <i class="fa-solid fa-users text-sm mb-0.5"></i><span>खिलाड़ी (8)</span>
+        </button>
+        <button data-solo-nav onclick="openDeedModal(gameState.selectedSpaceId)" class="flex flex-col items-center text-[10px] font-bold text-amber-200 py-1 px-2">
+            <i class="fa-solid fa-building text-sm mb-0.5"></i><span>संपत्ति/निर्माण</span>
+        </button>
+        <button data-solo-nav onclick="openFairnessModal()" class="flex flex-col items-center text-[10px] font-bold text-indigo-300 py-1 px-2">
+            <i class="fa-solid fa-scale-balanced text-sm mb-0.5"></i><span>निष्पक्षता ऑडिट</span>
+        </button>
+        <button data-solo-nav onclick="openLedgerModal()" class="flex flex-col items-center text-[10px] font-bold text-teal-300 py-1 px-2">
+            <i class="fa-solid fa-receipt text-sm mb-0.5"></i><span>खाता-बही</span>
+        </button>
+        <button type="button" data-mobile-view="board" onclick="royalMobileNavigate('board')" aria-current="page" class="flex flex-col items-center text-[10px] font-bold text-gold-300 py-1 px-2">
             <i class="fa-solid fa-chess-board text-sm mb-0.5"></i>
             <span>बोर्ड</span>
         </button>
-        <button onclick="scrollToSection('leftPanelSection')" class="flex flex-col items-center text-[10px] font-bold text-amber-200 py-1 px-2">
+        <button type="button" data-mobile-view="players" onclick="royalMobileNavigate('players')" class="flex flex-col items-center text-[10px] font-bold text-amber-200 py-1 px-2">
             <i class="fa-solid fa-users text-sm mb-0.5"></i>
-            <span>खिलाड़ी (8)</span>
+            <span>खिलाड़ी</span>
         </button>
-        <button onclick="openDeedModal(gameState.selectedSpaceId)" class="flex flex-col items-center text-[10px] font-bold text-amber-200 py-1 px-2">
+        <button type="button" data-mobile-view="properties" onclick="royalMobileNavigate('properties')" class="flex flex-col items-center text-[10px] font-bold text-amber-200 py-1 px-2">
             <i class="fa-solid fa-building text-sm mb-0.5"></i>
-            <span>संपत्ति/निर्माण</span>
+            <span>टिकट</span>
         </button>
-        <button onclick="openFairnessModal()" class="flex flex-col items-center text-[10px] font-bold text-indigo-300 py-1 px-2">
-            <i class="fa-solid fa-scale-balanced text-sm mb-0.5"></i>
-            <span>निष्पक्षता ऑडिट</span>
+        <button type="button" data-mobile-view="gadgets" onclick="royalMobileNavigate('gadgets')" class="flex flex-col items-center text-[10px] font-bold text-purple-200 py-1 px-2">
+            <i class="fa-solid fa-bolt text-sm mb-0.5"></i>
+            <span>गैजेट</span>
         </button>
-        <button onclick="openLedgerModal()" class="flex flex-col items-center text-[10px] font-bold text-teal-300 py-1 px-2">
+        <button type="button" data-mobile-view="broadcast" onclick="royalMobileNavigate('broadcast')" class="flex flex-col items-center text-[10px] font-bold text-teal-200 py-1 px-2">
+            <i class="fa-solid fa-bullhorn text-sm mb-0.5"></i>
+            <span>प्रसारण</span>
+        </button>
+        <button type="button" data-mobile-view="more" onclick="royalMobileNavigate('more')" class="flex flex-col items-center text-[10px] font-bold text-amber-200 py-1 px-2">
             <i class="fa-solid fa-receipt text-sm mb-0.5"></i>
-            <span>खाता-बही</span>
+            <span>अधिक</span>
         </button>
     </nav>
 
@@ -5045,7 +5201,7 @@
 
                     <div>
                         <label class="block text-[11px] font-bold text-amber-200 mb-1">साथ में नकदी प्रस्ताव (₹):</label>
-                        <input id="tradeOfferCashInput" type="number" min="0" step="100" value="0"
+                        <input id="tradeOfferCashInput" type="number" inputmode="numeric" min="0" step="100" value="0"
                             class="w-full bg-wood-900 border border-gold-500/40 rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-300" />
                     </div>
                 </div>
@@ -5067,7 +5223,7 @@
 
                     <div>
                         <label class="block text-[11px] font-bold text-amber-200 mb-1">उनसे नकदी की मांग (₹):</label>
-                        <input id="tradeRequestCashInput" type="number" min="0" step="100" value="0"
+                        <input id="tradeRequestCashInput" type="number" inputmode="numeric" min="0" step="100" value="0"
                             class="w-full bg-wood-900 border border-gold-500/40 rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-300" />
                     </div>
                 </div>
@@ -5809,6 +5965,101 @@
             const el = document.getElementById(id);
             if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
+
+        let mobileActionOrigin = null;
+        let mobileActionOriginNext = null;
+        let lastMultiplayerViewState = null;
+        function syncMobileMultiplayerShell() {
+            const actions = document.getElementById('centerActionButtons');
+            const dock = document.getElementById('mobileActionDock');
+            if (!actions || !dock || !document.body.classList.contains('royal-multiplayer-active')) return;
+            if (!mobileActionOrigin) {
+                mobileActionOrigin = actions.parentElement;
+                mobileActionOriginNext = actions.nextSibling;
+            }
+            const useDock = window.matchMedia('(max-width: 767px)').matches;
+            if (useDock && actions.parentElement !== dock) dock.appendChild(actions);
+            else if (!useDock && actions.parentElement !== mobileActionOrigin) {
+                if (mobileActionOriginNext?.parentNode === mobileActionOrigin) mobileActionOrigin.insertBefore(actions, mobileActionOriginNext);
+                else mobileActionOrigin.appendChild(actions);
+                closeMobileDrawer();
+            }
+            if (lastMultiplayerViewState) {
+                syncMobileContextActions(lastMultiplayerViewState);
+                renderMultiplayerPortfolio(lastMultiplayerViewState);
+            }
+        }
+
+        function closeMobileDrawer() {
+            document.body.classList.remove('mobile-drawer-open', 'mobile-drawer-left', 'mobile-drawer-right');
+            delete document.body.dataset.mobileView;
+            const scrim = document.getElementById('mobileDrawerScrim');
+            if (scrim) scrim.setAttribute('aria-hidden', 'true');
+            document.querySelectorAll('#mobileQuickNav button').forEach(button => {
+                if (button.dataset.mobileView === 'board') button.setAttribute('aria-current', 'page');
+                else button.removeAttribute('aria-current');
+                button.setAttribute('aria-expanded', 'false');
+            });
+        }
+
+        function royalMobileNavigate(view) {
+            const map = {
+                players: ['leftPanelSection', 'playersListContainer', 'left'],
+                properties: ['leftPanelSection', 'ownedPropertiesList', 'left'],
+                gadgets: ['leftPanelSection', 'playerPowerCardsContainer', 'left'],
+                broadcast: ['rightPanelSection', 'actionLogContainer', 'right'],
+                more: ['rightPanelSection', 'mobileAdditionalControls', 'right']
+            };
+            if (view === 'close' || view === 'board') {
+                closeMobileDrawer();
+                if (view === 'board') scrollToSection('centerBoardSection');
+                return;
+            }
+            const target = map[view];
+            if (!target) return;
+            if (!document.body.classList.contains('royal-multiplayer-active')) {
+                const element = document.getElementById(target[1]);
+                element?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                return;
+            }
+            const body = document.body;
+            const className = `mobile-drawer-${target[2]}`;
+            if (body.classList.contains(className) && body.dataset.mobileView === view) {
+                closeMobileDrawer();
+                delete body.dataset.mobileView;
+                return;
+            }
+            body.classList.remove('mobile-drawer-left', 'mobile-drawer-right');
+            body.classList.add('mobile-drawer-open', className);
+            body.dataset.mobileView = view;
+            document.getElementById('mobileDrawerScrim')?.setAttribute('aria-hidden', 'false');
+            document.querySelectorAll('#mobileQuickNav button').forEach(button => {
+                if (button.dataset.mobileView === view) button.setAttribute('aria-current', 'page');
+                else button.removeAttribute('aria-current');
+                button.setAttribute('aria-expanded', String(button.dataset.mobileView === view));
+            });
+            const panel = document.getElementById(target[0]);
+            const anchor = document.getElementById(target[1]);
+            if (panel) panel.scrollTop = anchor ? Math.max(0, anchor.offsetTop - panel.offsetTop - 12) : 0;
+        }
+
+        function updateRoyalMobileStatus(state) {
+            const round = document.getElementById('mobileRoundStatus');
+            const turn = document.getElementById('mobileCurrentTurn');
+            const cash = document.getElementById('mobileOwnCash');
+            const ownPlayer = state.players?.[state.currentUserIndex];
+            const activePlayer = state.players?.[state.currentPlayerIndex];
+            if (round) round.textContent = `राउंड ${state.round}`;
+            if (turn) turn.textContent = `${activePlayer?.name || 'खिलाड़ी'} की बारी`;
+            if (cash) cash.textContent = `आप ${formatRupee(ownPlayer?.cash || 0)}`;
+        }
+
+        window.addEventListener('resize', () => {
+            if (document.body.classList.contains('royal-multiplayer-active')) syncMobileMultiplayerShell();
+        }, { passive: true });
+        window.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && document.body.classList.contains('mobile-drawer-open')) closeMobileDrawer();
+        });
 
         /* ==============================================================
            वेब ऑडियो ध्वनि सिंथेसाइज़र (REALISTIC BOARD GAME SOUND FX)
@@ -8604,7 +8855,9 @@
         }
 
         function renderOwnedPortfolioPanel() {
-            const p = gameState.players[gameState.currentPlayerIndex];
+            const portfolioIndex = document.body.classList.contains('royal-multiplayer-active') && window.matchMedia('(max-width: 767px)').matches
+                ? gameState.multiplayerUserIndex : gameState.currentPlayerIndex;
+            const p = gameState.players[portfolioIndex];
             if (!p) return;
             document.getElementById('selectedPlayerPortfolioLabel').textContent = p.name;
 
@@ -8781,6 +9034,10 @@
            ============================================================== */
         function selectSpace(spaceId) {
             gameState.selectedSpaceId = spaceId;
+            if (window.__royalMultiplayerActive) {
+                multiplayerRenderKeys.delete('board');
+                multiplayerRenderKeys.delete('spotlight');
+            }
             renderBoardTokensAndOwnership();
             renderSpotlightSpace(spaceId);
         }
@@ -11755,17 +12012,76 @@
         let multiplayerMovementCleanup = null;
         const multiplayerPresentationSeen = new Set();
         const multiplayerArchivedHistory = { ledger: [], dice: [] };
+        const multiplayerRenderKeys = new Map();
+        function multiplayerRenderIfChanged(name, signature, render) {
+            if (multiplayerRenderKeys.get(name) === signature) return false;
+            multiplayerRenderKeys.set(name, signature);
+            render();
+            return true;
+        }
+        function renderMultiplayerPortfolio(state) {
+            const portfolioIndex = window.matchMedia('(max-width: 767px)').matches ? state.currentUserIndex : state.currentPlayerIndex;
+            multiplayerRenderIfChanged('portfolio', `${portfolioIndex}:${JSON.stringify(state.ownership || {})}`, renderOwnedPortfolioPanel);
+        }
+        function renderMultiplayerRevision(state) {
+            lastMultiplayerViewState = state;
+            const ownershipKey = JSON.stringify(state.ownership || {});
+            const playersKey = JSON.stringify(state.players || []);
+            const activePlayer = state.players?.[state.currentPlayerIndex];
+            multiplayerRenderIfChanged('printed-tables', 'static', populatePrintedCenterTables);
+            multiplayerRenderIfChanged('world-event', `${state.round}:${state.activeWorldEventId || ''}`, renderWorldEventBanner);
+            multiplayerRenderIfChanged('rbi-tracker', `${state.round}:${state.inflationMultiplier}:${playersKey}:${ownershipKey}`, renderRbiEliminationTracker);
+            const tokenPlayersKey = JSON.stringify((state.players || []).map(player => [player.id, player.position, player.bankrupt, player.color, player.icon]));
+            multiplayerRenderIfChanged('board', `${gameState.selectedSpaceId}:${tokenPlayersKey}:${ownershipKey}`, renderBoardTokensAndOwnership);
+            multiplayerRenderIfChanged('players', `${state.round}:${state.currentPlayerIndex}:${playersKey}:${ownershipKey}`, renderPlayersPanel);
+            renderMultiplayerPortfolio(state);
+            multiplayerRenderIfChanged('power-cards', `${state.phase}:${state.currentUserIndex}:${state.currentPlayerIndex}:${playersKey}:${ownershipKey}`, renderPowerCardsPanel);
+            multiplayerRenderIfChanged('turn-controls', `${state.phase}:${state.currentPlayerIndex}:${JSON.stringify(activePlayer)}:${JSON.stringify(state.pendingDebt)}`, renderTurnControls);
+            multiplayerRenderIfChanged('spotlight', `${gameState.selectedSpaceId}:${state.phase}:${state.activeWorldEventId || ''}:${JSON.stringify(activePlayer)}:${ownershipKey}`, () => renderSpotlightSpace(gameState.selectedSpaceId));
+            multiplayerRenderIfChanged('building-stock', ownershipKey, () => {
+                const stock = getBankBuildingStock();
+                const houses = document.getElementById('bankHousesLeftLabel');
+                const hotels = document.getElementById('bankHotelsLeftLabel');
+                if (houses) houses.textContent = stock.housesLeft;
+                if (hotels) hotels.textContent = stock.hotelsLeft;
+            });
+            multiplayerRenderIfChanged('jackpot', String(state.jackpotPot), () => {
+                const header = document.getElementById('headerJackpotValue');
+                const center = document.getElementById('centerJackpotAmount');
+                if (header) header.textContent = formatRupee(state.jackpotPot);
+                if (center) center.textContent = formatRupee(state.jackpotPot);
+            });
+            updateRoyalMobileStatus(state);
+        }
+        function syncMobileContextActions(state) {
+            const context = document.getElementById('mobileContextActions');
+            if (!context) return;
+            const useMobileContext = window.matchMedia('(max-width: 767px)').matches && state.phase === 'ACTION_DECISION';
+            const player = state.players?.[state.currentPlayerIndex];
+            const space = player && BOARD_SPACES[player.position];
+            const markup = useMobileContext && state.currentPlayerIndex === state.currentUserIndex && space
+                ? getPropertyActionButtonsHTML(space, state.ownership[space.id], player) : '';
+            if (context.dataset.renderedMarkup !== markup) {
+                context.replaceChildren();
+                context.innerHTML = markup;
+                context.dataset.renderedMarkup = markup;
+            }
+        }
         window.royalPlayManualDialogue = function (dialogueId, senderName) {
             if (window.__royalCinematicActive || !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 5) return false;
             triggerTauntReaction(dialogueId, senderName, 'remote');
             return true;
         };
         window.royalStartMultiplayerBoard = function (state) {
+            document.body.classList.add('royal-multiplayer-active');
+            syncMobileMultiplayerShell();
             if (multiplayerMovementCleanup) multiplayerMovementCleanup();
             const matchChanged = window.__royalBroadcastHistory?.setMatch(window.__royalAuthoritativeRoomId) === true;
             if (matchChanged) {
                 multiplayerPresentationSeen.clear();
                 window.__royalResetPresentationEventGate?.();
+                multiplayerRenderKeys.clear();
+                closeMobileDrawer();
             }
             if (!royalMultiplayerBoardInitialized) {
                 setupConfig.playerCount = state.players.length;
@@ -11793,6 +12109,13 @@
             gameState.inflationMultiplier = state.inflationMultiplier;
             gameState.pendingBonusTurn = state.pendingBonusTurn;
             gameState.pendingDebt = state.pendingDebt;
+            const previousAuction = gameState.auction;
+            const currentBidInput = document.getElementById('auctionBidInput');
+            const draftBid = currentBidInput?.value ?? '';
+            const sameBiddingAuction = previousAuction?.stage === 'BIDDING' && state.auction?.stage === 'BIDDING' &&
+                (previousAuction.workflowId && state.auction.workflowId
+                    ? previousAuction.workflowId === state.auction.workflowId
+                    : previousAuction.spaceId === state.auction.spaceId && previousAuction.initiatorId === state.auction.initiatorId);
             gameState.auction = state.auction;
             gameState.pendingTradeOffer = state.pendingTradeOffer;
             gameState.rbiAuditContext = state.rbiAudit ? {
@@ -11837,10 +12160,11 @@
             gameState.rollAuditLog = [...new Map([...gameState.rollAuditLog, ...multiplayerArchivedHistory.dice].map(entry => [entry.id, entry])).values()]
                 .sort((a, b) => b.id - a.id);
             gameState.selectedSpaceId = state.players[state.currentPlayerIndex].position;
-            renderAll();
-            selectSpace(gameState.selectedSpaceId);
+            renderMultiplayerRevision(state);
+            syncMobileContextActions(state);
             if (state.phase === 'AUCTION' && gameState.auction) {
                 renderAuctionModal();
+                if (sameBiddingAuction && currentBidInput && !currentBidInput.disabled) currentBidInput.value = draftBid;
                 document.getElementById('auctionModal').classList.remove('hidden');
             } else if (gameState.auction?.stage !== 'REVEAL') {
                 document.getElementById('auctionModal').classList.add('hidden');
