@@ -89,7 +89,7 @@ export function secureRandomUnit() {
   return words[0] / 4294967296;
 }
 
-export function createMatch({ memberIds, hostId, names = [], playerCount = memberIds.length, aiSeats = [], startingCash = 15000, jailRentAllowed = true, progressiveElimination = true, rng = secureRandomUnit }) {
+export function createMatch({ memberIds, hostId, names = [], playerCount = memberIds.length, aiSeats = [], startingCash = 15000, jailRentAllowed = true, progressiveElimination = true, auctionMode = 'SEALED', rng = secureRandomUnit }) {
   if (!PLAYER_COUNTS.includes(playerCount)) throw new Error('Player count must be between 2 and 8');
   if (!STARTING_CASH_OPTIONS.includes(startingCash)) throw new Error('Invalid starting cash');
   if (!memberIds.includes(hostId)) throw new Error('Host must be a member');
@@ -136,6 +136,7 @@ export function createMatch({ memberIds, hostId, names = [], playerCount = membe
     version: 1,
     revision: 0,
     rulesVersion: 'royal-original-v1',
+    auctionMode: auctionMode === 'LIVE' ? 'LIVE' : 'SEALED',
     status: 'IN_MATCH',
     round: 1,
     currentPlayerIndex: 0,
@@ -196,6 +197,9 @@ const ACTION_PAYLOAD_FIELDS = {
   USE_MAGNET_TRAP: ['cardIndex', 'victimId'],
   START_AUCTION: ['spaceId'],
   AUCTION_SEALED_BID: ['bid'],
+  AUCTION_BID: ['bid', 'workflowId'],
+  AUCTION_WITHDRAW: ['workflowId'],
+  AUCTION_CLOSE: ['workflowId'],
   RESOLVE_AUCTION: [],
   FINALIZE_AUCTION: [],
   PROPOSE_TRADE: ['recipientId', 'offerCash', 'requestCash', 'offerPropId', 'requestPropId'],
@@ -467,6 +471,74 @@ function continueGiftSequence(state, sequence) {
     }
   }
   state.phase = 'POST_ROLL';
+}
+
+// Live auctions keep only each player's last bid, plus a bounded public history.
+const LIVE_AUCTION_DURATION = 45000;
+const LIVE_AUCTION_EXTENSION = 10000;
+const LIVE_AUCTION_MAX_DURATION = 90000;
+const LIVE_AUCTION_INCREMENT = 100;
+
+function startLiveAuction(state, space, player, actionId, now) {
+  const minimumBid = Math.max(200, Math.floor(space.price * 0.5));
+  const activeBidders = state.players.filter(p => !p.bankrupt && p.cash >= minimumBid).map(p => p.id);
+  state.auction = null;
+  if (!activeBidders.length) { state.phase = 'POST_ROLL'; return; }
+  state.auction = {
+    mode: 'LIVE', workflowId: `auction:${actionId}`, spaceId: space.id,
+    minimumBid, increment: LIVE_AUCTION_INCREMENT, activeBidders, withdrawn: [],
+    stage: 'BIDDING', bids: {}, bidHistory: [], initiatorId: player.id,
+    leaderId: null, highestBid: 0, results: [], winnerId: null, winningBid: 0,
+    deadline: now + LIVE_AUCTION_DURATION, maxDeadline: now + LIVE_AUCTION_MAX_DURATION
+  };
+  state.phase = 'AUCTION';
+}
+function liveMinimum(auction) {
+  return auction.leaderId === null ? auction.minimumBid : auction.highestBid + auction.increment;
+}
+function finishLiveAuction(state) {
+  const a = state.auction;
+  if (state.phase !== 'AUCTION' || a?.mode !== 'LIVE' || a.stage !== 'BIDDING') throw new Error('No live auction');
+  const winner = state.players.find(p => p.id === a.leaderId);
+  if (a.leaderId !== null) {
+    if (!winner || winner.bankrupt || winner.cash < a.highestBid || state.ownership[a.spaceId]) throw new Error('Auction settlement invalid');
+    const before = winner.cash;
+    winner.cash -= a.highestBid;
+    state.ownership[a.spaceId] = { ownerId: winner.id, houses: 0, buildCosts: [], mortgaged: false };
+    recordLedger(state, winner.id, `लाइव नीलामी में ${BOARD_SPACES[a.spaceId].name} जीता`, -a.highestBid, before, winner.cash);
+  }
+  a.results = a.activeBidders.map(id => ({ playerId: id, bid: a.bids[id] || 0, reason: a.withdrawn.includes(id) ? 'नीलामी छोड़ी' : '' }))
+    .sort((x, y) => y.bid - x.bid);
+  a.winnerId = winner?.id ?? null;
+  a.winningBid = winner ? a.highestBid : 0;
+  a.stage = 'REVEAL';
+  state.phase = 'POST_ROLL';
+}
+function resolveIfUnchallenged(state) {
+  const a = state.auction;
+  if (a.activeBidders.every(id => id === a.leaderId || a.withdrawn.includes(id))) finishLiveAuction(state);
+}
+function applyLiveAuctionAction(state, player, actionType, payload, now) {
+  const a = state.auction;
+  if (state.phase !== 'AUCTION' || a?.mode !== 'LIVE' || a.stage !== 'BIDDING' || payload.workflowId !== a.workflowId) throw new Error('Live auction changed');
+  if (actionType === 'AUCTION_CLOSE') {
+    if (now < a.deadline) throw new Error('Auction is still open');
+    finishLiveAuction(state);
+    return;
+  }
+  if (now >= a.deadline) throw new Error('Auction deadline passed');
+  if (!a.activeBidders.includes(player.id) || a.withdrawn.includes(player.id) || a.leaderId === player.id) throw new Error('Bidder is not eligible to act');
+  if (actionType === 'AUCTION_WITHDRAW') a.withdrawn.push(player.id);
+  else {
+    const bid = payload.bid;
+    if (!Number.isSafeInteger(bid) || bid < liveMinimum(a) || bid > player.cash) throw new Error('Invalid live bid');
+    a.bids[player.id] = bid;
+    a.leaderId = player.id;
+    a.highestBid = bid;
+    a.bidHistory = [...a.bidHistory, { playerId: player.id, bid }].slice(-12);
+    a.deadline = Math.min(a.maxDeadline, Math.max(a.deadline, now + LIVE_AUCTION_EXTENSION));
+  }
+  resolveIfUnchallenged(state);
 }
 
 function resolveAuction(state, workflowId = '') {
@@ -1207,7 +1279,7 @@ function aiCanMortgage(state, playerId, spaceId) {
     !(property.houses > 0) && (space.type !== 'city' || !groupHasAnyHouses(state, space.group)));
 }
 
-function getAiActorForPhase(state) {
+function getAiActorForPhase(state, now = Date.now()) {
   if (state.status !== 'IN_MATCH') return null;
   if (state.phase === 'DEBT_SETTLEMENT') {
     return state.players.find(player => player.id === state.pendingDebt?.playerId && player.isAI && !player.bankrupt)?.id || null;
@@ -1221,6 +1293,12 @@ function getAiActorForPhase(state) {
     return state.players.find(player => player.id === playerId && player.isAI && !player.bankrupt)?.id || null;
   }
   if (state.phase === 'AUCTION' && state.auction?.stage === 'BIDDING') {
+    if (state.auction.mode === 'LIVE') {
+      if (now >= state.auction.deadline) return null;
+      return state.auction.activeBidders.find(id =>
+        id !== state.auction.leaderId && !state.auction.withdrawn.includes(id) &&
+        state.players.find(p => p.id === id)?.isAI) || null;
+    }
     const activeBidders = Array.isArray(state.auction.activeBidders) ? state.auction.activeBidders : [];
     const bids = state.auction.bids || {};
     const humanBidders = activeBidders.filter(id => !state.players.find(player => player.id === id)?.isAI);
@@ -1243,7 +1321,7 @@ function replaceState(target, source) {
   Object.assign(target, source);
 }
 
-function applyAiSubAction(state, actorId, actionType, payload, rng, actionEntries, historyEntries) {
+function applyAiSubAction(state, actorId, actionType, payload, rng, actionEntries, historyEntries, now = Date.now()) {
   if (!globalThis.crypto?.randomUUID) throw new Error('Secure AI action identifiers are unavailable');
   const actionId = globalThis.crypto.randomUUID();
   const result = applyAction(state, {
@@ -1253,7 +1331,8 @@ function applyAiSubAction(state, actorId, actionType, payload, rng, actionEntrie
     payload,
     rng,
     trustedSystemAction: true,
-    internalAiAction: true
+    internalAiAction: true,
+    now
   });
   replaceState(state, result.state);
   actionEntries.push({ actionId, actorId, actionType, payload });
@@ -1389,11 +1468,11 @@ function runAiPostRoll(state, player, rng, actionEntries, historyEntries) {
   applyAiSubAction(state, player.id, 'END_TURN', {}, rng, actionEntries, historyEntries);
 }
 
-function runAiAutomation(state, rng, actionEntries, historyEntries) {
+function runAiAutomation(state, rng, actionEntries, historyEntries, now = Date.now()) {
   let initialActorId = null;
   for (let step = 0; step < BOARD_SPACES.length * 5 + 20; step++) {
     if (state.status !== 'IN_MATCH') return;
-    const actorId = getAiActorForPhase(state);
+    const actorId = getAiActorForPhase(state, now);
     if (!actorId) return;
     if (initialActorId === null) initialActorId = actorId;
     else if (actorId !== initialActorId && state.phase !== 'DEBT_SETTLEMENT') return;
@@ -1408,56 +1487,63 @@ function runAiAutomation(state, rng, actionEntries, historyEntries) {
     }
     if (state.phase === 'TRADE_RESPONSE') {
       const assessment = aiTradeOfferAssessment(state, player, state.pendingTradeOffer);
-      applyAiSubAction(state, player.id, assessment.accepted ? 'ACCEPT_TRADE' : 'REJECT_TRADE', {}, rng, actionEntries, historyEntries);
+      applyAiSubAction(state, player.id, assessment.accepted ? 'ACCEPT_TRADE' : 'REJECT_TRADE', {}, rng, actionEntries, historyEntries, now);
       continue;
     }
     if (state.phase === 'AUCTION') {
       const space = BOARD_SPACES[state.auction.spaceId];
       const decision = aiSealedAuctionBid(state, player, space, state.auction);
+      if (state.auction.mode === 'LIVE') {
+        const bid = liveMinimum(state.auction);
+        const willing = decision.bid >= bid && player.cash >= bid;
+        applyAiSubAction(state, player.id, willing ? 'AUCTION_BID' : 'AUCTION_WITHDRAW',
+          { workflowId: state.auction.workflowId, ...(willing ? { bid } : {}) }, rng, actionEntries, historyEntries, now);
+        continue;
+      }
       state.auction.bidReasons ||= {};
       state.auction.bidReasons[player.id] = decision.reason;
-      applyAiSubAction(state, player.id, 'AUCTION_SEALED_BID', { bid: decision.bid }, rng, actionEntries, historyEntries);
+      applyAiSubAction(state, player.id, 'AUCTION_SEALED_BID', { bid: decision.bid }, rng, actionEntries, historyEntries, now);
       continue;
     }
     if (state.phase === 'PRE_ROLL') {
       const playerId = player.id;
       const plan = aiPowerPlan(state, player);
       if (plan.shieldIndex !== -1) {
-        applyAiSubAction(state, playerId, 'USE_RENT_SHIELD', { cardIndex: plan.shieldIndex }, rng, actionEntries, historyEntries);
+        applyAiSubAction(state, playerId, 'USE_RENT_SHIELD', { cardIndex: plan.shieldIndex }, rng, actionEntries, historyEntries, now);
       }
       if (state.phase !== 'PRE_ROLL' || state.players.find(item => item.id === playerId)?.bankrupt) continue;
       if (plan.raidIndex !== -1) {
-        applyAiSubAction(state, playerId, 'USE_IT_RAID', { cardIndex: plan.raidIndex }, rng, actionEntries, historyEntries);
+        applyAiSubAction(state, playerId, 'USE_IT_RAID', { cardIndex: plan.raidIndex }, rng, actionEntries, historyEntries, now);
       }
       if (state.phase !== 'PRE_ROLL' || state.players.find(item => item.id === playerId)?.bankrupt) continue;
       const currentPlayer = state.players.find(item => item.id === playerId);
       if (currentPlayer.inJail && aiShouldPayBail(state, currentPlayer)) {
-        applyAiSubAction(state, playerId, 'PAY_BAIL', {}, rng, actionEntries, historyEntries);
+        applyAiSubAction(state, playerId, 'PAY_BAIL', {}, rng, actionEntries, historyEntries, now);
       }
       if (state.phase !== 'PRE_ROLL' || state.players.find(item => item.id === playerId)?.bankrupt) continue;
       if (plan.trainIndex !== -1 && plan.trainTarget) {
         applyAiSubAction(state, playerId, 'USE_VANDE_BHARAT', {
           cardIndex: plan.trainIndex,
           targetSpaceId: plan.trainTarget.space.id
-        }, rng, actionEntries, historyEntries);
+        }, rng, actionEntries, historyEntries, now);
         continue;
       }
-      applyAiSubAction(state, playerId, 'ROLL_DICE', {}, rng, actionEntries, historyEntries);
+      applyAiSubAction(state, playerId, 'ROLL_DICE', {}, rng, actionEntries, historyEntries, now);
       continue;
     }
     if (state.phase === 'ACTION_DECISION') {
       const space = BOARD_SPACES[player.position];
       const decision = aiPurchaseDecision(state, player, space);
-      applyAiSubAction(state, player.id, decision.shouldBuy ? 'BUY_PROPERTY' : 'PASS_PROPERTY', {}, rng, actionEntries, historyEntries);
+      applyAiSubAction(state, player.id, decision.shouldBuy ? 'BUY_PROPERTY' : 'PASS_PROPERTY', {}, rng, actionEntries, historyEntries, now);
       continue;
     }
     if (state.phase === 'POST_ROLL') {
-      runAiPostRoll(state, player, rng, actionEntries, historyEntries);
+      runAiPostRoll(state, player, rng, actionEntries, historyEntries, now);
       continue;
     }
     return;
   }
-  if (getAiActorForPhase(state) === initialActorId) throw new Error('AI action limit exceeded');
+  if (getAiActorForPhase(state, now) === initialActorId) throw new Error('AI action limit exceeded');
 }
 
 export function applyAction(current, {
@@ -1468,7 +1554,8 @@ export function applyAction(current, {
   rng = secureRandomUnit,
   trustedSystemAction = false,
   internalAiAction = false,
-  autoRunAI = false
+  autoRunAI = false,
+  now = Date.now()
 }) {
   if (!actionId || !/^[0-9a-f-]{36}$/i.test(actionId)) throw new Error('Invalid action ID');
   if (!actionType || actionType.length > 80) throw new Error('Invalid action type');
@@ -1490,11 +1577,11 @@ export function applyAction(current, {
   if (payload.expectedRevision !== undefined && payload.expectedRevision !== state.revision) throw new Error('Stale revision');
   if (actionType === 'RUN_AI_TURN') {
     if (!trustedSystemAction || internalAiAction) throw new Error('AI turns are server controlled');
-    if (getAiActorForPhase(state) !== actorId) throw new Error('No authorized AI action is pending');
+    if (getAiActorForPhase(state, now) !== actorId) throw new Error('No authorized AI action is pending');
   }
   const debtActionTypes = ['COMPLETE_DEBT_PAYMENT', 'USE_RESCUE_LOAN', 'SELL_STRUCTURE', 'TOGGLE_MORTGAGE', 'DECLARE_BANKRUPTCY', 'CONFIRM_BANKRUPTCY'];
   const multiPlayerActionTypes = [
-    'AUCTION_SEALED_BID', 'ACCEPT_TRADE', 'REJECT_TRADE', 'PAY_RBI_LICENSE',
+    'AUCTION_SEALED_BID', 'AUCTION_BID', 'AUCTION_WITHDRAW', 'AUCTION_CLOSE', 'ACCEPT_TRADE', 'REJECT_TRADE', 'PAY_RBI_LICENSE',
     'DECLARE_RBI_INSOLVENCY', 'FINALIZE_RBI_AUDIT', 'RESOLVE_AUCTION', 'FINALIZE_AUCTION'
   ];
   const rbiWorkoutActionTypes = ['USE_RESCUE_LOAN', 'SELL_STRUCTURE', 'TOGGLE_MORTGAGE'];
@@ -1508,7 +1595,7 @@ export function applyAction(current, {
   } else if (debtActionTypes.includes(actionType) && state.pendingDebt) {
     if (state.pendingDebt.playerId !== actorId) throw new Error('Only debtor can perform this action');
   } else if (multiPlayerActionTypes.includes(actionType)) {
-    if (!state.players.some(item => item.id === actorId && !item.bankrupt)) throw new Error('Only active players can perform this action');
+    if (!state.players.some(item => item.id === actorId && (!item.bankrupt || actionType === 'AUCTION_CLOSE'))) throw new Error('Only active players can perform this action');
   } else {
     assertActor(state, actorId);
   }
@@ -1596,6 +1683,7 @@ export function applyAction(current, {
       {
         const space = BOARD_SPACES[player.position];
         if (!space || (space.type !== 'city' && space.type !== 'utility') || state.ownership[space.id]) throw new Error('No purchasable property to auction');
+        if (state.auctionMode === 'LIVE') { startLiveAuction(state, space, player, actionId, now); break; }
         const minimumBid = Math.max(200, Math.floor(space.price * 0.5));
         const n = state.players.length;
         const activeBidders = state.players.filter(item => !item.bankrupt && item.cash >= minimumBid)
@@ -1991,6 +2079,7 @@ export function applyAction(current, {
       if (!space || (space.type !== 'city' && space.type !== 'utility')) throw new Error('Invalid auction property');
       if (spaceId !== player.position) throw new Error('Auction must be for the current landing space');
       if (state.ownership[spaceId]) throw new Error('Property already owned');
+      if (state.auctionMode === 'LIVE') { startLiveAuction(state, space, player, actionId, now); break; }
       const minimumBid = Math.max(200, Math.floor(space.price * 0.5));
       const activeBidders = state.players.filter(item => !item.bankrupt && item.cash >= minimumBid)
       .sort((a, b) => {
@@ -2002,7 +2091,13 @@ export function applyAction(current, {
       if (!activeBidders.length) state.phase = 'POST_ROLL';
       break;
     }
+    case 'AUCTION_BID':
+    case 'AUCTION_WITHDRAW':
+    case 'AUCTION_CLOSE':
+      applyLiveAuctionAction(state, player, actionType, payload, now);
+      break;
     case 'AUCTION_SEALED_BID': {
+      if (state.auction?.mode === 'LIVE') throw new Error('Live auction requires live bid actions');
       if (state.phase !== 'AUCTION' || !state.auction || state.auction.stage !== 'BIDDING') throw new Error('No active auction');
       if (!state.auction.activeBidders.includes(player.id)) throw new Error('Not an eligible bidder');
       if (Object.prototype.hasOwnProperty.call(state.auction.bids, player.id)) throw new Error('Auction bid is already locked');
@@ -2113,7 +2208,7 @@ export function applyAction(current, {
   const historyBeforeAutomation = generatedHistoryEntries;
   const aiActionEntries = [];
   const aiHistoryEntries = [];
-  if (actionType === 'RUN_AI_TURN' || autoRunAI) runAiAutomation(state, rng, aiActionEntries, aiHistoryEntries);
+  if (actionType === 'RUN_AI_TURN' || autoRunAI) runAiAutomation(state, rng, aiActionEntries, aiHistoryEntries, now);
   const alive = state.players.filter(item => !item.bankrupt);
   if (alive.length === 1) {
     state.status = 'FINISHED';
@@ -2165,7 +2260,7 @@ export function buildPlayerView(state, playerId) {
   }));
   if (copy.auction?.bids || copy.auction?.bidReasons) {
     copy.auction = clone(copy.auction);
-    if (copy.auction.stage !== 'REVEAL') {
+    if (copy.auction.stage !== 'REVEAL' && copy.auction.mode !== 'LIVE') {
       for (const bidderId of Object.keys(copy.auction.bids || {})) {
         if (bidderId !== playerId) copy.auction.bids[bidderId] = null;
       }
@@ -2176,7 +2271,7 @@ export function buildPlayerView(state, playerId) {
   }
   copy.private = {
     pendingTradeOffer: copy.pendingTradeOffer?.recipientId === playerId || copy.pendingTradeOffer?.proposerId === playerId ? copy.pendingTradeOffer : null,
-    sealedBid: copy.auction?.bids?.[playerId] ?? null
+    sealedBid: copy.auction?.mode === 'LIVE' ? null : copy.auction?.bids?.[playerId] ?? null
   };
   if (copy.rbiAudit && copy.phase !== 'RBI_AUDIT_REPORT') {
     delete copy.rbiAudit.initialNetWorthByPlayer;

@@ -87,9 +87,15 @@ export async function heartbeat(roomId){
 
 export async function startMatch(roomId){
  await authenticate(false);
- const {data,error}=await client.functions.invoke('royal-action',{body:{operation:'start',roomId}});
+ const {data,error}=await client.functions.invoke('royal-action',{body:{operation:'start',roomId,liveAuction:true}});
  if(error)throw error;
  return data;
+}
+
+export async function readAuctionClock(roomId){
+ const result=await invokeAction({operation:'auction-clock',roomId},false);
+ if(!Number.isSafeInteger(result?.serverNow))throw new Error('Invalid auction clock');
+ return result.serverNow;
 }
 
 export async function readPlayerView(roomId){

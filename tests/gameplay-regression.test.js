@@ -623,4 +623,34 @@ test('trade review motion is responsive, accessible and respects reduced-motion 
     assert.match(html, /aria-modal="true"/);
 });
 
+test('local live auction allows rising bids, permanent exit and single payment', () => {
+    const c=auctionContext({players:[{id:0,name:'A',cash:2000},{id:1,name:'B',cash:2000},{id:2,name:'C',cash:2000}]});
+    c.window={royalUpdateLiveAuctionClock(){}};
+    install(c,['liveAuctionMinimum','liveAuctionNow','liveAuctionOwnId','liveAuctionCanAct','startLivePropertyAuction','advanceLocalAuction','applyLocalLiveBid','finishLocalLiveAuction']);
+    // The separate renderer is exercised in browser acceptance; here test the real local settlement state machine.
+    c.startLivePropertyAuction(c.BOARD_SPACES[1]);
+    const a=c.gameState.auction;
+    assert.equal(a.mode,'LIVE');assert.equal(a.localBidder,0);
+    c.applyLocalLiveBid(a,0,500);assert.equal(a.localBidder,1);
+    c.applyLocalLiveBid(a,1,600);assert.equal(a.localBidder,2);
+    c.applyLocalLiveBid(a,2,0);assert.equal(a.localBidder,0);
+    c.applyLocalLiveBid(a,0,700);assert.equal(a.localBidder,1);
+    c.applyLocalLiveBid(a,1,0);
+    assert.equal(a.stage,'REVEAL');assert.equal(a.winnerId,0);
+    assert.equal(c.gameState.players[0].cash,1300);assert.equal(c.ledger.length,1);
+    c.finishLocalLiveAuction(a);assert.equal(c.ledger.length,1);
+    c.scheduled.at(-1).fn();assert.equal(c.gameState.auction,null);
+});
+
+test('completed online auction no longer blocks opening trade', () => {
+    const c=auctionContext({players:[{id:0,name:'A',cash:2000},{id:1,name:'B',cash:2000}]});
+    c.window={__royalMultiplayerActive:true};c.gameState.phase='POST_ROLL';
+    c.gameState.auction={mode:'LIVE',stage:'REVEAL'};
+    let populated=0;c.populateTradeModalFields=()=>populated++;
+    install(c,['openTradeModal']);
+    c.openTradeModal();
+    assert.equal(populated,1);
+    c.gameState.phase='AUCTION';c.gameState.auction.stage='BIDDING';
+    c.openTradeModal();assert.equal(populated,1);
+});
 console.log('RESULT ' + passed + ' gameplay regression tests passed');

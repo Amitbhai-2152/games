@@ -3,6 +3,7 @@ import {
   heartbeat,
   getCurrentUserId,
   readMatchHistoryPage,
+  readAuctionClock,
   readPlayerView,
   sendManualDialogue,
   submitMatchAction,
@@ -28,7 +29,7 @@ if (roomId) {
     'TOGGLE_MORTGAGE', 'PAY_BAIL', 'USE_RESCUE_LOAN', 'COMPLETE_DEBT_PAYMENT',
     'DECLARE_BANKRUPTCY', 'CONFIRM_BANKRUPTCY', 'PAY_RBI_LICENSE',
     'DECLARE_RBI_INSOLVENCY', 'FINALIZE_RBI_AUDIT', 'USE_RENT_SHIELD', 'USE_IT_RAID',
-    'USE_VANDE_BHARAT', 'USE_MAGNET_TRAP', 'AUCTION_SEALED_BID', 'PROPOSE_TRADE',
+    'USE_VANDE_BHARAT', 'USE_MAGNET_TRAP', 'AUCTION_SEALED_BID', 'AUCTION_BID', 'AUCTION_WITHDRAW', 'AUCTION_CLOSE', 'PROPOSE_TRADE',
     'ACCEPT_TRADE', 'REJECT_TRADE', 'END_TURN'
   ]);
   const HANDLER_ACTIONS = {
@@ -52,6 +53,8 @@ if (roomId) {
     acceptTradeOffer: 'ACCEPT_TRADE',
     rejectTradeOffer: 'REJECT_TRADE',
     submitSealedAuctionBid: 'AUCTION_SEALED_BID',
+    submitLiveAuctionBid: 'AUCTION_BID',
+    withdrawLiveAuction: 'AUCTION_WITHDRAW',
     executeTradeProposal: 'PROPOSE_TRADE',
     executeVandeBharatMove: 'USE_VANDE_BHARAT'
   };
@@ -59,7 +62,7 @@ if (roomId) {
     'openSetupModal', 'startNewVyapariGame', 'saveGameNow', 'resumeSavedGame',
     'startFreshGameFromResumePrompt', 'setSetupPlayerCount', 'setSetupStartingCash',
     'toggleJailRentRule', 'toggleEliminationRule', 'toggleSlotAI', 'startPropertyAuction',
-    'resolveSealedAuctionBids', 'finalizeSealedAuction'
+    'resolveSealedAuctionBids', 'finalizeSealedAuction', 'startLivePropertyAuction', 'advanceLocalAuction', 'finishLocalLiveAuction'
   ];
   const GAMEPLAY_HANDLER = /^(?:handle(?!RollDice$|BuyProperty$|EndTurn$|PassProperty$|BuildStructure$|SellStructure$|ToggleMortgage$|PayBail$|RbiWorkout)|activatePowerCard|useBusinessRescue|executeTradeProposal|acceptTradeOffer|rejectTradeOffer|completeDebtPayment|confirmBankruptcy|submitSealedAuctionBid|executeVandeBharatMove|closeRbiAuditModal|(?:build|sell|mortgage|rescue|license|workout|worldEvent|trade|auction|bankrupt)[A-Z])/;
   const SUPPORTED_HANDLER_NAMES = new Set(Object.keys(HANDLER_ACTIONS).concat(['activatePowerCard']));
@@ -98,6 +101,42 @@ if (roomId) {
   let unsubscribe;
   let recoveryTimer;
   let heartbeatTimer;
+  let lastAuctionExpiryAttempt = 0;
+  let liveClockKey = '';
+  let liveClockSample = null;
+  let nextClockSync = 0;
+  let clockRequestPending = false;
+  window.royalLiveAuctionNow = () => liveClockSample
+    ? liveClockSample.serverNow + (performance.now() - liveClockSample.receivedAt)
+    : Date.now();
+  const liveAuctionTimer = setInterval(() => {
+    const a = currentView?.auction;
+    if (currentView?.phase !== 'AUCTION' || a?.mode !== 'LIVE' || a.stage !== 'BIDDING') return;
+    if (liveClockKey !== a.workflowId) {
+      liveClockKey = a.workflowId;
+      liveClockSample = null;
+      nextClockSync = 0;
+      lastAuctionExpiryAttempt = 0;
+    }
+    const mono = performance.now();
+    if (!clockRequestPending && mono >= nextClockSync) {
+      clockRequestPending = true;
+      nextClockSync = mono + 15000;
+      const key = liveClockKey;
+      void withTimeout(readAuctionClock(roomId), 5000, 'Auction clock unavailable').then(serverNow => {
+        if (currentView?.auction?.workflowId !== key) return;
+        const receivedAt = performance.now();
+        liveClockSample = { serverNow: serverNow + (receivedAt - mono) / 2, receivedAt };
+        if (currentView) { window.renderLiveAuction?.(); updateControls(currentView); }
+      }).catch(() => { nextClockSync = performance.now() + 5000; })
+        .finally(() => { clockRequestPending = false; });
+    }
+    window.royalUpdateLiveAuctionClock?.();
+    if (window.royalLiveAuctionNow() >= a.deadline && !busy && mono - lastAuctionExpiryAttempt >= 3000) {
+      lastAuctionExpiryAttempt = mono;
+      void dispatch('AUCTION_CLOSE', { workflowId: a.workflowId });
+    }
+  }, 500);
   let recoveryPromise;
   let recoveryAttempts = 0;
   let hasConnectedRealtime = false;
@@ -217,7 +256,7 @@ if (roomId) {
     return GAMEPLAY_HANDLER.test(name);
   }
 
-  const serverManagedButtonIds = new Set(['rollDiceBtn', 'endTurnBtn', 'auctionSubmitBidButton', 'auctionPassBidButton']);
+  const serverManagedButtonIds = new Set(['rollDiceBtn', 'endTurnBtn', 'auctionSubmitBidButton', 'auctionPassBidButton', 'liveAuctionBidButton', 'liveAuctionOutButton']);
 
   // The reusable auction buttons are enabled/disabled by the active workflow,
   // not a permanent property-specific restriction from a previous render.
@@ -256,6 +295,11 @@ if (roomId) {
     const player = ownPlayer();
     if (!player) return false;
 
+    if (actionType === 'AUCTION_BID' || actionType === 'AUCTION_WITHDRAW') {
+      const a = currentView.auction;
+      if (window.royalLiveAuctionNow() >= a.deadline) return false;
+      if (actionType === 'AUCTION_BID' && player.cash < (a.leaderId === null ? a.minimumBid : a.highestBid + a.increment)) return false;
+    }
     if (actionType === 'BUY_PROPERTY') {
       const space = window.royalBoardSpace(player.position);
       return Boolean(space && !currentView.ownership[space.id] && player.cash >= space.price);
@@ -275,6 +319,20 @@ if (roomId) {
       case 'TOGGLE_MORTGAGE':
         payload.spaceId = Number(args[0]);
         break;
+      case 'AUCTION_BID':
+      case 'AUCTION_WITHDRAW':
+      case 'AUCTION_CLOSE': {
+        payload.workflowId = currentView.auction.workflowId;
+        if (actionType === 'AUCTION_BID') {
+          const input = document.getElementById('liveAuctionBidInput');
+          if (!input?.value.trim()) throw new Error('अपनी बोली लिखें।');
+          payload.bid = Number(input.value);
+          const a = currentView.auction;
+          const minimum = a.leaderId === null ? a.minimumBid : a.highestBid + a.increment;
+          if (!Number.isSafeInteger(payload.bid) || payload.bid < minimum || payload.bid > ownPlayer().cash) throw new Error('बोली वर्तमान न्यूनतम राशि और उपलब्ध नकदी के बीच होनी चाहिए।');
+        }
+        break;
+      }
       case 'AUCTION_SEALED_BID': {
         const forcedBid = args[0];
         const input = document.getElementById('auctionBidInput');
@@ -346,14 +404,32 @@ if (roomId) {
     updateControls(currentView);
     renderStatus();
     try {
-      const request = submitMatchAction(roomId, {
-        actionId: crypto.randomUUID(),
-        expectedRevision,
-        actionType,
-        payload
-      });
-      if (actionType === 'ROLL_DICE') await withTimeout(request, 12000, 'Dice request timed out');
-      else await request;
+      const liveAction = ['AUCTION_BID', 'AUCTION_WITHDRAW', 'AUCTION_CLOSE'].includes(actionType);
+      if (liveAction) {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const attemptedRevision = revision;
+          try {
+            await withTimeout(submitMatchAction(roomId, { actionId: crypto.randomUUID(),
+              expectedRevision: attemptedRevision, actionType, payload }), 10000, 'Auction request timed out');
+            break;
+          } catch (error) {
+            await recover();
+            const a = currentView?.auction;
+            if (a?.workflowId !== payload.workflowId || a.stage !== 'BIDDING') break;
+            const own = currentView.currentUserIndex;
+            if (actionType === 'AUCTION_BID' && a.bids[own] === payload.bid) break;
+            if (actionType === 'AUCTION_WITHDRAW' && a.withdrawn.includes(own)) break;
+            if (attempt === 2 || revision <= attemptedRevision || !actionAllowed(actionType, payload, false)) throw error;
+            if (actionType === 'AUCTION_BID' && payload.bid < (a.leaderId === null ? a.minimumBid : a.highestBid + a.increment)) {
+              throw new Error('नई ऊँची बोली आ गई है। नई राशि देखकर फिर बोली लगाएँ।');
+            }
+          }
+        }
+      } else {
+        const request = submitMatchAction(roomId, { actionId: crypto.randomUUID(), expectedRevision, actionType, payload });
+        if (actionType === 'ROLL_DICE') await withTimeout(request, 12000, 'Dice request timed out');
+        else await request;
+      }
       if (revision <= expectedRevision) await recover(true);
       else renderStatus(true);
     } catch (error) {
@@ -364,7 +440,7 @@ if (roomId) {
         rollingStartedAt = 0;
         visualActivity = '';
       }
-      await recover();
+      await recover().catch(scheduleRecoveryFallback);
       if (actionType === 'ROLL_DICE' && revision <= expectedRevision && currentView) {
         confirmedRollPresenter.settle(currentView.lastDice, currentView.revision);
       }
@@ -512,6 +588,11 @@ if (roomId) {
     ]) {
       const button = document.getElementById(id);
       if (button) lockButton(button, actionAllowed(actionType));
+    }
+    if (mapped.phase === 'AUCTION' && mapped.auction?.mode === 'LIVE') {
+      const input = document.getElementById('liveAuctionBidInput');
+      const allowed = actionAllowed('AUCTION_BID');
+      if (input) input.disabled = !allowed;
     }
     if (mapped.phase === 'AUCTION') {
       const input = document.getElementById('auctionBidInput');
@@ -823,6 +904,8 @@ if (roomId) {
     clearInterval(heartbeatTimer);
     clearTimeout(recoveryTimer);
     confirmedRollPresenter.cancel();
+    clearInterval(liveAuctionTimer);
+    delete window.royalLiveAuctionNow;
     aiController.dispose();
     controlObserver.disconnect();
     if (unsubscribe) unsubscribe();

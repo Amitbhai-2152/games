@@ -50,6 +50,9 @@ export function mapPlayerView(viewState, currentUserId) {
     humanCursor: 0,
     initiatorId: mapPlayerId(sourceAuction.initiatorId),
     winnerId: mapPlayerId(sourceAuction.winnerId),
+    leaderId: mapPlayerId(sourceAuction.leaderId),
+    withdrawn: (sourceAuction.withdrawn || []).map(mapPlayerId).filter(Number.isInteger),
+    bidHistory: (sourceAuction.bidHistory || []).map(entry => ({ ...entry, playerId: mapPlayerId(entry.playerId) })),
     bids: Object.fromEntries(Object.entries(sourceAuction.bids || {}).map(([id, bid]) => [mapPlayerId(id), bid])),
     bidByPlayerId: Object.fromEntries(Object.entries(sourceAuction.bids || {}).map(([id, bid]) => [mapPlayerId(id), bid])),
     bidReasons: Object.fromEntries(Object.entries(sourceAuction.bidReasons || {})
@@ -131,6 +134,9 @@ const ACTION_PHASES = {
   ACCEPT_TRADE: 'TRADE_RESPONSE',
   REJECT_TRADE: 'TRADE_RESPONSE',
   AUCTION_SEALED_BID: 'AUCTION',
+  AUCTION_BID: 'AUCTION',
+  AUCTION_WITHDRAW: 'AUCTION',
+  AUCTION_CLOSE: 'AUCTION',
   END_TURN: 'POST_ROLL'
 };
 
@@ -140,10 +146,18 @@ export function canSubmitBoardAction(actionType, view, userId, pending = false) 
     !(Array.isArray(requiredPhase) ? requiredPhase.includes(view.phase) : view.phase === requiredPhase)) return false;
   const activePlayer = view.players?.[view.currentPlayerIndex];
   const currentPlayer = view.players?.[view.currentUserIndex];
-  if (!currentPlayer || currentPlayer.serverId !== userId || currentPlayer.bankrupt) return false;
+  if (!currentPlayer || currentPlayer.serverId !== userId || (currentPlayer.bankrupt && actionType !== 'AUCTION_CLOSE')) return false;
   const ownsTurn = activePlayer?.serverId === userId;
 
+  if (['AUCTION_BID', 'AUCTION_WITHDRAW', 'AUCTION_CLOSE'].includes(actionType)) {
+    const a = view.auction;
+    if (a?.mode !== 'LIVE' || a.stage !== 'BIDDING') return false;
+    if (actionType === 'AUCTION_CLOSE') return true;
+    return a.activeBidders.includes(view.currentUserIndex) &&
+      !a.withdrawn.includes(view.currentUserIndex) && a.leaderId !== view.currentUserIndex;
+  }
   if (actionType === 'AUCTION_SEALED_BID') {
+    if (view.auction?.mode === 'LIVE') return false;
     return Boolean(view.auction?.stage === 'BIDDING' &&
       view.auction.activeBidders?.includes(view.currentUserIndex) &&
       !Object.prototype.hasOwnProperty.call(view.auction.bids || {}, view.currentUserIndex));
@@ -249,6 +263,7 @@ export function turnStatus(view, userId, { pending = false, activity = '' } = {}
     return ownTurn ? 'Your Turn — Waiting for Your Decision' : "Waiting for Opponent's Decision";
   }
   if (view?.phase === 'AUCTION') {
+    if (view.auction?.mode === 'LIVE') return 'Live auction — लाइव नीलामी';
     const ownBidder = view.auction?.activeBidders?.includes(view.currentUserIndex);
     const submitted = Object.prototype.hasOwnProperty.call(view.auction?.bids || {}, view.currentUserIndex);
     return ownBidder && !submitted ? 'Your Turn — Submit a Private Bid' : 'Waiting for Opponent’s Sealed Bid';

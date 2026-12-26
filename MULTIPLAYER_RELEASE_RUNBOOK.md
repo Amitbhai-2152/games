@@ -49,3 +49,10 @@ Run `node scripts/prepare-release-site.mjs` from the repository root. It creates
 - Database: migration 011 is additive and does not change game tables. If its history throttle causes a release issue, restore the prior history RPC body from migration 009; keep the cleanup RPC unused until diagnosed. Do not drop or truncate operational or game data as a rollback shortcut.
 - CAPTCHA: restore the previous Auth CAPTCHA setting only if the new setting blocks valid sessions; existing browser sessions should continue to be reused. Keep anonymous abuse controls in place and require CAPTCHA again before reopening unrestricted anonymous creation.
 - After rollback, re-run the create/join/reconnect/history acceptance checks against the rolled-back release.
+
+
+### Live ascending auction upgrade
+- Deploy the updated `royal-action` Edge Function before publishing the updated frontend. No SQL migration is required. Only matches started by the updated lobby opt in; existing matches and older host clients keep their sealed auction format. Ask every participant to refresh the game before joining a new live-auction match.
+- Minimum bid remains half list price with a ₹200 floor; additional bids must increase by at least ₹100. The highest bidder cannot withdraw their binding bid; others may permanently withdraw. One qualifying leader wins when all rivals withdraw, or when the 45-second server deadline expires (last valid bids maintain ten seconds up to a 90-second total limit). If no bids qualify, the property remains unowned.
+- Active browser clients request expiry; the server verifies the time and workflow ID and atomically settles. If all players leave, the match resolves the expired auction upon reconnect, rather than requiring a paid scheduler. The member-authenticated clock endpoint is rate-limited.
+- Verify on two separate devices: simultaneous bids (no automatic price increase), repeated rebids, permanent withdrawal, all-pass, last-second extension, closed leader disconnection, refresh, AI bidders, one result/charge, trade after award and subsequent dice turns. Check 320–1440px and landscape. Do not deploy while an active playtest is running.

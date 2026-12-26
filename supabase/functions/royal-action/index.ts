@@ -16,7 +16,7 @@ const CLIENT_ACTIONS = new Set([
   'TOGGLE_MORTGAGE', 'PAY_BAIL', 'USE_RESCUE_LOAN', 'COMPLETE_DEBT_PAYMENT',
   'PAY_RBI_LICENSE', 'DECLARE_RBI_INSOLVENCY', 'FINALIZE_RBI_AUDIT',
   'USE_RENT_SHIELD', 'USE_IT_RAID', 'USE_VANDE_BHARAT', 'USE_MAGNET_TRAP',
-  'START_AUCTION', 'AUCTION_SEALED_BID', 'PROPOSE_TRADE', 'ACCEPT_TRADE',
+  'START_AUCTION', 'AUCTION_SEALED_BID', 'AUCTION_BID', 'AUCTION_WITHDRAW', 'AUCTION_CLOSE', 'PROPOSE_TRADE', 'ACCEPT_TRADE',
   'REJECT_TRADE', 'END_TURN', 'DECLARE_BANKRUPTCY', 'CONFIRM_BANKRUPTCY'
 ]);
 
@@ -175,7 +175,8 @@ Deno.serve(async request => {
         aiSeats,
         startingCash: config.startingCash,
         jailRentAllowed: config.jailRentAllowed,
-        progressiveElimination: config.progressiveElimination
+        progressiveElimination: config.progressiveElimination,
+        auctionMode: body.liveAuction === true ? 'LIVE' : 'SEALED'
       });
     } catch {
       return respond({ error: 'Invalid match configuration' }, 400);
@@ -216,6 +217,18 @@ Deno.serve(async request => {
       return respond({ error: 'Manual dialogue was rejected' }, 400);
     }
     return respond({ event });
+  }
+
+  if (body.operation === 'auction-clock') {
+    if (typeof body.roomId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.roomId)) return respond({ error: 'Invalid room' }, 400);
+    const { data: member, error: memberError } = await admin.from('royal_members').select('user_id')
+      .eq('room_id', body.roomId).eq('user_id', user.id).maybeSingle();
+    if (memberError || !member) return respond({ error: 'Not a room member' }, 403);
+    const { error: limitError } = await admin.rpc('royal_check_rate_limit', {
+      p_user: user.id, p_scope: 'auction-clock', p_limit: 30, p_window: '1 minute'
+    });
+    if (limitError) return respond({ error: 'Clock request limit reached' }, 429);
+    return respond({ serverNow: Date.now() });
   }
 
   const aiAdvance = body.operation === 'ai-turn';
