@@ -18,3 +18,33 @@
 @media(max-width:600px) and (orientation:portrait){.royal-ending-scene{padding:calc(env(safe-area-inset-top) + 56px) max(14px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 20px) max(14px,env(safe-area-inset-left))}.royal-ending-close{overflow-y:auto;overscroll-behavior:contain}.royal-ending-close h1{font-size:clamp(3rem,14vw,5rem)}.royal-ending-mobile-guide{flex-direction:column}.royal-ending-mobile-guide p{max-width:100%}}
 @media(orientation:landscape) and (max-height:600px) and (max-width:1000px){.royal-ending-scene{padding:calc(env(safe-area-inset-top) + 40px) max(24px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 12px) max(24px,env(safe-area-inset-left))}.royal-ending-intro-copy{font-size:clamp(1.5rem,9vh,4.6rem);letter-spacing:.06em}.royal-ending-intro-copy strong{letter-spacing:.04em}.royal-ending-close{overflow-y:auto;overscroll-behavior:contain}.royal-ending-close h1{font-size:clamp(2.2rem,11vh,5rem);letter-spacing:.14em}.royal-ending-thanks,.royal-ending-brand,.royal-ending-tagline{margin-top:.35rem}.royal-ending-actions{gap:8px;margin-top:.8rem}.royal-ending-actions button{min-height:44px;padding:9px 13px;font-size:.9rem}.royal-ending-video-controls{gap:8px;padding:8px}}
 @media(prefers-reduced-motion:reduce){.royal-ending,.royal-ending::before,.royal-ending *{animation:none!important;transition:none!important;scroll-behavior:auto!important}.royal-ending-intro-copy span,.royal-ending-intro-copy strong,.royal-ending-thanks,.royal-ending-brand,.royal-ending-tagline,.royal-ending-actions{opacity:1;filter:none;transform:none}.royal-ending-particle{display:none}}
+
+/* Film-title treatment: quiet gold light, deliberate reveals, and a readable final card. */
+.royal-ending[data-stage="intro"],.royal-ending[data-stage="closing"]{
+  background:radial-gradient(ellipse at 50% 42%,#38250f 0%,#110d09 43%,#030303 78%);
+}
+.royal-ending[data-stage="video"]::before,.royal-ending[data-stage="video"] .royal-ending-particles{display:none}
+.royal-ending-frame{position:absolute;inset:clamp(13px,3.4vw,48px);border:1px solid #d4a74b52;pointer-events:none;opacity:0;animation:royalFrameIn 1.2s ease .12s both}
+.royal-ending-frame::before,.royal-ending-frame::after{content:"";position:absolute;width:clamp(36px,9vw,130px);height:clamp(36px,9vw,130px);border:2px solid #eecb79;filter:drop-shadow(0 0 8px #cf9e4970)}
+.royal-ending-frame::before{top:-1px;left:-1px;border-right:0;border-bottom:0}
+.royal-ending-frame::after{bottom:-1px;right:-1px;border-left:0;border-top:0}
+.royal-ending-intro-copy{position:relative;display:flex;flex-direction:column;align-items:center;gap:.06em;font-size:clamp(2rem,7.2vw,6.7rem);max-width:90%;line-height:1.03}
+.royal-ending-intro-copy strong{font-size:1.16em;letter-spacing:.075em;background-image:linear-gradient(105deg,#8b5926,#ffe9a8 24%,#d4a852 47%,#fff5d7 57%,#a57329 75%,#e9c980);text-shadow:none}
+.royal-ending-intro-copy span:last-child{animation-delay:2.1s,2.1s}
+.royal-ending-intro-copy::after{content:"";width:min(65%,380px);height:1px;margin-top:.28em;background:linear-gradient(90deg,transparent,#ffe3a0,transparent);transform:scaleX(0);animation:royalLineIn 1s ease 2.55s forwards}
+.royal-ending-close{justify-content:safe center;overflow-y:auto;overscroll-behavior:contain}
+.royal-ending-close h1{font-size:clamp(3.4rem,13vw,9.5rem);line-height:1.04;letter-spacing:.15em;text-indent:.15em;background:linear-gradient(115deg,#b4863b,#fff2c6 46%,#d1a254 68%,#f5d793);background-clip:text;-webkit-background-clip:text;color:transparent;text-shadow:none;animation:royalEndingReveal 1.15s cubic-bezier(.18,.8,.22,1) both}
+.royal-ending-divider{width:min(56%,340px);height:1px;background:linear-gradient(90deg,transparent,#ffe3a0,transparent);transform:scaleX(0);animation:royalLineIn .9s ease .55s forwards}
+.royal-ending-thanks{animation-delay:.8s}.royal-ending-brand{animation-delay:1.15s}.royal-ending-tagline{animation-delay:1.45s}.royal-ending-actions{animation-delay:1.65s}
+.royal-ending-actions button:first-child,.royal-ending-video-controls [data-action="play"]{background:linear-gradient(135deg,#f5d994,#b48132);color:#190e06;font-weight:800;border-color:#ffe5a9;box-shadow:0 4px 26px #c997464a}
+.royal-ending-actions button:first-child:focus-visible,.royal-ending-video-controls [data-action="play"]:focus-visible{background:#ffe2a1;color:#190e06}
+.royal-ending-playback-status{position:absolute;z-index:4;top:48%;left:50%;transform:translate(-50%,-50%);width:min(85%,34rem);padding:17px 20px;border:1px solid #d9b65c87;border-radius:14px;background:#090806ed;color:#fff0c5;font:600 clamp(.95rem,2.8vw,1.1rem)/1.5 system-ui,sans-serif;text-align:center;box-shadow:0 12px 50px #000a}
+.royal-ending[data-playback="gesture"] .royal-ending-video-controls [data-action="play"],.royal-ending[data-playback="retry"] .royal-ending-video-controls [data-action="play"]{min-width:min(220px,70vw)}
+@keyframes royalFrameIn{from{opacity:0;transform:scale(.97)}to{opacity:1;transform:scale(1)}}
+@keyframes royalLineIn{to{transform:scaleX(1)}}
+@media(max-width:600px){.royal-ending-intro-copy{font-size:clamp(1.85rem,8.6vw,3.85rem);letter-spacing:.05em}.royal-ending-intro-copy strong{letter-spacing:.045em}.royal-ending-close h1{font-size:clamp(2.6rem,12.5vw,5rem)}}
+@media(orientation:landscape) and (max-height:600px){.royal-ending-intro-copy{font-size:clamp(1.4rem,9vh,4.5rem)}.royal-ending-close h1{font-size:clamp(2rem,11vh,4.5rem)}.royal-ending-close .royal-ending-actions{margin-top:.65rem}.royal-ending-playback-status{top:43%;padding:10px 13px}.royal-ending-frame{inset:12px}}
+@media(prefers-reduced-motion:reduce){.royal-ending-frame{opacity:1;transform:none}.royal-ending-divider,.royal-ending-intro-copy::after{transform:none}}
+/* Keep the actual video on a simple compositor layer, never blur/scale decoded frames. */
+.royal-ending-video-scene{animation:royalVideoFade .25s ease both}
+@keyframes royalVideoFade{from{opacity:0}to{opacity:1}}

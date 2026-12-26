@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
 import {
   canSubmitBoardAction,
   confirmedRollTransition,
@@ -1523,4 +1524,47 @@ test('mobile multiplayer shell relocates existing controls and reattaches them a
     assert.match(originalGameHtml, new RegExp(`id="${id}"`));
   }
   assert.match(boardClientSource, /updateControls\(mapped\)/, 'mobile relocation must retain authoritative permission updates');
+});
+
+test('control observer ignores cosmetic mutations and checks only new gameplay buttons', () => {
+  const source = boardClientSource.slice(boardClientSource.indexOf('function collectAddedGameplayButtons('), boardClientSource.indexOf('function updateControls('));
+  const button = handler => ({nodeType:1,isConnected:true,matches:()=>true,querySelectorAll:()=>[],handler});
+  const roll = button('handleRollDice'), buy = button('handleBuyProperty'), cosmetic = button('toggleSound'), trade = button('openTradeModal');
+  const container = {nodeType:1,isConnected:true,matches:()=>false,querySelectorAll:()=>[buy,trade,cosmetic]};
+  const sandbox = {handlerName: node=>node.handler, HANDLER_ACTIONS:{handleRollDice:'ROLL_DICE',handleBuyProperty:'BUY_PROPERTY'}, isGameplayHandler:()=>false};
+  vm.createContext(sandbox);
+  vm.runInContext(source,sandbox);
+  const irrelevant = Array.from({length:100},()=>({addedNodes:[{nodeType:3},cosmetic]}));
+  assert.equal(sandbox.collectAddedGameplayButtons(irrelevant).size,0,'100 cosmetic mutations require no permission pass');
+  assert.deepEqual([...sandbox.collectAddedGameplayButtons([{addedNodes:[roll,container,roll,{...buy,isConnected:false}]}])],[roll,buy,trade]);
+  assert.match(boardClientSource,/if \(buttons.size\) updateControls\(currentView, buttons\)/);
+  assert.match(boardClientSource,/if \(addedButtons\) return;/);
+});
+
+test('reusable auction buttons recover eligibility and unchanged permissions avoid DOM writes', () => {
+  const source = boardClientSource.slice(boardClientSource.indexOf('const serverManagedButtonIds'), boardClientSource.indexOf('function ownPlayer'));
+  const attributes = new Map();
+  const classes = new Set();
+  let writes = 0, disabled = true;
+  const button = {id:'auctionSubmitBidButton',dataset:{},
+    get disabled(){return disabled;},set disabled(value){writes++;disabled=value;},
+    get title(){return attributes.get('title');},set title(value){writes++;attributes.set('title',value);},
+    hasAttribute(name){if(name==='data-royal-rule-disabled')return 'royalRuleDisabled' in this.dataset;if(name==='data-royal-original-title')return 'royalOriginalTitle' in this.dataset;return attributes.has(name);},
+    getAttribute:name=>attributes.get(name)??null,
+    setAttribute(name,value){writes++;attributes.set(name,value);},
+    removeAttribute(name){writes++;attributes.delete(name);},
+    classList:{contains:name=>classes.has(name),toggle(name,value){writes++;if(value)classes.add(name);else classes.delete(name);}}
+  };
+  const sandbox = {};
+  vm.createContext(sandbox);
+  vm.runInContext(source,sandbox);
+  sandbox.lockButton(button,false,'Not your bid');
+  sandbox.lockButton(button,true);
+  assert.equal(button.disabled,false,'previous auction cannot permanently disable a new eligible bid');
+  writes=0;
+  sandbox.lockButton(button,true);
+  assert.equal(writes,0,'identical permission makes zero DOM writes');
+  const propertyButton = {...button,id:'dynamicPropertyButton',dataset:{},disabled:true};
+  sandbox.lockButton(propertyButton,true);
+  assert.equal(propertyButton.disabled,true,'static affordability restrictions remain intact');
 });
