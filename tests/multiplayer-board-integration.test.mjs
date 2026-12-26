@@ -1949,7 +1949,7 @@ test('foreground watchdog coalesces heartbeats and reads even when realtime repo
   let reads=0, beats=0, finish;
   const sandbox={
     disposed:false,document:{hidden:false},heartbeatPending:false,currentView:{phase:'PRE_ROLL'},
-    unsubscribe:()=>{},initializationPromise:null,roomId:'room',
+    unsubscribe:()=>{},initializationPromise:null,roomId:'room',recoveryMenu:{hidden:true},
     heartbeat:()=>{beats++;return new Promise(resolve=>{finish=resolve;});},
     withTimeout:promise=>promise,recover:async()=>{reads++;},
     requireRecovery(){},scheduleRecoveryFallback(){},initializeMatch:async()=>{}

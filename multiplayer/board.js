@@ -5,6 +5,7 @@ import {
   readMatchHistoryPage,
   readAuctionClock,
   readPlayerView,
+  registerRecoveryCode, readSeatRoster, requestTemporaryAi, resumeHumanSeat,
   sendManualDialogue,
   submitMatchAction,
   subscribeToPlayerView
@@ -19,6 +20,7 @@ import {
   powerCardPermission
 } from './board-state.mjs';
 import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, createAuctionRevealController, withTimeout } from './presentation-events.mjs';
+import { createRecoveryCode, stablePlayerId } from './seat-recovery.mjs';
 import { createManualDialogueReceiver, createMemeEchoGate } from './manual-dialogue.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
@@ -399,7 +401,7 @@ if (roomId) {
         }
         if (actionType === 'USE_MAGNET_TRAP') {
           const target = currentView.players
-            .filter(player => !player.bankrupt && player.serverId !== userId && !player.inJail && player.cash >= 200)
+            .filter(player => !player.bankrupt && player.serverId !== (currentView.stablePlayerId ?? userId) && !player.inJail && player.cash >= 200)
             .sort((a, b) => b.cash - a.cash)[0];
           if (!target) throw new Error('No eligible opponent for this card.');
           payload.victimId = target.serverId;
@@ -876,7 +878,7 @@ if (roomId) {
 
   document.addEventListener('keydown', event => {
     const target = event.target;
-    if (target?.closest?.('input, select, textarea, button, a, [role="button"], [contenteditable="true"]')) return;
+    if (!recoveryMenu.hidden || target?.closest?.('input, select, textarea, button, a, [role="button"], [contenteditable="true"]')) return;
     if ([
       'setupModal', 'deedModal', 'auctionModal', 'tradeModal', 'tradeResponseModal',
       'luckFortuneModal', 'rulesModal', 'debtModal', 'fairnessModal', 'ledgerModal',
@@ -915,6 +917,97 @@ if (roomId) {
       return false;
     }
   };
+  // Secondary match management; no persistent banner and no gameplay mutations
+  // through the DOM. All ownership/AI control changes use the authenticated Edge.
+  const recoveryMenuButton=document.createElement('button');
+  recoveryMenuButton.type='button';
+  recoveryMenuButton.id='royalSeatRecoveryMenu';
+  recoveryMenuButton.className='px-2 py-1 rounded-lg bg-teal-950/90 border border-teal-400/60 text-teal-200 text-[11px] font-bold';
+  recoveryMenuButton.textContent='मैच रिकवरी';
+  document.querySelector('#toolbarMore .toolbar-more-panel')?.append(recoveryMenuButton);
+  const recoveryMenu=document.createElement('section');
+  recoveryMenu.hidden=true;
+  recoveryMenu.setAttribute('role','dialog');
+  recoveryMenu.setAttribute('aria-label','मैच रिकवरी');
+  Object.assign(recoveryMenu.style,{position:'fixed',zIndex:'10002',top:'max(16px, env(safe-area-inset-top))',left:'50%',transform:'translateX(-50%)',width:'min(92vw,460px)',maxHeight:'80vh',overflowY:'auto',background:'#171c26',border:'1px solid #bba16a',borderRadius:'14px',padding:'16px',color:'#fff',boxShadow:'0 12px 45px #000a'});
+  const makeButton=(label,fn)=>{
+    const button=document.createElement('button');button.type='button';button.textContent=label;
+    Object.assign(button.style,{padding:'9px 12px',minHeight:'44px',border:'1px solid #6b8790',borderRadius:'8px',margin:'4px',background:'#143c4a',color:'#fff'});
+    button.addEventListener('click',fn);return button;
+  };
+  const heading=document.createElement('h2');heading.textContent='मैच रिकवरी';
+  const recoveryHelp=document.createElement('p');recoveryHelp.textContent='अपनी निजी रिकवरी कुंजी सुरक्षित रखें। नया कोड बनाने पर पुराना कोड रद्द हो जाएगा। इसे किसी अन्य खिलाड़ी से साझा न करें।';
+  const recoveryMessage=document.createElement('p');recoveryMessage.setAttribute('role','status');recoveryMessage.style.overflowWrap='anywhere';
+  const recoveryCodeField=document.createElement('textarea');recoveryCodeField.readOnly=true;recoveryCodeField.rows=3;recoveryCodeField.hidden=true;
+  recoveryCodeField.autocomplete='off';recoveryCodeField.setAttribute('aria-label','Private recovery code');
+  Object.assign(recoveryCodeField.style,{width:'100%',background:'#10151b',color:'#f5e2a4',border:'1px solid #bd9a50',borderRadius:'8px',padding:'8px',overflowWrap:'anywhere'});
+  const rosterBox=document.createElement('div');
+  let recoveryCandidate=null, recoveryControlBusy=false, rosterRequest=0;
+  const closeRecoveryMenu=()=>{recoveryMenu.hidden=true;rosterRequest++;recoveryCodeField.value='';recoveryCodeField.hidden=true;recoveryMenuButton.focus();};
+  const closeRecoveryButton=makeButton('बंद करें',closeRecoveryMenu);
+  const generateButton=makeButton('नया निजी कोड बनाएँ',async()=>{
+    if(recoveryControlBusy||disposed||!currentView||currentView.phase==='GAME_OVER')return;
+    if(!recoveryCandidate&&!window.confirm('नया कोड बनाने पर पुराना रिकवरी कोड रद्द हो जाएगा। जारी रखें?'))return;
+    recoveryControlBusy=true;generateButton.disabled=true;
+    try{
+      recoveryCandidate ||= createRecoveryCode(roomId);
+      const code=recoveryCandidate;
+      recoveryCodeField.value=code;recoveryCodeField.hidden=false;
+      recoveryMessage.textContent='कोड रजिस्टर हो रहा है… पुष्टि के बाद इसे निजी रूप से सुरक्षित रखें।';
+      const result=await withTimeout(registerRecoveryCode(code),12000,'Registration not confirmed; retry with the same code');
+      if(result?.registered!==true)throw new Error('Registration not confirmed');
+      recoveryMessage.textContent='रिकवरी कोड तैयार है। इसे कॉपी करके सुरक्षित रखें।';
+      recoveryCandidate=null;
+    }catch(e){recoveryMessage.textContent='कोड की पुष्टि नहीं हुई। फिर प्रयास करें: '+e.message;}
+    finally{recoveryControlBusy=false;generateButton.disabled=false;}
+  });
+  const copyRecoveryButton=makeButton('कोड कॉपी करें',async()=>{
+    if(!recoveryCodeField.value)return;
+    try{await navigator.clipboard.writeText(recoveryCodeField.value);recoveryMessage.textContent='कोड कॉपी हुआ। इसे निजी रखें।';}
+    catch{recoveryCodeField.select();recoveryMessage.textContent='कोड को चुनकर कॉपी करें।';}
+  });
+  async function changeControl(kind,playerId){
+    if(recoveryControlBusy||busy||recoveryRequired||disposed||!currentView)return;
+    if(kind==='takeover'&&!window.confirm('इस खिलाड़ी की अनुपस्थिति में AI उसकी ओर से खेल निर्णय ले सकता है। क्या आप सहमत हैं?'))return;
+    recoveryControlBusy=true;busy=true;
+    try{
+      updateControls(currentView);
+      const requestedRevision=revision;
+      const result=await withTimeout(kind==='takeover'?requestTemporaryAi(roomId,playerId,requestedRevision):resumeHumanSeat(roomId,requestedRevision),12000,'Seat control request timed out');
+      if(Number.isSafeInteger(result?.revision))minimumConfirmedRevision=Math.max(minimumConfirmedRevision,result.revision);
+      requireRecovery();await recover(true);
+      recoveryMessage.textContent=kind==='takeover'?'AI अस्थायी रूप से खेल रहा है।':'आपका नियंत्रण वापस आ गया है।';
+    }catch(e){requireRecovery();await recover().catch(scheduleRecoveryFallback);recoveryMessage.textContent='नियंत्रण की पुष्टि नहीं हुई। स्थिति देखकर फिर प्रयास करें।';}
+    finally{busy=false;recoveryControlBusy=false;if(currentView)updateControls(currentView);if(!recoveryMenu.hidden)void refreshRecoveryRoster();}
+  }
+  async function refreshRecoveryRoster(){
+    const sequence=++rosterRequest;
+    try{
+      const result=await withTimeout(readSeatRoster(roomId),9000,'Roster unavailable');
+      if(disposed||recoveryMenu.hidden||sequence!==rosterRequest)return;
+      rosterBox.replaceChildren();
+      const title=document.createElement('h3');title.textContent='खिलाड़ियों की स्थिति';rosterBox.append(title);
+      for(const member of result.members){
+        const playerId=stablePlayerId(member),player=currentView?.players.find(p=>p.serverId===playerId);
+        const elapsed=Date.now()-Date.parse(member.last_seen_at);
+        const line=document.createElement('div');
+        line.style.cssText='display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #3b4654;overflow-wrap:anywhere';
+        const name=document.createElement('span');name.textContent=member.display_name+' — '+(player?.isAI?'अस्थायी AI':member.connected&&elapsed<45000?'ऑनलाइन':'डिस्कनेक्ट');
+        line.append(name);
+        if(result.status==='IN_MATCH'&&member.user_id===userId&&player?.isAI)line.append(makeButton('अपनी सीट वापस लें',()=>void changeControl('resume',playerId)));
+        if(result.status==='IN_MATCH'&&result.hostId===userId&&member.user_id!==userId&&elapsed>=120000&&player&&!player.isAI&&!player.bankrupt&&
+          currentView?.players[currentView.currentPlayerIndex]?.serverId===playerId&&['PRE_ROLL','POST_ROLL','ACTION_DECISION'].includes(currentView.phase)) {
+          line.append(makeButton('अस्थायी AI',()=>void changeControl('takeover',playerId)));
+        }
+        rosterBox.append(line);
+      }
+    }catch(e){if(!recoveryMenu.hidden&&sequence===rosterRequest)rosterBox.textContent='खिलाड़ियों की स्थिति उपलब्ध नहीं है। फिर खोलकर प्रयास करें।';}
+  }
+  recoveryMenu.append(heading,recoveryHelp,generateButton,copyRecoveryButton,recoveryCodeField,recoveryMessage,rosterBox,closeRecoveryButton);
+  document.body.append(recoveryMenu);
+  recoveryMenuButton.addEventListener('click',()=>{recoveryMenu.hidden=false;closeRecoveryButton.focus();void refreshRecoveryRoster();});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!recoveryMenu.hidden){event.preventDefault();closeRecoveryMenu();}},true);
+
   function reconnect() {
     if (disposed) return;
     clearTimeout(recoveryTimer);
@@ -960,6 +1053,7 @@ if (roomId) {
       .finally(() => { heartbeatPending = false; });
     if (!unsubscribe && !initializationPromise) void initializeMatch().catch(scheduleRecoveryFallback);
     else void recover().catch(scheduleRecoveryFallback);
+    if (!recoveryMenu.hidden) void refreshRecoveryRoster();
   }
 
   const initializeMatch = () => {

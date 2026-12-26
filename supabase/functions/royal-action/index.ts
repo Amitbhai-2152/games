@@ -7,6 +7,7 @@ import {
   createMatch,
   getServerAiActor
 } from '../../../multiplayer/engine.mjs';
+import { validRecoveryUuid, validRecoverySecret, hashRecoverySecret, stablePlayerId, buildControllerViews, changeSeatControl } from '../../../multiplayer/seat-recovery.mjs';
 import { validateReadyRoomRoster } from '../../../multiplayer/room-config.mjs';
 
 const MAX_REQUEST_BYTES = 32 * 1024;
@@ -108,6 +109,83 @@ Deno.serve(async request => {
   const body = await readBoundedJson(request);
   if (!body) return respond({ error: 'Invalid request' }, 400);
   const admin = createClient(url, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
+
+  if (['recovery-register','recovery-claim','seat-takeover','seat-resume'].includes(String(body.operation))) {
+    const roomId = body.roomId;
+    const operation = String(body.operation);
+    if (!validRecoveryUuid(roomId)) return respond({ error: 'Recovery unavailable' }, 400);
+    // These limits execute in a separate transaction, including unsuccessful claims.
+    const { error: limitError } = await admin.rpc('royal_check_rate_limit', {
+      p_user: user.id, p_scope: operation, p_limit: 6, p_window: '1 minute'
+    });
+    if (limitError) return respond({ error: 'Too many recovery requests; retry later' }, 429);
+    if (operation === 'recovery-register') {
+      if (!validRecoverySecret(body.secret)) return respond({ error: 'Recovery unavailable' }, 400);
+      const hash = await hashRecoverySecret(body.secret);
+      const { error } = await admin.rpc('royal_register_seat_recovery', {
+        p_room_id: roomId, p_actor_id: user.id, p_key_hash: hash
+      });
+      return error ? respond({ error: 'Recovery unavailable' }, 409) : respond({ roomId, registered: true });
+    }
+    const { data: members, error: membersError } = await admin.from('royal_members')
+      .select('user_id,seat_player_id,seat').eq('room_id', roomId);
+    if (membersError || !members?.length) return respond({ error: 'Recovery unavailable' }, 409);
+    let targetId;
+    let oldHash = null, nextHash = null;
+    let kind = operation === 'seat-takeover' ? 'takeover' : 'resume';
+    if (operation === 'recovery-claim') {
+      kind = 'claim';
+      if (!validRecoverySecret(body.secret) || !validRecoverySecret(body.nextSecret) || body.secret === body.nextSecret) {
+        return respond({ error: 'Recovery unavailable' }, 400);
+      }
+      oldHash = await hashRecoverySecret(body.secret);
+      nextHash = await hashRecoverySecret(body.nextSecret);
+      const { data: key, error: keyError } = await admin.from('royal_seat_recovery_keys')
+        .select('player_id,key_hash').eq('room_id', roomId).in('key_hash', [oldHash,nextHash]);
+      if (keyError || key?.length !== 1) return respond({ error: 'Recovery unavailable' }, 409);
+      targetId = key[0].player_id;
+      const target = members.find(member => stablePlayerId(member) === targetId);
+      if (!target) return respond({ error: 'Recovery unavailable' }, 409);
+      // A lost success response can be retried with the same old/new pair.
+      // The rotated key only confirms the claim for its current controller.
+      if (key[0].key_hash === nextHash) {
+        if (target.user_id !== user.id) return respond({ error: 'Recovery unavailable' }, 409);
+        return respond({ roomId, recovered: true });
+      }
+      if (members.some(member => member.user_id === user.id && stablePlayerId(member) !== targetId)) {
+        return respond({ error: 'Recovery unavailable' }, 409);
+      }
+    } else if (kind === 'takeover') {
+      if (!validRecoveryUuid(body.playerId)) return respond({ error: 'Seat control unavailable' }, 400);
+      targetId = body.playerId;
+      // The database rechecks host, heartbeat, phase and membership under locks.
+      const { data: room } = await admin.from('royal_rooms').select('host_id').eq('id',roomId).maybeSingle();
+      if (room?.host_id !== user.id) return respond({ error: 'Seat control unavailable' }, 403);
+    } else {
+      const member = members.find(row => row.user_id === user.id);
+      if (!member) return respond({ error: 'Seat control unavailable' }, 403);
+      targetId = stablePlayerId(member);
+    }
+    const { data: match, error: matchError } = await admin.from('royal_matches')
+      .select('revision,private_state').eq('room_id',roomId).maybeSingle();
+    if (matchError || !match || match.private_state?.revision !== match.revision) return respond({ error: 'Recovery unavailable' },409);
+    // Explicit AI requests must refer to the revision the user saw; claims can
+    // always recover the latest authoritative state (but their commit is CAS).
+    if (kind !== 'claim' && body.expectedRevision !== match.revision) return respond({error:'Match changed; refresh and retry'},409);
+    try {
+      const next = changeSeatControl(match.private_state,targetId,kind === 'takeover');
+      const controllers = kind === 'claim' ? members.map(member => stablePlayerId(member) === targetId
+        ? { ...member, user_id:user.id, seat_player_id:targetId } : member) : members;
+      const views = buildControllerViews(next,controllers,buildPlayerView);
+      const { error } = await admin.rpc('royal_apply_seat_control', {
+        p_room_id:roomId,p_actor_id:user.id,p_target_id:targetId,p_kind:kind,
+        p_old_hash:oldHash,p_next_hash:nextHash,p_expected_revision:match.revision,
+        p_private_state:next,p_player_views:views
+      });
+      return error ? respond({error:'Seat control unavailable or match changed; retry'},409)
+        : respond({roomId, recovered:kind==='claim',revision:next.revision});
+    } catch { return respond({error:'Seat control unavailable'},409); }
+  }
 
   if (body.operation === 'room-create') {
     if (typeof body.displayName !== 'string') return respond({ error: 'Invalid player name' }, 400);
@@ -251,7 +329,7 @@ Deno.serve(async request => {
 
   const { data: member, error: memberError } = await admin
     .from('royal_members')
-    .select('user_id')
+    .select('user_id,seat_player_id')
     .eq('room_id', body.roomId)
     .eq('user_id', user.id)
     .maybeSingle();
@@ -300,7 +378,10 @@ Deno.serve(async request => {
     return respond({ error: 'Authoritative state requires recovery' }, 409);
   }
 
-  const actorId = aiAdvance ? getServerAiActor(state) : user.id;
+  const controllerPlayerId = stablePlayerId(member);
+  const controlledPlayer = state.players.find((player: { id: string }) => player.id === controllerPlayerId);
+  if (!controlledPlayer || (!aiAdvance && controlledPlayer.isAI)) return respond({ error: 'Seat is AI controlled or unavailable' }, 409);
+  const actorId = aiAdvance ? getServerAiActor(state) : controllerPlayerId;
   if (!actorId) return respond({ error: 'No server-authorized AI action is pending' }, 409);
   let transition;
   try {
@@ -321,21 +402,21 @@ Deno.serve(async request => {
 
   const { data: memberRows, error: memberRowsError } = await admin
     .from('royal_members')
-    .select('user_id')
+    .select('user_id,seat_player_id')
     .eq('room_id', body.roomId);
   if (memberRowsError || !memberRows) return respond({ error: 'Player views unavailable' }, 500);
-  const views = memberRows.map(row => ({
-    userId: row.user_id,
-    view: buildPlayerView(transition.state, row.user_id)
-  }));
+  let views;
+  try { views = buildControllerViews(transition.state,memberRows,buildPlayerView); }
+  catch { return respond({ error:'Player views unavailable' },409); }
   const result = {
     revision: transition.appliedRevision,
     actionId: body.actionId,
     actionType
   };
-  const { data: committed, error: commitError } = await admin.rpc('royal_commit_authoritative_transition', {
+  const { data: committed, error: commitError } = await admin.rpc('royal_commit_controlled_transition', {
     p_room_id: body.roomId,
     p_actor_id: user.id,
+    p_player_id: controllerPlayerId,
     p_action_id: body.actionId,
     p_expected_revision: body.expectedRevision,
     p_action_type: actionType,

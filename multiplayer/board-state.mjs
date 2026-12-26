@@ -14,7 +14,12 @@ export function mapPlayerView(viewState, currentUserId) {
     throw new Error('Authoritative player roster is invalid');
   }
   const playerIndexes = new Map(players.map((player, index) => [player.id, index]));
-  const currentPlayerIndex = players.findIndex(player => player.id === currentUserId);
+  const hasControllerBinding = viewState.viewerUserId !== undefined || viewState.viewerPlayerId !== undefined;
+  if (hasControllerBinding && (viewState.viewerUserId !== currentUserId || typeof viewState.viewerPlayerId !== 'string')) {
+    throw new Error('This account does not own the player view');
+  }
+  const stableId = hasControllerBinding ? viewState.viewerPlayerId : currentUserId;
+  const currentPlayerIndex = players.findIndex(player => player.id === stableId);
   if (currentPlayerIndex < 0) throw new Error('This account has no player view for the match');
   if (viewState.currentPlayerIndex < 0 || viewState.currentPlayerIndex >= players.length) {
     throw new Error('Authoritative turn index is invalid');
@@ -84,6 +89,8 @@ export function mapPlayerView(viewState, currentUserId) {
     currentPlayerIndex: viewState.currentPlayerIndex,
     aiActionPending: viewState.serverAiPending === true,
     currentUserIndex: currentPlayerIndex,
+    authenticatedUserId: currentUserId,
+    stablePlayerId: stableId,
     players: players.map((player, id) => ({
       ...player,
       id,
@@ -144,9 +151,11 @@ export function canSubmitBoardAction(actionType, view, userId, pending = false) 
   const requiredPhase = ACTION_PHASES[actionType];
   if (!requiredPhase || !view || pending ||
     !(Array.isArray(requiredPhase) ? requiredPhase.includes(view.phase) : view.phase === requiredPhase)) return false;
+  if (view.authenticatedUserId !== undefined && view.authenticatedUserId !== userId) return false;
+  userId = view.stablePlayerId ?? userId;
   const activePlayer = view.players?.[view.currentPlayerIndex];
   const currentPlayer = view.players?.[view.currentUserIndex];
-  if (!currentPlayer || currentPlayer.serverId !== userId || (currentPlayer.bankrupt && actionType !== 'AUCTION_CLOSE')) return false;
+  if (!currentPlayer || currentPlayer.isAI || currentPlayer.serverId !== userId || (currentPlayer.bankrupt && actionType !== 'AUCTION_CLOSE')) return false;
   const ownsTurn = activePlayer?.serverId === userId;
 
   if (['AUCTION_BID', 'AUCTION_WITHDRAW', 'AUCTION_CLOSE'].includes(actionType)) {
@@ -217,8 +226,10 @@ export function powerCardPermission(cardIndex, cardType, view, userId, pending =
   const denied = reason => ({ allowed: false, reason });
   const actionType = POWER_CARD_ACTIONS[cardType];
   if (!actionType || !view || !Number.isInteger(cardIndex) || cardIndex < 0) return denied('यह कार्ड उपलब्ध नहीं है।');
+  if (view.authenticatedUserId !== undefined && view.authenticatedUserId !== userId) return denied('केवल आपके अपने गुप्त कार्ड उपलब्ध हैं।');
   const player = view.players?.[view.currentUserIndex];
-  if (!player || player.serverId !== userId) return denied('केवल आपके अपने गुप्त कार्ड उपलब्ध हैं।');
+  const playerId = view.stablePlayerId ?? userId;
+  if (!player || player.serverId !== playerId) return denied('केवल आपके अपने गुप्त कार्ड उपलब्ध हैं।');
   if (player.bankrupt) return denied('दिवालिया खिलाड़ी कार्ड नहीं चला सकता।');
   if (player.isAI) return denied('AI के कार्ड सर्वर नियंत्रित करता है।');
   const card = player.powerCards?.[cardIndex];
@@ -229,13 +240,13 @@ export function powerCardPermission(cardIndex, cardType, view, userId, pending =
     return denied('यह कार्ड इस खेल चरण में उपलब्ध नहीं है।');
   }
   if (pending) return denied('सर्वर की मौजूदा कार्रवाई की पुष्टि की प्रतीक्षा करें।');
-  if (view.players?.[view.currentPlayerIndex]?.serverId !== userId) return denied('कार्ड केवल आपकी सक्रिय बारी में चल सकता है।');
+  if (view.players?.[view.currentPlayerIndex]?.serverId !== playerId) return denied('कार्ड केवल आपकी सक्रिय बारी में चल सकता है।');
 
   if (cardType === 'RENT_SHIELD' && player.rentShieldActive) {
     return denied('रेंट शील्ड पहले से सक्रिय है।');
   }
   if (cardType === 'IT_RAID' && !view.players.some(item =>
-    item.serverId !== userId && !item.bankrupt && item.cash >= 10)) {
+    item.serverId !== playerId && !item.bankrupt && item.cash >= 10)) {
     return denied('छापे के लिए किसी सक्रिय विरोधी के पास पर्याप्त नकदी नहीं है।');
   }
   if (cardType === 'MAGNET_TRAP') {
@@ -243,7 +254,7 @@ export function powerCardPermission(cardIndex, cardType, view, userId, pending =
       property?.ownerId === view.currentUserIndex && property.mortgaged === false);
     if (!ownsProperty) return denied('मैग्नेट ट्रैप के लिए बिना गिरवी की शहर या सेवा संपत्ति चाहिए।');
     const hasVictim = view.players.some(item =>
-      item.serverId !== userId && !item.bankrupt && !item.inJail && item.cash >= 200);
+      item.serverId !== playerId && !item.bankrupt && !item.inJail && item.cash >= 200);
     if (!hasVictim) return denied('मैग्नेट ट्रैप के लिए नकदी वाला सक्रिय विरोधी उपलब्ध नहीं है।');
   }
 
@@ -255,7 +266,7 @@ export function powerCardPermission(cardIndex, cardType, view, userId, pending =
 
 export function turnStatus(view, userId, { pending = false, activity = '' } = {}) {
   const activePlayer = view?.players?.[view.currentPlayerIndex];
-  const ownTurn = activePlayer?.serverId === userId;
+  const ownTurn = activePlayer?.serverId === (view.stablePlayerId ?? userId) && (view.authenticatedUserId === undefined || view.authenticatedUserId === userId);
   if (activity === 'rolling') return ownTurn ? 'Rolling Dice…' : 'Opponent Rolling Dice';
   if (activity === 'moving') return ownTurn ? 'Moving your token…' : 'Opponent Moving';
   if (pending) return 'Submitting action…';
