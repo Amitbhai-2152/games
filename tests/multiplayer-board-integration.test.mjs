@@ -1568,3 +1568,59 @@ test('reusable auction buttons recover eligibility and unchanged permissions avo
   sandbox.lockButton(propertyButton,true);
   assert.equal(propertyButton.disabled,true,'static affordability restrictions remain intact');
 });
+
+test('six meme clips map deterministically to public gameplay events, never victory or private data', async () => {
+  const { MEME_FILES, chooseMeme } = await import('../multiplayer/meme-audio.mjs');
+  assert.equal(new Set(MEME_FILES).size, 6);
+  const cases = [
+    [{type:'roll',d1:1,d2:1}, 'aayein.mp3'],
+    [{type:'ledger',category:'rent',delta:-1200}, 'are-baap-re.mp3'],
+    [{type:'auction-start'}, 'abhi-maza-aayega-na-bhidu.mp3'],
+    [{type:'jail'}, 'fahh.mp3'],
+    [{type:'bankruptcy'}, 'fahh.mp3'],
+    [{type:'roll',d1:6,d2:6}, 'dhin-tana-dhin.mp3'],
+    [{type:'auction-result',winnerIndex:null}, 'ye-kya-bak-rahe-ho.mp3']
+  ];
+  for (const [event, filename] of cases) assert.equal(chooseMeme([event]), filename);
+  assert.equal(chooseMeme([{type:'ledger',category:null,delta:-999999}]), null);
+  assert.equal(chooseMeme([{type:'roll',d1:2,d2:3}]), null);
+  assert.equal(chooseMeme([{type:'bankruptcy'}, {type:'victory'}]), null);
+  assert.equal(chooseMeme([cases[0][0],cases[5][0]]), 'dhin-tana-dhin.mp3');
+  assert.match(boardClientSource, /if \(isConsecutiveView && mapped\.phase !== 'GAME_OVER'\) window\.royalMemeAudio\?\.request\(presentationEvents\)/);
+});
+
+test('meme audio is bounded, suppresses duplicate requests, stops on mute and handles rejected playback', async () => {
+  const { createMemePlayer } = await import('../multiplayer/meme-audio.mjs');
+  let time = 0, enabled = true, id = 0, starts = 0, pauses = 0, reject = false;
+  const jobs = new Map();
+  const schedule = (fn, delay) => { jobs.set(++id, {fn, at: time + delay}); return id; };
+  const advance = end => {
+    while (true) {
+      const next = [...jobs].filter(([,j]) => j.at <= end).sort((a,b) => a[1].at-b[1].at)[0];
+      if (!next) break;
+      time = next[1].at; jobs.delete(next[0]); next[1].fn();
+    }
+    time = end;
+  };
+  const p = createMemePlayer({
+    allowed: () => enabled, now: () => time, schedule, cancel: key => jobs.delete(key),
+    makeAudio: () => ({
+      play() { starts++; return reject ? Promise.reject(new Error('autoplay denied')) : Promise.resolve(); },
+      pause() { pauses++; }, removeAttribute() {}, load() {}
+    })
+  });
+  const events = [{type:'roll',d1:6,d2:6}];
+  assert.equal(p.request(events), true);
+  assert.equal(p.request(events), false);
+  advance(1199); assert.equal(starts, 0);
+  advance(1200); assert.equal(starts, 1);
+  assert.equal(p.request(events), false);
+  advance(9200); assert.equal(pauses, 1);
+  assert.equal(p.request(events), true);
+  enabled = false; p.stop(); advance(11000); assert.equal(starts, 1);
+  assert.equal(p.request(events), false);
+  enabled = true; advance(18000); reject = true;
+  assert.equal(p.request(events), true); advance(19200);
+  await Promise.resolve();
+  assert.equal(starts, 2); assert.equal(pauses, 2); assert.equal(jobs.size, 0);
+});

@@ -182,6 +182,7 @@ window.royalPlayEnding = ({ phase, multiplayer = false, authoritative = false, k
     await displayFor(root).restore();
     window.location.assign('./index.html');
   };
+  window.royalMemeAudio?.stop();
   window.__royalCinematicActive = true;
   root.hidden = false;
   document.getElementById('victoryModal')?.classList.add('hidden');

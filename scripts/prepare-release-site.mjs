@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { MEME_FILES } from '../multiplayer/meme-audio.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = join(root, 'release-site');
@@ -18,7 +19,9 @@ const allowlistedFiles = [
   'multiplayer/room-config.mjs',
   'multiplayer/cinematic.js',
   'multiplayer/cinematic-state.mjs',
-  'multiplayer/cinematic.css'
+  'multiplayer/cinematic.css',
+  'multiplayer/meme-audio.mjs',
+  ...MEME_FILES.map(file => 'assets/memes/' + file)
 ];
 const endingVideo = join(root, 'game-ending.mp4');
 if (process.argv.includes('--require-ending-video') &&
@@ -28,7 +31,16 @@ if (process.argv.includes('--require-ending-video') &&
 if (process.argv.includes('--require-ending-video') && statSync(endingVideo).size > 32 * 1024 * 1024) {
   throw new Error('Release blocked: game-ending.mp4 exceeds the 32 MiB complete-preloading limit.');
 }
-const optionalFiles = new Set(['game-ending.mp4']);
+const memePaths = MEME_FILES.map(file => 'assets/memes/' + file);
+if (process.argv.includes('--require-ending-video')) {
+  for (const relative of memePaths) {
+    const file = join(root, relative);
+    if (!existsSync(file) || !statSync(file).isFile() || statSync(file).size === 0) {
+      throw new Error('Release blocked: missing or empty ' + relative);
+    }
+  }
+}
+const optionalFiles = new Set(['game-ending.mp4', ...memePaths]);
 const files = allowlistedFiles.filter(relative => !optionalFiles.has(relative) || existsSync(join(root, relative)));
 
 if (existsSync(output)) {

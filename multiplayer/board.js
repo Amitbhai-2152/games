@@ -585,6 +585,7 @@ if (roomId) {
     historyController.observeRevision(mapped.revision);
     window.royalStartMultiplayerBoard(mapped);
     window.royalPlayMultiplayerPresentation?.(presentationEvents);
+    if (isConsecutiveView && mapped.phase !== 'GAME_OVER') window.royalMemeAudio?.request(presentationEvents);
 
     auctionReveal.update(mapped.auction);
 
