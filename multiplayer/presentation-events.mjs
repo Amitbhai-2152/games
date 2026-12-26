@@ -55,7 +55,7 @@ export function collectPresentationEvents(previous, next) {
   if (nextAuction?.stage === 'BIDDING' &&
       (oldAuction?.stage !== 'BIDDING' || oldAuction?.spaceId !== nextAuction.spaceId)) {
     events.push({
-      type: 'auction-start', id: `auction:${next.round}:${nextAuction.spaceId}:${nextAuction.initiatorId || ''}`,
+      type: 'auction-start', id: nextAuction.workflowId || `auction:${next.round}:${nextAuction.spaceId}:${nextAuction.initiatorId || ''}`,
       spaceId: Number.isInteger(nextAuction.spaceId) && nextAuction.spaceId >= 0 && nextAuction.spaceId < 40
         ? nextAuction.spaceId : null
     });
@@ -63,7 +63,7 @@ export function collectPresentationEvents(previous, next) {
   if (nextAuction?.stage === 'REVEAL' && oldAuction?.stage !== 'REVEAL') {
     const winnerIndex = Number.isInteger(nextAuction.winnerId) ? nextAuction.winnerId : null;
     events.push({
-      type: 'auction-result', id: `auction:${next.round}:${nextAuction.spaceId}:${nextAuction.initiatorId || ''}`,
+      type: 'auction-result', id: nextAuction.workflowId || `auction:${next.round}:${nextAuction.spaceId}:${nextAuction.initiatorId || ''}`,
       spaceId: Number.isInteger(nextAuction.spaceId) && nextAuction.spaceId >= 0 && nextAuction.spaceId < 40
         ? nextAuction.spaceId : null,
       winnerIndex, winningBid: winnerIndex === null || !Number.isSafeInteger(nextAuction.winningBid) || nextAuction.winningBid < 0
@@ -143,12 +143,12 @@ export function collectPresentationSnapshot(view) {
       ? auction.spaceId : null;
     if (auction.stage === 'BIDDING') {
       events.push({
-        type: 'auction-start', id: `auction:${view.round}:${auction.spaceId}:${auction.initiatorId || ''}`, spaceId
+        type: 'auction-start', id: auction.workflowId || `auction:${view.round}:${auction.spaceId}:${auction.initiatorId || ''}`, spaceId
       });
     } else {
       const winnerIndex = Number.isInteger(auction.winnerId) ? auction.winnerId : null;
       events.push({
-        type: 'auction-result', id: `auction:${view.round}:${auction.spaceId}:${auction.initiatorId || ''}`,
+        type: 'auction-result', id: auction.workflowId || `auction:${view.round}:${auction.spaceId}:${auction.initiatorId || ''}`,
         spaceId, winnerIndex,
         winningBid: winnerIndex === null || !Number.isSafeInteger(auction.winningBid) || auction.winningBid < 0
           ? 0 : auction.winningBid
@@ -206,6 +206,28 @@ export function createMultiplayerBroadcastHistory(limit = 100) {
     },
     snapshot() {
       return entries.map(entry => ({ ...entry }));
+    }
+  };
+}
+
+/** Match-scoped bounded dismissal memory that can survive a page refresh. */
+export function createWorkflowDismissalTracker(storage, storageKey, limit = 100) {
+  const capacity = Number.isSafeInteger(limit) && limit > 0 ? limit : 100;
+  let dismissed = [];
+  try {
+    const saved = JSON.parse(storage?.getItem(storageKey) || '[]');
+    if (Array.isArray(saved)) dismissed = saved.filter(key => typeof key === 'string').slice(-capacity);
+  } catch { dismissed = []; }
+  const keys = new Set(dismissed);
+  return {
+    has(workflowId) { return keys.has(String(workflowId ?? '')); },
+    dismiss(workflowId) {
+      const key = String(workflowId ?? '');
+      if (!key || keys.has(key)) return false;
+      keys.add(key);
+      while (keys.size > capacity) keys.delete(keys.values().next().value);
+      try { storage?.setItem(storageKey, JSON.stringify([...keys])); } catch { /* In-memory deduplication still applies. */ }
+      return true;
     }
   };
 }

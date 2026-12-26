@@ -469,9 +469,10 @@ function continueGiftSequence(state, sequence) {
   state.phase = 'POST_ROLL';
 }
 
-function resolveAuction(state) {
+function resolveAuction(state, workflowId = '') {
   const auction = state.auction;
   if (!auction || auction.stage !== 'BIDDING') throw new Error('No active auction');
+  if (!auction.workflowId && typeof workflowId === 'string' && workflowId) auction.workflowId = workflowId;
   if (!auction.activeBidders.every(id => Object.prototype.hasOwnProperty.call(auction.bids, id))) {
     throw new Error('Auction bids are incomplete');
   }
@@ -1605,7 +1606,7 @@ export function applyAction(current, {
           break;
         }
         state.phase = 'AUCTION';
-        state.auction = { spaceId: space.id, minimumBid, activeBidders, stage: 'BIDDING', bids: {}, initiatorId: player.id, results: [], winnerId: null, winningBid: 0 };
+        state.auction = { workflowId: `auction:${actionId}`, spaceId: space.id, minimumBid, activeBidders, stage: 'BIDDING', bids: {}, initiatorId: player.id, results: [], winnerId: null, winningBid: 0 };
       }
       break;
     case 'BUILD_STRUCTURE':
@@ -1997,7 +1998,7 @@ export function applyAction(current, {
         return ((a.seat - player.seat + n) % n) - ((b.seat - player.seat + n) % n);
       }).map(item => item.id);
       state.phase = 'AUCTION';
-      state.auction = { spaceId, minimumBid, activeBidders, stage: 'BIDDING', bids: {}, bidReasons: {}, initiatorId: player.id, results: [], winnerId: null, winningBid: 0 };
+      state.auction = { workflowId: `auction:${actionId}`, spaceId, minimumBid, activeBidders, stage: 'BIDDING', bids: {}, bidReasons: {}, initiatorId: player.id, results: [], winnerId: null, winningBid: 0 };
       if (!activeBidders.length) state.phase = 'POST_ROLL';
       break;
     }
@@ -2016,18 +2017,18 @@ export function applyAction(current, {
           : bid === 0 ? 'मानव खिलाड़ी ने पास किया' : 'गुप्त मानव बोली';
       }
       if (state.auction.activeBidders.every(id => Object.prototype.hasOwnProperty.call(state.auction.bids, id))) {
-        resolveAuction(state);
+        resolveAuction(state, `auction:${actionId}`);
       }
       break;
     }
     case 'RESOLVE_AUCTION': {
       if (!trustedSystemAction || state.phase !== 'AUCTION' || !state.auction || state.auction.stage !== 'BIDDING') throw new Error('No auction to resolve');
-      resolveAuction(state);
+      resolveAuction(state, `auction:${actionId}`);
       break;
     }
     case 'FINALIZE_AUCTION': {
       if (!trustedSystemAction || state.phase !== 'AUCTION' || !state.auction || state.auction.stage !== 'REVEAL') throw new Error('No auction reveal');
-      resolveAuction(state);
+      resolveAuction(state, `auction:${actionId}`);
       break;
     }
     case 'PROPOSE_TRADE': {

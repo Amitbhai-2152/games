@@ -1,6 +1,8 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { isFreshManualDialogueEvent } from './manual-dialogue.mjs';
-const client = createClient('https://rbpplsyftqzojpvloezz.supabase.co','sb_publishable__Jbh2PPbxQCh5756gJsmRg_gXtUlbmM');
+const client = createClient('https://rbpplsyftqzojpvloezz.supabase.co','sb_publishable__Jbh2PPbxQCh5756gJsmRg_gXtUlbmM',{
+ auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}
+});
 let authPending;
 let turnstileScript;
 let captchaWidget;
@@ -33,10 +35,11 @@ function captchaToken(){
   }catch(error){reject(error);}
  }));
 }
-async function authenticate(){
+async function authenticate(allowAnonymous=true){
  if(!authPending) authPending=(async()=>{
  const {data,error}=await client.auth.getSession(); if(error) throw error;
  if(data.session) return data.session.user;
+ if(!allowAnonymous) throw new Error('This match belongs to another authenticated session. Restore that browser session to reconnect.');
  const token=await captchaToken();
  const result=await client.auth.signInAnonymously({options:token?{captchaToken:token}:{}});
  if(result.error) throw result.error;
@@ -44,8 +47,8 @@ async function authenticate(){
  })().finally(()=>{authPending=null});
  return authPending;
 }
-export async function getCurrentUserId(){
- const user=await authenticate();
+export async function getCurrentUserId(options={}){
+ const user=await authenticate(options.allowAnonymous!==false);
  if(!user?.id)throw new Error('Authentication required');
  return user.id;
 }
@@ -72,7 +75,8 @@ export async function readRoom(id){
 }
 
 export async function heartbeat(roomId){
- return rpc('royal_heartbeat',{p_room_id:roomId});
+ await authenticate(false);
+ const {data,error}=await client.rpc('royal_heartbeat',{p_room_id:roomId});if(error)throw error;return data;
 }
 
 export async function startMatch(roomId){
@@ -83,7 +87,7 @@ export async function startMatch(roomId){
 }
 
 export async function readPlayerView(roomId){
- await authenticate();
+ await authenticate(false);
  const {data:session,error:sessionError}=await client.auth.getSession();
  if(sessionError)throw sessionError;
  const userId=session.session?.user?.id;

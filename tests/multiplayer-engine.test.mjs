@@ -1180,6 +1180,8 @@ test('auction resolution is deterministic and awards exactly once', () => {
   state.phase = 'ACTION_DECISION';
   state.players[0].position = 1;
   state = applyAction(state, { actionId: '81818181-8181-4818-8818-818181818181', actorId: ids[0], actionType: 'START_AUCTION', payload: { expectedRevision: 0, spaceId: 1 } }).state;
+  assert.equal(state.auction.workflowId, 'auction:81818181-8181-4818-8818-818181818181',
+    'server action identity persists as the stable auction workflow ID');
   assert.equal(state.phase, 'AUCTION');
   state = applyAction(state, { actionId: '82828282-8282-4828-8828-828282828282', actorId: ids[0], actionType: 'AUCTION_SEALED_BID', payload: { expectedRevision: state.revision, bid: 500 } }).state;
   state = applyAction(state, { actionId: '83838383-8383-4838-8838-838383838383', actorId: ids[1], actionType: 'AUCTION_SEALED_BID', payload: { expectedRevision: state.revision, bid: 700 } }).state;
@@ -1194,6 +1196,27 @@ test('auction resolution is deterministic and awards exactly once', () => {
     actionType: 'FINALIZE_AUCTION',
     payload: { expectedRevision: state.revision }
   }), /server controlled/i);
+});
+
+test('legacy active auction receives a stable workflow ID when its final sealed bid resolves', () => {
+  const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
+  let state = createMatch({ memberIds: ids, hostId: ids[0] });
+  state.phase = 'AUCTION';
+  state.auction = {
+    spaceId: 1, minimumBid: 200, activeBidders: ids, stage: 'BIDDING', bids: {}, bidReasons: {},
+    initiatorId: ids[0], results: [], winnerId: null, winningBid: 0
+  };
+  state = applyAction(state, {
+    actionId: '91919191-9191-4191-8191-919191919191', actorId: ids[0], actionType: 'AUCTION_SEALED_BID',
+    payload: { expectedRevision: state.revision, bid: 500 }
+  }).state;
+  assert.equal(state.auction.workflowId, undefined, 'a partially resolved legacy auction remains unchanged');
+  state = applyAction(state, {
+    actionId: '92929292-9292-4292-8292-929292929292', actorId: ids[1], actionType: 'AUCTION_SEALED_BID',
+    payload: { expectedRevision: state.revision, bid: 700 }
+  }).state;
+  assert.equal(state.auction.workflowId, 'auction:92929292-9292-4292-8292-929292929292');
+  assert.equal(state.auction.stage, 'REVEAL');
 });
 
 test('RBI audit, rescue loan and net worth use original formulas', () => {

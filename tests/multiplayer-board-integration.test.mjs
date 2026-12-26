@@ -12,7 +12,7 @@ import {
   turnStatus
 } from '../multiplayer/board-state.mjs';
 import { validateReadyRoomRoster, validateRoomConfiguration } from '../multiplayer/room-config.mjs';
-import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, authoritativeDice, withTimeout } from '../multiplayer/presentation-events.mjs';
+import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, authoritativeDice, withTimeout } from '../multiplayer/presentation-events.mjs';
 
 const boardClientSource = readFileSync(new URL('../multiplayer/board.js', import.meta.url), 'utf8');
 const presentationEventsSource = readFileSync(new URL('../multiplayer/presentation-events.mjs', import.meta.url), 'utf8');
@@ -598,10 +598,13 @@ test('turn status distinguishes opponent turn, dice animation, and pending decis
   assert.equal(turnStatus(state, 'guest-id', { pending: true }), 'Submitting action…');
 });
 
-test('multiplayer hides persistent status and reserves notices for actionable errors', () => {
+test('multiplayer keeps a compact polite reconnect indicator and times out actionable errors', () => {
   assert.match(boardClientSource, /panel\.id = 'royalMultiplayerNotice'/);
   assert.match(boardClientSource, /panel\.hidden = true/);
-  assert.match(boardClientSource, /panel\.setAttribute\('role', 'alert'\)/);
+  assert.match(boardClientSource, /panel\.setAttribute\('role', 'status'\)/);
+  assert.match(boardClientSource, /panel\.setAttribute\('aria-live', 'polite'\)/);
+  assert.match(boardClientSource, /width: 'min\(94vw, 320px\)'/);
+  assert.match(boardClientSource, /const setConnectionStatus = \(message = ''\)/);
   assert.match(boardClientSource, /\}, 8000\)/);
   assert.doesNotMatch(boardClientSource, /royalMultiplayerStatus/);
   assert.doesNotMatch(boardClientSource, /Online match\s*·/);
@@ -756,6 +759,96 @@ test('multiplayer broadcast uses confirmed public events, deduplicates recovery,
   assert.match(originalGameHtml, /event\.type === 'movement'/);
   assert.match(originalGameHtml, /event\.type === 'auction-result'/);
   assert.match(originalGameHtml, /escapeBroadcastText\(player\?\.name/);
+});
+
+test('auction popup workflow IDs survive later revisions and identify a genuinely new auction', () => {
+  const bidding = {
+    revision: 8, round: 2, phase: 'AUCTION', auction: {
+      workflowId: 'auction:first-action', stage: 'BIDDING', spaceId: 12, initiatorId: 'host-id'
+    }, players: [], ownership: {}, rollAuditLog: [], ledger: []
+  };
+  const reveal = {
+    ...bidding, revision: 9, phase: 'POST_ROLL', auction: {
+      ...bidding.auction, stage: 'REVEAL', winnerId: null, winningBid: 0
+    }
+  };
+  const firstResult = collectPresentationEvents(bidding, reveal).find(event => event.type === 'auction-result');
+  assert.equal(firstResult.id, 'auction:first-action');
+  const laterUnrelatedRevision = {
+    ...reveal, revision: 12, rollAuditLog: [{ id: 99, playerId: 'host-id', d1: 4, d2: 2 }]
+  };
+  assert.equal(collectPresentationSnapshot(laterUnrelatedRevision).find(event => event.type === 'auction-result').id, firstResult.id,
+    'refresh recovery retains the same auction workflow identity even after newer dice history');
+  const nextAuction = {
+    ...reveal, revision: 13, phase: 'AUCTION', auction: {
+      workflowId: 'auction:second-action', stage: 'REVEAL', spaceId: 12, initiatorId: 'host-id', winnerId: 1, winningBid: 500
+    }
+  };
+  assert.notEqual(collectPresentationSnapshot(nextAuction).find(event => event.type === 'auction-result').id, firstResult.id,
+    'a later auction for the same property and round gets a distinct workflow identity');
+  assert.match(boardClientSource, /mapped\.auction\.workflowId\s*\|\|/);
+  assert.doesNotMatch(boardClientSource, /const rollId = mapped\.rollAuditLog\[0\]/);
+});
+
+test('frontend accepts legacy auction views without workflow IDs and keeps each reveal stable across refresh', () => {
+  const legacyReveal = {
+    revision: 40, round: 4, phase: 'POST_ROLL', players: [], ownership: {}, ledger: [], rollAuditLog: [],
+    auction: { stage: 'REVEAL', spaceId: 8, initiatorId: 'player-id', winnerId: 1, winningBid: 700, results: [] }
+  };
+  const initial = collectPresentationSnapshot(legacyReveal).find(event => event.type === 'auction-result');
+  const restored = collectPresentationSnapshot({
+    ...legacyReveal, revision: 43, rollAuditLog: [{ id: 71, playerId: 'other-id', d1: 3, d2: 4 }]
+  }).find(event => event.type === 'auction-result');
+  assert.equal(restored.id, initial.id, 'older deployed engines remain compatible with the roll-independent fallback');
+  assert.equal(initial.id, 'auction:4:8:player-id');
+});
+
+test('auction dismissal survives refresh, stays match scoped, and retains a bounded workflow window', () => {
+  const values = new Map();
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value)
+  };
+  const firstPage = createWorkflowDismissalTracker(storage, 'room-a', 2);
+  assert.equal(firstPage.has('auction:first'), false);
+  assert.equal(firstPage.dismiss('auction:first'), true);
+  const refreshedPage = createWorkflowDismissalTracker(storage, 'room-a', 2);
+  assert.equal(refreshedPage.has('auction:first'), true, 'a completed result does not reopen after refresh');
+  assert.equal(refreshedPage.has('auction:second'), false, 'a genuinely new auction can still present its result');
+  refreshedPage.dismiss('auction:second');
+  refreshedPage.dismiss('auction:third');
+  const boundedPage = createWorkflowDismissalTracker(storage, 'room-a', 2);
+  assert.equal(boundedPage.has('auction:first'), false, 'old dismissal keys are bounded');
+  assert.equal(boundedPage.has('auction:third'), true);
+  assert.equal(createWorkflowDismissalTracker(storage, 'room-b', 2).has('auction:third'), false,
+    'dismissal state never crosses into another match');
+  assert.match(boardClientSource, /createWorkflowDismissalTracker\(workflowStorage, `royal-auction-dismissed:\$\{roomId\}`/);
+});
+
+test('match refresh recovery keeps the authenticated seat, heartbeats membership, and bounds reconnect retries', () => {
+  const clientSource = readFileSync(new URL('../multiplayer/client.js', import.meta.url), 'utf8');
+  assert.match(clientSource, /persistSession:\s*true/);
+  assert.match(clientSource, /authenticate\(false\)/, 'board reads and heartbeat require the original session instead of creating a replacement identity');
+  assert.match(clientSource, /Restore that browser session to reconnect/);
+  assert.match(boardClientSource, /getCurrentUserId\(\{\s*allowAnonymous:\s*false\s*\}\)/);
+  assert.match(boardClientSource, /setInterval\(\(\) =>[\s\S]{0,120}heartbeat\(roomId\)/);
+  assert.match(boardClientSource, /recoveryAttempts >= 5/);
+  assert.match(boardClientSource, /Reconnecting to match/);
+  assert.match(boardClientSource, /applyView\(row, clearError\)/, 'authoritative recovery remains revision-deduplicated');
+});
+
+test('gameplay heartbeats remain below the server per-user limit for normal and concurrent rooms', () => {
+  const migration = readFileSync(new URL('../supabase/migrations/20261225000700_royal_authoritative_start_hardening.sql', import.meta.url), 'utf8');
+  const intervalMs = Number(boardClientSource.match(/heartbeatTimer = setInterval\([\s\S]*?\}, (\d+)\);/)?.[1]);
+  const limitPerMinute = Number(migration.match(/'heartbeat',\s*(\d+),\s*interval '1 minute'/)?.[1]);
+  assert.equal(intervalMs, 20000);
+  assert.equal(limitPerMinute, 60);
+  const heartbeatsPerUserPerMinute = 60000 / intervalMs;
+  assert.equal(heartbeatsPerUserPerMinute, 3);
+  assert.ok(heartbeatsPerUserPerMinute < limitPerMinute);
+  assert.equal(heartbeatsPerUserPerMinute * 8, 24, 'an eight-player room generates 24 steady-state calls per minute');
+  assert.equal(heartbeatsPerUserPerMinute * 8 * 5, 120, 'five concurrent eight-player rooms generate 120 calls per minute total');
+  assert.equal(limitPerMinute / heartbeatsPerUserPerMinute, 20, 'the same user can sustain 20 concurrent tabs before the heartbeat RPC limit');
 });
 
 test('broadcast history survives 25 state replacements and bounds refresh, duplicate, match-switch, and retention behavior', () => {
@@ -1326,4 +1419,16 @@ test('AI recovery schedules retry when recovery itself rejects after an AI reque
   assert.equal(attempts, 2, 'retry remains live after a rejected recovery request');
   assert.equal(scheduled[1].delay, 1000);
   controller.dispose();
+});
+
+test('mobile multiplayer shell relocates existing controls and reattaches them at desktop width', () => {
+  assert.match(originalGameHtml, /function syncMobileMultiplayerShell\(\)[\s\S]*?if \(useDock && actions\.parentElement !== dock\) dock\.appendChild\(actions\)/);
+  assert.match(originalGameHtml, /else if \(!useDock && actions\.parentElement !== mobileActionOrigin\)[\s\S]*?mobileActionOrigin\.appendChild\(actions\)/);
+  assert.match(originalGameHtml, /window\.royalStartMultiplayerBoard = function \(state\)[\s\S]*?syncMobileMultiplayerShell\(\)/);
+  assert.match(originalGameHtml, /window\.addEventListener\('resize'[\s\S]*?syncMobileMultiplayerShell\(\)/);
+  assert.match(originalGameHtml, /function syncMobileContextActions\(state\)[\s\S]*?state\.phase === 'ACTION_DECISION'/);
+  for (const id of ['rollDiceBtn', 'endTurnBtn', 'resolveDebtBtn', 'spotlightActionArea']) {
+    assert.match(originalGameHtml, new RegExp(`id="${id}"`));
+  }
+  assert.match(boardClientSource, /updateControls\(mapped\)/, 'mobile relocation must retain authoritative permission updates');
 });

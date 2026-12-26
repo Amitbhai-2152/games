@@ -1,5 +1,6 @@
 import {
   advanceAiTurn,
+  heartbeat,
   getCurrentUserId,
   readMatchHistoryPage,
   readPlayerView,
@@ -16,7 +17,7 @@ import {
   mapPlayerView,
   powerCardPermission
 } from './board-state.mjs';
-import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, withTimeout } from './presentation-events.mjs';
+import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, withTimeout } from './presentation-events.mjs';
 import { createManualDialogueReceiver } from './manual-dialogue.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
@@ -67,6 +68,9 @@ if (roomId) {
   const acceptPresentationEvent = createPresentationEventGate(256);
   const broadcastHistory = createMultiplayerBroadcastHistory(100);
   broadcastHistory.setMatch(roomId);
+  let workflowStorage;
+  try { workflowStorage = window.sessionStorage; } catch { workflowStorage = null; }
+  const auctionDismissals = createWorkflowDismissalTracker(workflowStorage, `royal-auction-dismissed:${roomId}`, 100);
   window.__royalBroadcastHistory = broadcastHistory;
   window.__royalResetPresentationEventGate = () => acceptPresentationEvent.reset();
   const receiveManualDialogue = createManualDialogueReceiver({
@@ -92,6 +96,7 @@ if (roomId) {
   let aiController;
   let unsubscribe;
   let recoveryTimer;
+  let heartbeatTimer;
   let recoveryPromise;
   let recoveryAttempts = 0;
   let hasConnectedRealtime = false;
@@ -137,8 +142,8 @@ if (roomId) {
   const panel = document.createElement('aside');
   panel.id = 'royalMultiplayerNotice';
   panel.hidden = true;
-  panel.setAttribute('role', 'alert');
-  panel.setAttribute('aria-live', 'assertive');
+  panel.setAttribute('role', 'status');
+  panel.setAttribute('aria-live', 'polite');
   panel.setAttribute('aria-atomic', 'true');
   panel.setAttribute('aria-label', 'Multiplayer connection notice');
   Object.assign(panel.style, {
@@ -146,15 +151,15 @@ if (roomId) {
     zIndex: '10000',
     top: 'max(12px, env(safe-area-inset-top))',
     right: 'max(12px, env(safe-area-inset-right))',
-    width: 'min(94vw, 420px)',
-    maxHeight: '22vh',
-    overflow: 'auto',
-    padding: '10px 14px',
+    width: 'min(94vw, 320px)',
+    maxHeight: '12vh',
+    overflow: 'hidden',
+    padding: '7px 10px',
     border: '1px solid #c9a45c',
     borderRadius: '12px',
     background: '#111827f2',
     color: '#f7e5bd',
-    font: '600 14px system-ui',
+    font: '600 12px system-ui',
     boxShadow: '0 8px 28px #0008',
     pointerEvents: 'none'
   });
@@ -181,6 +186,16 @@ if (roomId) {
       panel.textContent = '';
       statusNoticeTimer = null;
     }, 8000);
+  };
+
+  const setConnectionStatus = (message = '') => {
+    if (stickyError) return;
+    clearTimeout(statusNoticeTimer);
+    statusNoticeTimer = null;
+    panel.textContent = message;
+    panel.style.borderColor = '#38bdf8';
+    delete panel.dataset.error;
+    panel.hidden = !message;
   };
 
   const showUnsupported = action => {
@@ -548,14 +563,15 @@ if (roomId) {
     window.royalPlayMultiplayerPresentation?.(presentationEvents);
 
     if (mapped.auction?.stage === 'REVEAL') {
-      const rollId = mapped.rollAuditLog[0]?.id || 0;
-      const revealKey = `${mapped.round}:${rollId}:${mapped.auction.spaceId}:${mapped.auction.initiatorId}`;
-      if (revealKey !== shownAuctionKey) {
+      const revealKey = mapped.auction.workflowId ||
+        `auction:${mapped.round}:${mapped.auction.spaceId}:${mapped.auction.initiatorId}`;
+      if (revealKey !== shownAuctionKey && !auctionDismissals.has(revealKey)) {
         shownAuctionKey = revealKey;
         window.royalShowAuctionResults();
         setTimeout(() => {
           if (shownAuctionKey === revealKey) {
             document.getElementById('auctionModal')?.classList.add('hidden');
+            auctionDismissals.dismiss(revealKey);
           }
         }, 4200);
       }
@@ -597,6 +613,9 @@ if (roomId) {
       try {
         const row = await readPlayerView(roomId);
         applyView(row, clearError);
+        recoveryAttempts = 0;
+        stickyError = '';
+        setConnectionStatus('');
       } catch (error) {
         setStatus(`Match recovery failed: ${error.message}. Retry when connected.`, true);
         throw error;
@@ -714,22 +733,27 @@ if (roomId) {
     clearTimeout(recoveryTimer);
     recoveryTimer = null;
     recoveryAttempts = 0;
+    setConnectionStatus('Reconnecting to match…');
     void recover().catch(scheduleRecoveryFallback);
     void aiController.reconnect();
   });
   window.addEventListener('offline', () => {
     cancelCosmeticRoll();
-    setStatus('Network disconnected. Match state is preserved for recovery.', true);
+    setConnectionStatus('Connection lost. Reconnecting…');
     scheduleRecoveryFallback();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) cancelCosmeticRoll();
-    else void recover().catch(scheduleRecoveryFallback);
+    else { setConnectionStatus('Reconnecting to match…'); void recover().catch(scheduleRecoveryFallback); }
   });
 
   const initializeMatch = async () => {
     try {
-      userId = await getCurrentUserId();
+      userId = await getCurrentUserId({ allowAnonymous: false });
+      await heartbeat(roomId).catch(() => {
+        setConnectionStatus('Reconnecting to match…');
+        scheduleRecoveryFallback();
+      });
       unsubscribe = await subscribeToPlayerView(roomId, row => {
         try {
           applyView(row);
@@ -741,14 +765,20 @@ if (roomId) {
           clearTimeout(recoveryTimer);
           recoveryTimer = null;
           recoveryAttempts = 0;
-          if (hasConnectedRealtime) void recover().catch(scheduleRecoveryFallback);
+          if (hasConnectedRealtime) { setConnectionStatus('Reconnecting to match…'); void recover().catch(scheduleRecoveryFallback); }
           hasConnectedRealtime = true;
         } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
-          setStatus('Realtime interrupted. Reconnecting to the match…', true);
+          setConnectionStatus('Reconnecting to match…');
           scheduleRecoveryFallback();
         }
       }, row => receiveManualDialogue(row));
       await recover().catch(() => scheduleRecoveryFallback());
+      heartbeatTimer = setInterval(() => {
+        void heartbeat(roomId).catch(() => {
+          setConnectionStatus('Reconnecting to match…');
+          scheduleRecoveryFallback();
+        });
+      }, 20000);
     } catch (error) {
       setStatus(`Could not restore multiplayer match: ${error.message}`, true);
     }
@@ -756,6 +786,7 @@ if (roomId) {
   if (document.readyState === 'complete') void initializeMatch();
   else window.addEventListener('load', initializeMatch, { once: true });
   window.addEventListener('pagehide', () => {
+    clearInterval(heartbeatTimer);
     clearTimeout(recoveryTimer);
     confirmedRollPresenter.cancel();
     aiController.dispose();

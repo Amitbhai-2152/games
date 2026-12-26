@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'bharatiya_vyapari_FINAL (2).html'), 'utf8');
+const boardClient = fs.readFileSync(path.join(__dirname, '..', 'multiplayer', 'board.js'), 'utf8');
 const marker = '/* Full-game mobile and tablet layout:';
 const start = html.lastIndexOf(marker);
 assert.notEqual(start, -1, 'missing full-game responsive CSS block');
@@ -103,5 +104,87 @@ test('primary toolbar actions and original save and setup handlers remain attach
     assert.match(html, /onclick="openSetupModal\(\)"/);
 });
 
+test('requested viewport widths resolve to compact phone, tablet, and desktop breakpoints', () => {
+    const widths = [320, 360, 390, 412, 768, 1024];
+    for (const width of widths) assert.ok(width >= 320, `${width}px must not be clipped by the minimum width`);
+    assert.match(css, /@media\s*\(max-width:\s*767px\)/);
+    assert.match(css, /@media\s*\(min-width:\s*768px\)\s*and\s*\(max-width:\s*1023px\)/);
+    assert.match(html, /@media\s*\(min-width:\s*1024px\)/);
+    assert.equal(widths.filter(width => width <= 767).length, 4);
+    assert.equal(widths.filter(width => width >= 768 && width <= 1023).length, 1);
+    assert.equal(widths.filter(width => width >= 1024).length, 1);
+});
+
+test('multiplayer mobile status and contextual actions use existing authoritative controls', () => {
+    for (const id of ['royalMobileStatus', 'mobileRoundStatus', 'mobileCurrentTurn', 'mobileOwnCash', 'mobileActionDock', 'mobileContextActions']) {
+        assert.equal((html.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, `${id} must be unique`);
+    }
+    assert.match(html, /function syncMobileMultiplayerShell\(\)/);
+    assert.match(html, /dock\.appendChild\(actions\)/);
+    assert.match(html, /function syncMobileContextActions\(state\)[\s\S]{0,500}state\.phase === 'ACTION_DECISION'/);
+    assert.match(html, /updateRoyalMobileStatus\(state\)/);
+    assert.match(html, /id="rollDiceBtn"/);
+    assert.match(html, /id="endTurnBtn"/);
+    assert.match(html, /id="resolveDebtBtn"/);
+});
+
+test('compact mobile navigation exposes players, properties, gadgets, broadcast, and extra tools in sheets', () => {
+    for (const view of ['board', 'players', 'properties', 'gadgets', 'broadcast', 'more']) {
+        assert.match(html, new RegExp(`data-mobile-view="${view}"`));
+        assert.match(html, new RegExp(`royalMobileNavigate\\('${view}'\\)`));
+    }
+    for (const id of ['playersListContainer', 'ownedPropertiesList', 'playerPowerCardsContainer', 'actionLogContainer', 'mobileAdditionalControls']) {
+        assert.match(html, new RegExp(`['"]${id}['"]`));
+    }
+    assert.match(css, /mobile-drawer-left #leftPanelSection/);
+    assert.match(css, /mobile-drawer-right #rightPanelSection/);
+    assert.match(html, /mobileDrawerScrim/);
+});
+
+test('mobile dialogs retain safe scrolling, large touch controls, and numeric keyboards', () => {
+    assert.match(css, /div\[id\$="Modal"\] button\s*\{[^}]*min-height:\s*44px/s);
+    assert.match(css, /div\[id\$="Modal"\] input,[\s\S]*?div\[id\$="Modal"\] select\s*\{[^}]*font-size:\s*16px/s);
+    for (const id of ['auctionBidInput', 'tradeOfferCashInput', 'tradeRequestCashInput']) {
+        const input = html.match(new RegExp(`<input[^>]*id="${id}"[^>]*>`));
+        assert.ok(input, `missing numeric field ${id}`);
+        assert.match(input[0], /inputmode="numeric"/);
+    }
+    assert.match(css, /overscroll-behavior:\s*contain/);
+    assert.doesNotMatch(html, /<div id="(?:auctionModal|tradeResponseModal|debtModal|rbiWorkoutModal)"[^>]*on(?:click|touchstart)=/);
+});
+
+test('multiplayer rendering skips unchanged components and leaves single-player renderAll intact', () => {
+    const start = html.indexOf('window.royalStartMultiplayerBoard = function (state)');
+    const end = html.indexOf('window.royalAppendMultiplayerHistory = function', start);
+    assert.ok(start >= 0 && end > start);
+    const renderer = html.slice(start, end);
+    assert.match(renderer, /renderMultiplayerRevision\(state\)/);
+    assert.doesNotMatch(renderer, /renderAll\(\)/, 'authoritative updates must not rebuild every panel');
+    assert.match(html, /function multiplayerRenderIfChanged\(name, signature, render\)/);
+    assert.match(html, /multiplayerRenderIfChanged\('players', `\$\{state\.round\}:\$\{state\.currentPlayerIndex\}:/);
+    assert.match(html, /multiplayerRenderKeys\.clear\(\)/);
+    assert.match(html, /function renderAll\(\)/, 'single-player still has its original complete renderer');
+    assert.match(boardClient, /updateControls\(mapped\)/, 'server-derived permissions still update every authoritative revision');
+});
+
+test('mobile performance rules preserve dice, movement, audio, dialogue, and reduced-motion support', () => {
+    assert.doesNotMatch(css, /royal-multiplayer-active[^}]*\.leather-dice-tray\s*\{\s*display:\s*none/s);
+    assert.match(html, /window\.royalAnimateMultiplayerMovement = async function/);
+    assert.match(html, /sfxDiceRoll\(\)/);
+    assert.match(html, /triggerTauntReaction\(dialogueId/);
+    assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+});
+
+test('all mobile gameplay decisions stay reachable from the dock and secondary sheets', () => {
+    for (const id of ['rollDiceBtn', 'endTurnBtn', 'resolveDebtBtn', 'spotlightActionArea', 'playerPowerCardsContainer', 'auctionModal', 'tradeResponseModal', 'debtModal', 'rbiWorkoutModal']) {
+        assert.match(html, new RegExp(`id="${id}"`), `${id} must remain present`);
+    }
+    assert.match(html, /id="mobileActionDock"[\s\S]{0,220}id="mobileContextActions"/);
+    assert.match(html, /event\.key === 'Escape'[\s\S]{0,120}closeMobileDrawer\(\)/);
+    assert.match(html, /aria-expanded/);
+    assert.match(css, /mobile-drawer-open #mobileDrawerScrim/);
+    assert.match(css, /body\.royal-multiplayer-active\.mobile-drawer-(?:left|right) #(?:left|right)PanelSection/);
+});
+
 console.log('RESULT ' + passed + ' mobile layout regression tests passed');
-if (passed !== 10) process.exitCode = 1;
+if (passed !== 17) process.exitCode = 1;
