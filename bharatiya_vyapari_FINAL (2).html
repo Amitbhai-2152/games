@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script>if (new URLSearchParams(location.search).has('multiplayerRoom')) document.querySelector('meta[name="viewport"]').content += ', viewport-fit=cover';</script>
     <title>भारतीय व्यापारी — शाही 3D बोर्ड गेम (2–8 खिलाड़ी)</title>
     <link rel="stylesheet" href="./multiplayer/cinematic.css">
     <!-- Tailwind CSS -->
@@ -4487,12 +4488,13 @@
         /* Phase S3: the multiplayer phone shell keeps the board and next action in view. */
         #royalMobileStatus, #mobileActionDock, #mobileDrawerScrim,
         #mobileQuickNav [data-mobile-view] { display: none; }
-        @media (max-width: 767px) {
+        .royal-mobile-drawer-close { display: none; }
+        @media (max-width: 767px), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
             body.royal-multiplayer-active #mobileQuickNav [data-mobile-view] { display: flex; }
             body.royal-multiplayer-active #mobileQuickNav [data-solo-nav] { display: none; }
         }
-        @media (max-width: 767px) {
-            body.royal-multiplayer-active { padding-bottom: calc(8.25rem + env(safe-area-inset-bottom)) !important; }
+        @media (max-width: 767px), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+            body.royal-multiplayer-active { padding-bottom: calc(var(--royal-nav-height, 3.7rem) + var(--royal-dock-height, 3.4rem) + .5rem) !important; }
             body.royal-multiplayer-active > header > div > div:first-child { display: none; }
             body.royal-multiplayer-active > header > div > div:last-child {
                 width: auto; flex: 1 1 auto; justify-content: flex-end; flex-wrap: nowrap;
@@ -4502,25 +4504,23 @@
                 display: block; flex: 0 0 auto; width: auto;
             }
             body.royal-multiplayer-active #toolbarMore > summary {
-                width: auto; min-width: 48px; padding-inline: .8rem;
+                display: flex; align-items: center; min-height: 44px; width: auto; min-width: 48px; padding-inline: .8rem; cursor: pointer;
             }
             body.royal-multiplayer-active #toolbarMore[open]::details-content {
-                position: fixed; top: calc(3.1rem + env(safe-area-inset-top)); right: .4rem;
-                z-index: 70; width: min(94vw, 340px); max-height: 72dvh; overflow-y: auto;
-                height: auto; border-radius: .8rem; box-shadow: 0 14px 40px #000b;
+                display: block; height: auto; overflow: visible;
             }
             body.royal-multiplayer-active #royalMobileStatus {
-                display: flex; position: sticky; top: calc(3rem + env(safe-area-inset-top)); z-index: 29;
-                min-height: 38px; align-items: center; justify-content: space-between; gap: .4rem;
+                display: grid; grid-template-columns: minmax(0, 1fr) auto; position: sticky; top: var(--royal-header-height, 3.5rem); z-index: 29;
+                min-height: 38px; align-items: center; gap: .15rem .45rem;
                 padding: .25rem .55rem; border-bottom: 1px solid rgba(234,179,8,.45);
                 background: rgba(20,9,4,.96); color: #fef3c7; font-size: .7rem;
             }
             #royalMobileStatus > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-            #royalMobileStatus #mobileCurrentTurn { flex: 1 1 auto; text-align: center; font-weight: 800; color: #fcd34d; }
-            #royalMobileStatus #mobileOwnCash { flex: 0 0 auto; font-weight: 900; color: #6ee7b7; }
+            #royalMobileStatus #mobileCurrentTurn { text-align: right; font-weight: 800; color: #fcd34d; }
+            #royalMobileStatus #mobileOwnCash { text-align: right; font-weight: 900; color: #6ee7b7; }
             body.royal-multiplayer-active #mobileActionDock {
                 display: block; position: fixed; z-index: 48; left: 0; right: 0;
-                bottom: calc(3.7rem + env(safe-area-inset-bottom)); padding: .25rem .5rem;
+                bottom: var(--royal-nav-height, 3.7rem); padding: .25rem max(.5rem, env(safe-area-inset-right));
                 border-top: 1px solid rgba(234,179,8,.38); background: rgba(20,9,4,.97);
                 box-shadow: 0 -5px 20px #0008;
             }
@@ -4551,8 +4551,8 @@
             }
             body.royal-multiplayer-active #mobileQuickNav button i { font-size: .9rem; }
             body.royal-multiplayer-active #mobileQuickNav button span {
-                display: block; max-width: 100%; font-size: clamp(.48rem, 2vw, .61rem);
-                line-height: 1.1; text-align: center; white-space: nowrap;
+                display: block; max-width: 100%; font-size: clamp(.62rem, 2.5vw, .75rem);
+                line-height: 1.1; text-align: center; white-space: normal;
             }
             body.royal-multiplayer-active #mobileDrawerScrim {
                 display: none; position: fixed; z-index: 40; inset: 0;
@@ -4563,8 +4563,8 @@
             body.royal-multiplayer-active #rightPanelSection { display: none; }
             body.royal-multiplayer-active.mobile-drawer-left #leftPanelSection,
             body.royal-multiplayer-active.mobile-drawer-right #rightPanelSection {
-                display: flex; position: fixed; z-index: 45; top: calc(5.65rem + env(safe-area-inset-top));
-                bottom: calc(7.4rem + env(safe-area-inset-bottom)); left: .35rem; right: .35rem;
+                display: flex; position: fixed; z-index: 45; top: calc(var(--royal-header-height, 3.5rem) + var(--royal-status-height, 2.5rem) + .25rem);
+                bottom: calc(var(--royal-nav-height, 3.7rem) + .25rem); left: max(.35rem, env(safe-area-inset-left)); right: max(.35rem, env(safe-area-inset-right));
                 width: auto; max-height: none; overflow-y: auto; overscroll-behavior: contain;
                 padding: .45rem; border: 1px solid rgba(234,179,8,.65); border-radius: 1rem;
                 background: rgba(24,12,6,.99); box-shadow: 0 18px 48px #000c;
@@ -4577,7 +4577,7 @@
             body.royal-multiplayer-active .physical-board-wrapper {
                 width: min(100%, calc(100vw - 12px)); max-width: none; padding: 3px; border-radius: 10px;
             }
-            body.royal-multiplayer-active #activeTurnBanner { margin: .2rem 0; }
+            body.royal-multiplayer-active #activeTurnBanner { display: none; }
             body.royal-multiplayer-active #diceResultText { min-height: 0; margin: 0; }
             body.royal-multiplayer-active #mobileQuickNav button,
             body.royal-multiplayer-active #mobileActionDock button,
@@ -4586,23 +4586,53 @@
             body.royal-multiplayer-active div[id$="Modal"] input,
             body.royal-multiplayer-active div[id$="Modal"] select { min-height: 44px; font-size: 16px; }
         }
-        @media (max-width: 380px) {
-            body.royal-multiplayer-active #royalMobileStatus { font-size: .63rem; }
-            body.royal-multiplayer-active #mobileCurrentTurn { max-width: 45vw; }
-            body.royal-multiplayer-active #mobileActionDock #centerActionButtons button { min-height: 46px; padding-inline: .35rem; }
-            body.royal-multiplayer-active.mobile-drawer-left #leftPanelSection,
-            body.royal-multiplayer-active.mobile-drawer-right #rightPanelSection {
-                top: calc(5.35rem + env(safe-area-inset-top)); bottom: calc(7.1rem + env(safe-area-inset-bottom));
+        @media (max-width: 767px), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+            body.royal-multiplayer-active #mobileActionDock[hidden],
+            body.royal-multiplayer-active.mobile-drawer-open #mobileActionDock,
+            body.royal-multiplayer-active #mobileActionDock #centerActionButtons:not(:has(button:not(.hidden))) { display: none !important; }
+            body.royal-multiplayer-active #mobileQuickNav { backdrop-filter: none; padding-inline: max(.2rem, env(safe-area-inset-left)) max(.2rem, env(safe-area-inset-right)); }
+            body.royal-multiplayer-active > header { padding-top: env(safe-area-inset-top); }
+            body.royal-multiplayer-active #royalMobileStatus { padding-inline: max(.55rem, env(safe-area-inset-left)) max(.55rem, env(safe-area-inset-right)); }
+            body.royal-multiplayer-active > main { grid-template-columns: minmax(0, 1fr); padding-inline: max(.35rem, env(safe-area-inset-left)) max(.35rem, env(safe-area-inset-right)); }
+            body.royal-multiplayer-active #mobileActionDock { padding-inline: max(.5rem, env(safe-area-inset-left)) max(.5rem, env(safe-area-inset-right)); }
+            body.royal-multiplayer-active #toolbarMore button span, body.royal-multiplayer-active #toolbarMore a span { display: inline !important; }
+            body.royal-multiplayer-active .power-card-item::before,
+            body.royal-multiplayer-active .world-event-banner,
+            body.royal-multiplayer-active #activePlayerDot { animation: none !important; }
+            body.royal-multiplayer-active #toolbarMore .toolbar-more-panel {
+                display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem;
+                padding: .55rem; background: #2a160c;
+                position: fixed; top: var(--royal-header-height, 3.5rem); right: max(.4rem, env(safe-area-inset-right));
+                z-index: 70; width: min(94vw, 340px); max-height: calc(100dvh - var(--royal-header-height, 3.5rem) - 1rem);
+                overflow-y: auto; border-radius: .8rem; box-shadow: 0 14px 40px #000b;
+            }
+            body.royal-multiplayer-active #toolbarMore button,
+            body.royal-multiplayer-active #toolbarMore a,
+            body.royal-multiplayer-active > header button,
+            body.royal-multiplayer-active #leftPanelSection button,
+            body.royal-multiplayer-active #rightPanelSection button,
+            body.royal-multiplayer-active button[onclick^="triggerTauntReaction("] { min-height: 44px; touch-action: manipulation; }
+            body.royal-multiplayer-active #toolbarMore:not([open]) .toolbar-more-panel { display: none; }
+            body.royal-multiplayer-active .royal-mobile-drawer-close {
+                display: block; position: sticky; top: 0; z-index: 2; min-height: 44px;
+                flex: 0 0 auto; background: #50331b; border: 1px solid #b98941; border-radius: .6rem; color: #fff;
+            }
+            body.royal-multiplayer-active.royal-decision-dock #spotlightActionArea button[onclick="handleBuyProperty()"],
+            body.royal-multiplayer-active.royal-decision-dock #spotlightActionArea button[onclick="handlePassProperty()"] { display: none; }
+            body.royal-multiplayer-active div[id$="Modal"] button { min-width: 44px; }
+            body.royal-multiplayer-active div[id$="Modal"] {
+                overscroll-behavior: contain; backdrop-filter: none;
+                padding: max(.5rem, env(safe-area-inset-top)) max(.5rem, env(safe-area-inset-right)) max(.5rem, env(safe-area-inset-bottom)) max(.5rem, env(safe-area-inset-left));
             }
         }
-        @media (max-width: 767px) and (orientation: landscape) {
-            body.royal-multiplayer-active #royalMobileStatus { min-height: 32px; }
-            body.royal-multiplayer-active #mobileActionDock { bottom: calc(3rem + env(safe-area-inset-bottom)); }
+        @media (max-width: 380px) {
+            body.royal-multiplayer-active #royalMobileStatus { font-size: .63rem; }
+            body.royal-multiplayer-active #mobileActionDock #centerActionButtons button { min-height: 46px; padding-inline: .35rem; }
+        }
+        @media (max-width: 767px) and (orientation: landscape), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+            body.royal-multiplayer-active #royalMobileStatus { min-height: 32px; grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr); }
             body.royal-multiplayer-active #mobileQuickNav { min-height: calc(3rem + env(safe-area-inset-bottom)); }
-            body.royal-multiplayer-active.mobile-drawer-left #leftPanelSection,
-            body.royal-multiplayer-active.mobile-drawer-right #rightPanelSection {
-                top: calc(5rem + env(safe-area-inset-top)); bottom: calc(6rem + env(safe-area-inset-bottom));
-            }
+
         }
         @media (prefers-reduced-motion: reduce) {
             body.royal-multiplayer-active #mobileActionDock *,
@@ -4720,15 +4750,17 @@
     </header>
 
     <div id="royalMobileStatus" aria-label="मैच की स्थिति">
+        <span id="mobileOwnName">आप</span>
+        <span id="mobileOwnCash">₹0</span>
         <span id="mobileRoundStatus">राउंड 1</span>
         <span id="mobileCurrentTurn">खिलाड़ी की बारी</span>
-        <span id="mobileOwnCash">आप ₹0</span>
     </div>
 
     <script>
         (() => {
             const menu = document.getElementById('toolbarMore');
-            const mobile = window.matchMedia('(max-width: 767px)');
+            const mobile = window.matchMedia(new URLSearchParams(location.search).has('multiplayerRoom')
+                ? '(max-width: 767px), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)' : '(max-width: 767px)');
             if (!menu) return;
             const syncMenuMode = () => { menu.open = !mobile.matches; };
             syncMenuMode();
@@ -4745,6 +4777,7 @@
     <main class="flex-1 max-w-[1920px] w-full mx-auto px-2 sm:px-3 py-1.5 grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
         <!-- बायां स्तंभ: सभी सेठ, RBI ऑडिट ट्रैकर, संपत्तियां एवं पावर कार्ड्स (3 Cols on Laptop) -->
         <section id="leftPanelSection" class="lg:col-span-3 flex flex-col gap-3 order-2 lg:order-1">
+            <button type="button" class="royal-mobile-drawer-close" onclick="royalMobileNavigate('close')">बंद करें ✕</button>
             <div class="bg-wood-900/95 border-2 border-gold-600/60 rounded-2xl p-3 shadow-2xl">
                 <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-gold-500/30">
                     <h2 class="text-xs sm:text-sm font-extrabold text-gold-300 flex items-center gap-1.5">
@@ -5004,6 +5037,7 @@
 
         <!-- दायां स्तंभ: अधिकार पत्र निरीक्षक एवं व्यापार समाचार (3 Cols on Desktop) -->
         <section id="rightPanelSection" class="lg:col-span-3 flex flex-col gap-3 order-3">
+            <button type="button" class="royal-mobile-drawer-close" onclick="royalMobileNavigate('close')">बंद करें ✕</button>
             <!-- संपत्ति अधिकार पत्र (Title Deed Spotlight) -->
             <div class="bg-wood-900/95 border-2 border-gold-600/60 rounded-2xl overflow-hidden shadow-2xl">
                 <div id="spotlightHeader" class="px-3.5 py-2.5 bg-gradient-to-r from-amber-600 to-yellow-600 text-wood-950 flex items-center justify-between border-b-2 border-gold-300">
@@ -5102,7 +5136,7 @@
         </button>
         <button type="button" data-mobile-view="more" onclick="royalMobileNavigate('more')" class="flex flex-col items-center text-[10px] font-bold text-amber-200 py-1 px-2">
             <i class="fa-solid fa-receipt text-sm mb-0.5"></i>
-            <span>अधिक</span>
+            <span>व्यापार</span>
         </button>
     </nav>
 
@@ -5966,6 +6000,33 @@
             if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
 
+        const ROYAL_COMPACT_MEDIA = '(max-width: 767px), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse)';
+        function isRoyalCompactMultiplayer() {
+            return document.body.classList.contains('royal-multiplayer-active') && window.matchMedia(ROYAL_COMPACT_MEDIA).matches;
+        }
+        let royalMobileResizeObserver = null;
+        function syncRoyalMobileDimensions() {
+            if (!isRoyalCompactMultiplayer() || royalMobileResizeObserver) return;
+            const sizes = [
+                ['--royal-header-height', document.querySelector('body > header')],
+                ['--royal-status-height', document.getElementById('royalMobileStatus')],
+                ['--royal-nav-height', document.getElementById('mobileQuickNav')],
+                ['--royal-dock-height', document.getElementById('mobileActionDock')]
+            ];
+            const measure = () => {
+                if (!isRoyalCompactMultiplayer()) return;
+                for (const [name, element] of sizes) {
+                    if (!element) continue;
+                    const height = Math.ceil(element.getBoundingClientRect().height) + 'px';
+                    if (document.body.style.getPropertyValue(name) !== height) document.body.style.setProperty(name, height);
+                }
+            };
+            measure();
+            if (typeof ResizeObserver === 'function') {
+                royalMobileResizeObserver = new ResizeObserver(measure);
+                for (const [, element] of sizes) if (element) royalMobileResizeObserver.observe(element);
+            }
+        }
         let mobileActionOrigin = null;
         let mobileActionOriginNext = null;
         let lastMultiplayerViewState = null;
@@ -5977,7 +6038,7 @@
                 mobileActionOrigin = actions.parentElement;
                 mobileActionOriginNext = actions.nextSibling;
             }
-            const useDock = window.matchMedia('(max-width: 767px)').matches;
+            const useDock = isRoyalCompactMultiplayer();
             if (useDock && actions.parentElement !== dock) dock.appendChild(actions);
             else if (!useDock && actions.parentElement !== mobileActionOrigin) {
                 if (mobileActionOriginNext?.parentNode === mobileActionOrigin) mobileActionOrigin.insertBefore(actions, mobileActionOriginNext);
@@ -5988,9 +6049,11 @@
                 syncMobileContextActions(lastMultiplayerViewState);
                 renderMultiplayerPortfolio(lastMultiplayerViewState);
             }
+            syncRoyalMobileDimensions();
         }
 
         function closeMobileDrawer() {
+            const previousView = document.body.dataset.mobileView;
             document.body.classList.remove('mobile-drawer-open', 'mobile-drawer-left', 'mobile-drawer-right');
             delete document.body.dataset.mobileView;
             const scrim = document.getElementById('mobileDrawerScrim');
@@ -5999,6 +6062,7 @@
                 if (button.dataset.mobileView === 'board') button.setAttribute('aria-current', 'page');
                 else button.removeAttribute('aria-current');
                 button.setAttribute('aria-expanded', 'false');
+                if (previousView && button.dataset.mobileView === previousView) button.focus({ preventScroll: true });
             });
         }
 
@@ -6017,7 +6081,7 @@
             }
             const target = map[view];
             if (!target) return;
-            if (!document.body.classList.contains('royal-multiplayer-active')) {
+            if (!isRoyalCompactMultiplayer()) {
                 const element = document.getElementById(target[1]);
                 element?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 return;
@@ -6040,7 +6104,11 @@
             });
             const panel = document.getElementById(target[0]);
             const anchor = document.getElementById(target[1]);
-            if (panel) panel.scrollTop = anchor ? Math.max(0, anchor.offsetTop - panel.offsetTop - 12) : 0;
+            if (panel) {
+                const close = panel.querySelector('.royal-mobile-drawer-close');
+                panel.scrollTop = anchor ? Math.max(0, panel.scrollTop + anchor.getBoundingClientRect().top - panel.getBoundingClientRect().top - (close?.offsetHeight || 0) - 12) : 0;
+                close?.focus({ preventScroll: true });
+            }
         }
 
         function updateRoyalMobileStatus(state) {
@@ -6049,16 +6117,20 @@
             const cash = document.getElementById('mobileOwnCash');
             const ownPlayer = state.players?.[state.currentUserIndex];
             const activePlayer = state.players?.[state.currentPlayerIndex];
-            if (round) round.textContent = `राउंड ${state.round}`;
-            if (turn) turn.textContent = `${activePlayer?.name || 'खिलाड़ी'} की बारी`;
-            if (cash) cash.textContent = `आप ${formatRupee(ownPlayer?.cash || 0)}`;
+            const fields = [
+                [document.getElementById('mobileOwnName'), ownPlayer?.name || 'आप'],
+                [round, `राउंड ${state.round}`],
+                [turn, state.currentUserIndex === state.currentPlayerIndex ? 'आपकी बारी' : `${activePlayer?.name || 'खिलाड़ी'} की बारी`],
+                [cash, formatRupee(ownPlayer?.cash || 0)]
+            ];
+            for (const [element, value] of fields) if (element && element.textContent !== value) element.textContent = value;
         }
 
         window.addEventListener('resize', () => {
             if (document.body.classList.contains('royal-multiplayer-active')) syncMobileMultiplayerShell();
         }, { passive: true });
         window.addEventListener('keydown', event => {
-            if (event.key === 'Escape' && document.body.classList.contains('mobile-drawer-open')) closeMobileDrawer();
+            if (event.key === 'Escape' && document.body.classList.contains('mobile-drawer-open') && !document.querySelector('div[id$="Modal"]:not(.hidden)')) closeMobileDrawer();
         });
 
         /* ==============================================================
@@ -7432,14 +7504,18 @@
                 tile.setAttribute('tabindex', '0');
                 tile.setAttribute('aria-label', `${space.name}; ${space.price ? formatRupee(space.price) : space.type}`);
                 tile.title = space.price ? `${space.name} — ${formatRupee(space.price)}` : `${space.name} — ${space.type}`;
-                tile.onclick = () => selectSpace(space.id);
+                const inspectTile = () => {
+                    selectSpace(space.id);
+                    if (isRoyalCompactMultiplayer()) openDeedModal(space.id);
+                };
+                tile.onclick = inspectTile;
                 tile.onkeydown = (event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
-                        selectSpace(space.id);
+                        inspectTile();
                     }
                 };
-                tile.ondblclick = () => openDeedModal(space.id);
+                tile.ondblclick = () => { if (!isRoyalCompactMultiplayer()) openDeedModal(space.id); };
 
                 if (space.type === 'city') {
                     const grp = GROUP_COLORS[space.group];
@@ -8855,7 +8931,7 @@
         }
 
         function renderOwnedPortfolioPanel() {
-            const portfolioIndex = document.body.classList.contains('royal-multiplayer-active') && window.matchMedia('(max-width: 767px)').matches
+            const portfolioIndex = isRoyalCompactMultiplayer()
                 ? gameState.multiplayerUserIndex : gameState.currentPlayerIndex;
             const p = gameState.players[portfolioIndex];
             if (!p) return;
@@ -8920,7 +8996,7 @@
             const debtBtn = document.getElementById('resolveDebtBtn');
             const endBtn = document.getElementById('endTurnBtn');
 
-            if (p.isAI) {
+            if (p.isAI && !(window.__royalMultiplayerActive && gameState.phase === 'DEBT_SETTLEMENT' && gameState.pendingDebt?.playerId === gameState.multiplayerUserIndex)) {
                 rollBtn.classList.add('hidden');
                 bailBtn.classList.add('hidden');
                 debtBtn.classList.add('hidden');
@@ -12015,12 +12091,12 @@
         const multiplayerRenderKeys = new Map();
         function multiplayerRenderIfChanged(name, signature, render) {
             if (multiplayerRenderKeys.get(name) === signature) return false;
-            multiplayerRenderKeys.set(name, signature);
             render();
+            multiplayerRenderKeys.set(name, signature);
             return true;
         }
         function renderMultiplayerPortfolio(state) {
-            const portfolioIndex = window.matchMedia('(max-width: 767px)').matches ? state.currentUserIndex : state.currentPlayerIndex;
+            const portfolioIndex = isRoyalCompactMultiplayer() ? state.currentUserIndex : state.currentPlayerIndex;
             multiplayerRenderIfChanged('portfolio', `${portfolioIndex}:${JSON.stringify(state.ownership || {})}`, renderOwnedPortfolioPanel);
         }
         function renderMultiplayerRevision(state) {
@@ -12056,16 +12132,22 @@
         function syncMobileContextActions(state) {
             const context = document.getElementById('mobileContextActions');
             if (!context) return;
-            const useMobileContext = window.matchMedia('(max-width: 767px)').matches && state.phase === 'ACTION_DECISION';
+            const useMobileContext = isRoyalCompactMultiplayer() && state.phase === 'ACTION_DECISION';
             const player = state.players?.[state.currentPlayerIndex];
             const space = player && BOARD_SPACES[player.position];
             const markup = useMobileContext && state.currentPlayerIndex === state.currentUserIndex && space
                 ? getPropertyActionButtonsHTML(space, state.ownership[space.id], player) : '';
             if (context.dataset.renderedMarkup !== markup) {
-                context.replaceChildren();
                 context.innerHTML = markup;
                 context.dataset.renderedMarkup = markup;
             }
+            const ownTurn = state.currentPlayerIndex === state.currentUserIndex;
+            const ownDebt = state.phase === 'DEBT_SETTLEMENT' && state.pendingDebt?.playerId === state.currentUserIndex;
+            const showDock = Boolean(markup) || (ownTurn && ['PRE_ROLL', 'POST_ROLL'].includes(state.phase)) || ownDebt;
+            const dock = document.getElementById('mobileActionDock');
+            if (dock) dock.hidden = !showDock;
+            document.body.classList.toggle('royal-decision-dock', Boolean(markup));
+            syncRoyalMobileDimensions();
         }
         window.royalPlayManualDialogue = function (dialogueId, senderName) {
             if (window.__royalCinematicActive || !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 5) return false;

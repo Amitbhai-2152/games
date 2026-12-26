@@ -1,8 +1,9 @@
-import { createCinematicLifecycle, createMobileCinematicDisplay } from './cinematic-state.mjs';
+import { createCinematicLifecycle, createMobileCinematicDisplay, createCinematicPlayback, downloadCinematicAsset } from './cinematic-state.mjs';
 
 const lifecycles = new Map();
-const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
+const prefersReducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches === true;
 const mobileDisplays = new WeakMap();
+const playbacks = new WeakMap();
 
 function displayFor(root) {
   if (mobileDisplays.has(root)) return mobileDisplays.get(root);
@@ -52,18 +53,22 @@ function createScene() {
       <button type="button" data-action="fullscreen" hidden>Watch in fullscreen</button>
     </div>
     <div class="royal-ending-scene royal-ending-intro" data-scene="intro" aria-live="polite">
+      <div class="royal-ending-frame" aria-hidden="true"></div>
       <p class="royal-ending-intro-copy" aria-label="YOU ARE NOT READY FOR THIS"><span>YOU ARE</span> <strong>NOT READY</strong> <span>FOR THIS</span></p>
     </div>
     <div class="royal-ending-scene royal-ending-video-scene" data-scene="video" hidden>
       <video class="royal-ending-video" playsinline preload="none" aria-label="Game ending video"></video>
+      <div class="royal-ending-playback-status" data-role="playback-status" role="status" aria-live="polite" hidden></div>
       <div class="royal-ending-video-controls">
-        <button type="button" data-action="play" hidden>Play video</button>
-        <button type="button" data-action="mute" aria-pressed="true">Unmute</button>
+        <button type="button" data-action="play" hidden>Play with sound</button>
+        <button type="button" data-action="mute" aria-pressed="false">Mute</button>
         <button type="button" data-action="skip">Skip video</button>
       </div>
     </div>
     <div class="royal-ending-scene royal-ending-close" data-scene="closing" hidden>
+      <div class="royal-ending-frame" aria-hidden="true"></div>
       <h1>THE END</h1>
+      <div class="royal-ending-divider" aria-hidden="true"></div>
       <p class="royal-ending-thanks">Thank You for Playing</p>
       <p class="royal-ending-brand">भारतीय व्यापारी — शाही 3D बोर्ड गेम</p>
       <p class="royal-ending-tagline">Every empire begins with a decision.</p>
@@ -86,35 +91,47 @@ function createScene() {
   return root;
 }
 
+function playbackFor(root, lifecycle) {
+  const previous = playbacks.get(root);
+  previous?.stop();
+  const video = root.querySelector('video');
+  const playButton = root.querySelector('[data-action="play"]');
+  const muteButton = root.querySelector('[data-action="mute"]');
+  const status = root.querySelector('[data-role="playback-status"]');
+  const playback = createCinematicPlayback({
+    video,
+    source: './game-ending.mp4',
+    loadSource: downloadCinematicAsset,
+    onState: ({ status: phase, message, muted }) => {
+      root.dataset.playback = phase;
+      // Keep the live region quiet during ordinary short waits.
+      const showMessage = Boolean(message) && phase !== 'buffering';
+      if (status.hidden === showMessage) status.hidden = !showMessage;
+      if (status.textContent !== message) status.textContent = message;
+      playButton.hidden = !['gesture', 'paused', 'retry'].includes(phase);
+      playButton.textContent = phase === 'retry' ? 'Retry video' : phase === 'paused' ? 'Resume video' : 'Play with sound';
+      muteButton.hidden = !['playing', 'buffering'].includes(phase);
+      muteButton.textContent = muted ? 'Unmute' : 'Mute';
+      muteButton.setAttribute('aria-pressed', String(muted));
+    },
+    onEnded: () => closeVideo(root, lifecycle)
+  });
+  playbacks.set(root, playback);
+  return playback;
+}
+
 function playVideo(root, lifecycle) {
   if (!lifecycle.showVideo()) return;
   root.dataset.stage = 'video';
   root.querySelector('[data-scene="intro"]').hidden = true;
-  const scene = root.querySelector('[data-scene="video"]');
-  scene.hidden = false;
-  const video = root.querySelector('video');
-  const playButton = root.querySelector('[data-action="play"]');
-  video.muted = true;
-  video.onended = () => closeVideo(root, lifecycle);
-  video.onerror = () => closeVideo(root, lifecycle, true);
-  video.src = './game-ending.mp4';
-  video.load();
-  try {
-    const attempt = video.play();
-    if (attempt?.then) attempt.then(() => { playButton.hidden = true; }).catch(() => { playButton.hidden = false; });
-    else playButton.hidden = false;
-  } catch {
-    playButton.hidden = false;
-  }
+  root.querySelector('[data-scene="video"]').hidden = false;
+  playbacks.get(root)?.start();
 }
 
 function closeVideo(root, lifecycle, restoreDisplay = false) {
   if (!lifecycle.closeVideo()) return;
   if (restoreDisplay) void displayFor(root).restore({ keepFallback: true });
-  const video = root.querySelector('video');
-  video.pause();
-  video.removeAttribute('src');
-  video.load();
+  playbacks.get(root)?.stop();
   root.querySelector('[data-scene="video"]').hidden = true;
   root.querySelector('[data-scene="closing"]').hidden = false;
   root.dataset.stage = 'closing';
@@ -123,16 +140,15 @@ function closeVideo(root, lifecycle, restoreDisplay = false) {
 
 function runIntro(root, lifecycle) {
   if (!lifecycle.replay() && lifecycle.stage !== 'intro') return;
-  const video = root.querySelector('video');
-  video.pause();
-  video.removeAttribute('src');
+  const playback = playbackFor(root, lifecycle);
+  playback.prepare();
   root.querySelector('[data-scene="video"]').hidden = true;
   root.querySelector('[data-scene="closing"]').hidden = true;
   root.querySelector('[data-scene="intro"]').hidden = false;
   root.dataset.stage = 'intro';
   const priorTimer = Number(root.dataset.timer);
   if (priorTimer) clearTimeout(priorTimer);
-  root.dataset.timer = String(setTimeout(() => playVideo(root, lifecycle), reduceMotion ? 350 : 4000));
+  root.dataset.timer = String(setTimeout(() => playVideo(root, lifecycle), prefersReducedMotion() ? 1800 : 4700));
 }
 
 window.royalPlayEnding = ({ phase, multiplayer = false, authoritative = false, key = 'single-player' } = {}) => {
@@ -141,20 +157,14 @@ window.royalPlayEnding = ({ phase, multiplayer = false, authoritative = false, k
   const root = createScene();
   root.dataset.lifecycleKey = key;
   root.querySelector('[data-action="play"]').onclick = () => {
-    try {
-      const attempt = root.querySelector('video').play();
-      attempt?.then?.(() => { root.querySelector('[data-action="play"]').hidden = true; }).catch?.(() => {});
-    } catch { /* the skip control remains available */ }
-  };
-  root.querySelector('[data-action="fullscreen"]').onclick = () => {
+    playbacks.get(root)?.retry();
     void displayFor(root).requestFromGesture();
   };
-  root.querySelector('[data-action="mute"]').onclick = event => {
-    const video = root.querySelector('video');
-    video.muted = !video.muted;
-    event.currentTarget.textContent = video.muted ? 'Unmute' : 'Mute';
-    event.currentTarget.setAttribute('aria-pressed', String(video.muted));
+  root.querySelector('[data-action="fullscreen"]').onclick = () => {
+    if (playbacks.get(root)?.status === 'gesture') playbacks.get(root).retry();
+    void displayFor(root).requestFromGesture();
   };
+  root.querySelector('[data-action="mute"]').onclick = () => playbacks.get(root)?.toggleMute();
   root.querySelector('[data-action="skip"]').onclick = () => closeVideo(root, lifecycle, true);
   root.querySelector('[data-action="results"]').onclick = () => {
     void displayFor(root).restore();

@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const html = fs.readFileSync(path.join(__dirname, '..', 'bharatiya_vyapari_FINAL (2).html'), 'utf8');
 const boardClient = fs.readFileSync(path.join(__dirname, '..', 'multiplayer', 'board.js'), 'utf8');
@@ -116,7 +117,7 @@ test('requested viewport widths resolve to compact phone, tablet, and desktop br
 });
 
 test('multiplayer mobile status and contextual actions use existing authoritative controls', () => {
-    for (const id of ['royalMobileStatus', 'mobileRoundStatus', 'mobileCurrentTurn', 'mobileOwnCash', 'mobileActionDock', 'mobileContextActions']) {
+    for (const id of ['royalMobileStatus', 'mobileRoundStatus', 'mobileCurrentTurn', 'mobileOwnName', 'mobileOwnCash', 'mobileActionDock', 'mobileContextActions']) {
         assert.equal((html.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, `${id} must be unique`);
     }
     assert.match(html, /function syncMobileMultiplayerShell\(\)/);
@@ -180,7 +181,7 @@ test('all mobile gameplay decisions stay reachable from the dock and secondary s
         assert.match(html, new RegExp(`id="${id}"`), `${id} must remain present`);
     }
     assert.match(html, /id="mobileActionDock"[\s\S]{0,220}id="mobileContextActions"/);
-    assert.match(html, /event\.key === 'Escape'[\s\S]{0,120}closeMobileDrawer\(\)/);
+    assert.match(html, /event\.key === 'Escape'[\s\S]{0,250}closeMobileDrawer\(\)/);
     assert.match(html, /aria-expanded/);
     assert.match(css, /mobile-drawer-open #mobileDrawerScrim/);
     assert.match(css, /body\.royal-multiplayer-active\.mobile-drawer-(?:left|right) #(?:left|right)PanelSection/);
@@ -196,5 +197,100 @@ test('solo navigation and tablet tools remain available; compact purchase uses l
     assert.match(html, /sameBiddingAuction && currentBidInput && !currentBidInput\.disabled/);
 });
 
+test('compact-mode code selects phone sizes and short touch landscape while preserving solo and tablet desktop', () => {
+    const source = html.slice(html.indexOf('const ROYAL_COMPACT_MEDIA ='), html.indexOf('let royalMobileResizeObserver'));
+    let width, height, coarse, multiplayer;
+    const sandbox = {
+        document: { body: { classList: { contains: () => multiplayer } } },
+        window: { matchMedia(query) {
+            // Evaluate the actual declared query rather than hardcoding the expected branch.
+            return { matches: query.split(',').some(clause =>
+                [...clause.matchAll(/\(max-width: (\d+)px\)/g)].every(match => width <= Number(match[1])) &&
+                [...clause.matchAll(/\(max-height: (\d+)px\)/g)].every(match => height <= Number(match[1])) &&
+                (!clause.includes('orientation: landscape') || width > height) &&
+                (!clause.includes('pointer: coarse') || coarse)) };
+        } }
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(source + '\nthis.compact = isRoyalCompactMultiplayer;', sandbox);
+    for (const [w, h, touch, expected] of [[320,568,true,true],[360,800,true,true],[390,844,true,true],[412,915,true,true],[768,1024,true,false],[1024,768,true,false],[568,320,true,true],[800,360,true,true],[844,390,true,true],[915,412,true,true],[1024,412,true,false],[915,412,false,false],[1440,900,false,false]]) {
+        [width, height, coarse, multiplayer] = [w,h,touch,true];
+        assert.equal(sandbox.compact(), expected, `${w}×${h}, coarse=${touch}`);
+        multiplayer = false;
+        assert.equal(sandbox.compact(), false, 'solo layout must stay untouched');
+    }
+    assert.ok(css.includes(vm.runInContext('ROYAL_COMPACT_MEDIA', sandbox)), 'CSS and JS must share the same query');
+});
+
+test('mobile context and status follow authoritative player/phase, avoid redundant writes, preserve debt access', () => {
+    const statusStart = html.indexOf('function updateRoyalMobileStatus(state)');
+    const actionStart = html.indexOf('function syncMobileContextActions(state)');
+    const nodes = Object.fromEntries(['mobileOwnName','mobileRoundStatus','mobileCurrentTurn','mobileOwnCash','mobileContextActions','mobileActionDock'].map(id => [id,{textContent:'',dataset:{},hidden:false}]));
+    let writes = 0;
+    Object.defineProperty(nodes.mobileContextActions, 'innerHTML', {set(value) { writes++; this.markup = value; }});
+    let compact = true;
+    const sandbox = {
+        document: { getElementById: id => nodes[id], body: {classList:{toggle(){}}} },
+        isRoyalCompactMultiplayer: () => compact,
+        syncRoyalMobileDimensions() {}, formatRupee: amount => `₹${amount}`,
+        BOARD_SPACES: [{id:0},{id:1}],
+        getPropertyActionButtonsHTML: space => `property-${space.id}`
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(html.slice(statusStart, html.indexOf("window.addEventListener('resize'",statusStart)) +
+        html.slice(actionStart, html.indexOf('window.royalPlayManualDialogue =',actionStart)),sandbox);
+    const state = {players:[{name:'Amit',cash:1500,position:1},{name:'Friend',cash:800,position:0}],currentPlayerIndex:0,currentUserIndex:0,round:3,phase:'ACTION_DECISION',ownership:{}};
+    sandbox.updateRoyalMobileStatus(state);
+    assert.equal(nodes.mobileOwnName.textContent,'Amit');
+    assert.equal(nodes.mobileCurrentTurn.textContent,'आपकी बारी');
+    assert.equal(nodes.mobileOwnCash.textContent,'₹1500');
+    sandbox.syncMobileContextActions(state);
+    sandbox.syncMobileContextActions(state);
+    assert.equal(writes,1,'unchanged decision controls are not rebuilt');
+    assert.equal(nodes.mobileContextActions.markup,'property-1');
+    assert.equal(nodes.mobileActionDock.hidden,false);
+    state.currentPlayerIndex = 1;
+    sandbox.updateRoyalMobileStatus(state);
+    sandbox.syncMobileContextActions(state);
+    assert.equal(nodes.mobileOwnName.textContent,'Amit');
+    assert.equal(nodes.mobileCurrentTurn.textContent,'Friend की बारी');
+    assert.equal(nodes.mobileActionDock.hidden,true);
+    state.phase = 'DEBT_SETTLEMENT';
+    state.pendingDebt = {playerId:0};
+    sandbox.syncMobileContextActions(state);
+    assert.equal(nodes.mobileActionDock.hidden,false);
+    state.pendingDebt.playerId = 1;
+    sandbox.syncMobileContextActions(state);
+    assert.equal(nodes.mobileActionDock.hidden,true);
+    state.currentPlayerIndex = 0;
+    state.phase = 'PRE_ROLL';
+    sandbox.syncMobileContextActions(state);
+    assert.equal(nodes.mobileActionDock.hidden,false);
+    compact = false;
+    state.phase = 'ACTION_DECISION';
+    sandbox.syncMobileContextActions(state);
+    assert.equal(nodes.mobileContextActions.markup,'');
+});
+
+test('compact board inspection opens deeds on one tap while desktop retains double click', () => {
+    const start = html.indexOf('const inspectTile =');
+    const end = html.indexOf("if (space.type === 'city')",start);
+    const selected = [], opened = [];
+    let compact = true;
+    const sandbox = {tile:{},space:{id:7},selectSpace:id=>selected.push(id),openDeedModal:id=>opened.push(id),isRoyalCompactMultiplayer:()=>compact};
+    vm.createContext(sandbox);
+    vm.runInContext(html.slice(start,end),sandbox);
+    sandbox.tile.onclick();
+    assert.deepEqual(opened,[7]);
+    sandbox.tile.onkeydown({key:'Enter',preventDefault(){}});
+    assert.deepEqual(opened,[7,7]);
+    compact=false;
+    sandbox.tile.onclick();
+    assert.equal(opened.length,2);
+    sandbox.tile.ondblclick();
+    assert.deepEqual(opened,[7,7,7]);
+    assert.deepEqual(selected,[7,7,7]);
+});
+
 console.log('RESULT ' + passed + ' mobile layout regression tests passed');
-if (passed !== 18) process.exitCode = 1;
+if (passed !== 21) process.exitCode = 1;

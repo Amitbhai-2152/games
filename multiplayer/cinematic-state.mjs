@@ -7,8 +7,7 @@ export function createCinematicLifecycle({ key, storage }) {
     try { storage?.setItem(key, 'seen'); } catch { /* in-memory lifecycle still deduplicates */ }
   }
   function start({ phase, multiplayer = false, authoritative = false } = {}) {
-    if (phase !== 'GAME_OVER' || (multiplayer && !authoritative) || stored()) return false;
-    markSeen();
+    if (stage !== 'idle' || phase !== 'GAME_OVER' || (multiplayer && !authoritative) || stored()) return false;
     stage = 'intro';
     return true;
   }
@@ -20,6 +19,7 @@ export function createCinematicLifecycle({ key, storage }) {
   function closeVideo() {
     if (stage !== 'video') return false;
     stage = 'closing';
+    markSeen();
     return true;
   }
   function replay() {
@@ -29,6 +29,7 @@ export function createCinematicLifecycle({ key, storage }) {
   }
   function finish() {
     stage = 'done';
+    markSeen();
   }
   return { start, showVideo, closeVideo, replay, finish, get stage() { return stage; } };
 }
@@ -98,13 +99,12 @@ export function createMobileCinematicDisplay({
     } catch (error) {
       fullscreenRequest = Promise.reject(error);
     }
-    try {
-      orientationRequest = typeof screenRef?.orientation?.lock === 'function'
-        ? Promise.resolve(screenRef.orientation.lock('landscape'))
-        : Promise.reject(new Error('Orientation lock is unavailable'));
-    } catch (error) {
-      orientationRequest = Promise.reject(error);
-    }
+    // Many Android browsers allow orientation locking only after fullscreen has been entered.
+    // Attempt it after fullscreen settles, including the standalone/unsupported fullscreen case.
+    orientationRequest = Promise.resolve(fullscreenRequest).catch(() => {}).then(() => {
+      if (typeof screenRef?.orientation?.lock !== 'function') throw new Error('Orientation lock is unavailable');
+      return screenRef.orientation.lock('landscape');
+    });
     const request = Promise.allSettled([fullscreenRequest, orientationRequest]).then(([fullscreenResult, orientationResult]) => {
       fullscreenAccepted = fullscreenResult.status === 'fulfilled' || documentRef?.fullscreenElement === root;
       orientationLocked = orientationResult.status === 'fulfilled';
@@ -184,4 +184,253 @@ export function createMobileCinematicDisplay({
       return restore();
     }
   };
+}
+
+/** Download the whole same-origin MP4 once, so playback never depends on HTTP range delivery. */
+export async function downloadCinematicAsset(source, {
+  signal,
+  fetchRef = globalThis.fetch,
+  urlRef = globalThis.URL,
+  maxBytes = 32 * 1024 * 1024
+} = {}) {
+  const response = await fetchRef(source, { signal, credentials: 'same-origin' });
+  if (!response.ok || response.status !== 200) throw new Error('A complete video response is required');
+  const length = Number(response.headers.get('content-length') || 0);
+  if (length > maxBytes) throw new Error('Video is too large for complete preloading');
+  let blob;
+  if (response.body?.getReader) {
+    const reader = response.body.getReader();
+    const chunks = [];
+    let bytes = 0;
+    try {
+      while (true) {
+        if (signal?.aborted) throw new Error('Video download cancelled');
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > maxBytes) throw new Error('Video is too large for complete preloading');
+        chunks.push(value);
+      }
+    } catch (error) {
+      try { await reader.cancel(); } catch { /* request may already have been aborted */ }
+      throw error;
+    } finally {
+      reader.releaseLock();
+    }
+    blob = new Blob(chunks, { type: 'video/mp4' });
+  } else {
+    if (!length || length > maxBytes) throw new Error('Video download size is unavailable');
+    const received = await response.blob();
+    blob = new Blob([received], { type: 'video/mp4' });
+  }
+  if (signal?.aborted || !blob.size || blob.size > maxBytes) throw new Error('Incomplete or oversized video download');
+  // Content-Length is the compressed transport length when content encoding is used.
+  // Normal static MP4 responses are uncompressed; verify their size when available.
+  if (length && !response.headers.get('content-encoding') && blob.size !== length) {
+    throw new Error('Incomplete video download');
+  }
+  const url = urlRef.createObjectURL(blob);
+  let released = false;
+  return { url, release() { if (!released) { released = true; urlRef.revokeObjectURL(url); } } };
+}
+
+/** Sound-first playback with a visible recovery path instead of silent autoplay or auto-skip. */
+export function createCinematicPlayback({
+  video, source, onState = () => {}, onEnded = () => {},
+  loadSource = null, schedule = setTimeout, cancel = clearTimeout, timeoutMs = 15000, downloadTimeoutMs = 90000
+}) {
+  let active = false;
+  let attemptId = 0;
+  let watchdog = null;
+  let status = 'idle';
+  let message = '';
+  let waitingAt = 0;
+  let downloadVersion = 0;
+  let downloadController = null;
+  let downloadTimer = null;
+  let asset = null;
+  let downloadFailed = false;
+  const publish = (next, text = '') => {
+    status = next;
+    message = text;
+    onState({ status, message, muted: video.muted });
+  };
+  function clearWatchdog() {
+    if (watchdog !== null) cancel(watchdog);
+    watchdog = null;
+  }
+  function recover(next, text) {
+    clearWatchdog();
+    attemptId++;
+    publish(next, text);
+    video.pause();
+  }
+  function armWatchdog() {
+    clearWatchdog();
+    const id = attemptId;
+    watchdog = schedule(() => {
+      if (active && id === attemptId && ['loading', 'buffering'].includes(status)) {
+        recover('retry', 'The video is taking longer than expected. Retry the video or continue to the ending.');
+      }
+    }, timeoutMs);
+  }
+  function cancelDownload() {
+    downloadVersion++;
+    if (downloadTimer !== null) cancel(downloadTimer);
+    downloadTimer = null;
+    downloadController?.abort();
+    downloadController = null;
+  }
+  function download() {
+    if (!loadSource || downloadController || asset) return;
+    downloadFailed = false;
+    const version = ++downloadVersion;
+    const controller = new AbortController();
+    downloadController = controller;
+    const fail = () => {
+      if (version !== downloadVersion) return;
+      cancelDownload();
+      downloadFailed = true;
+      if (active) recover('retry', 'The video could not finish downloading. Retry or continue to the ending.');
+    };
+    downloadTimer = schedule(fail, downloadTimeoutMs);
+    if (active) publish('downloading', 'Preparing the full cinematic…');
+    Promise.resolve().then(() => {
+      if (controller.signal.aborted) throw new Error('Download cancelled');
+      return loadSource(source, { signal: controller.signal });
+    }).then(result => {
+      if (version !== downloadVersion || controller.signal.aborted) {
+        result.release();
+        return;
+      }
+      if (downloadTimer !== null) cancel(downloadTimer);
+      downloadTimer = null;
+      downloadController = null;
+      asset = result;
+      video.src = asset.url;
+      video.load();
+      if (active) attempt();
+    }).catch(fail);
+  }
+  function attempt() {
+    if (!active) return;
+    const id = ++attemptId;
+    publish('loading', 'Loading cinematic…');
+    armWatchdog();
+    try {
+      Promise.resolve(video.play()).then(() => {
+        if (!active || id !== attemptId) return;
+        if (!video.paused && status !== 'buffering') {
+          clearWatchdog();
+          publish('playing');
+        }
+      }, error => {
+        if (!active || id !== attemptId) return;
+        if (error?.name === 'NotAllowedError') {
+          recover('gesture', 'Tap Play with sound to watch the cinematic.');
+        } else {
+          recover('retry', 'The video could not start. Retry or continue to the ending.');
+        }
+      });
+    } catch (error) {
+      if (active && id === attemptId) {
+        recover(error?.name === 'NotAllowedError' ? 'gesture' : 'retry',
+          error?.name === 'NotAllowedError' ? 'Tap Play with sound to watch the cinematic.' : 'The video could not start. Retry or continue to the ending.');
+      }
+    }
+  }
+  function stop() {
+    active = false;
+    attemptId++;
+    clearWatchdog();
+    cancelDownload();
+    for (const event of ['playing', 'waiting', 'stalled', 'timeupdate', 'pause', 'ended', 'error', 'volumechange']) video['on' + event] = null;
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    asset?.release();
+    asset = null;
+    downloadFailed = false;
+    publish('idle');
+  }
+  function prepare() {
+    stop();
+    video.preload = 'auto';
+    video.muted = false;
+    if (loadSource) download();
+    else {
+      video.src = source;
+      video.load();
+    }
+  }
+  function start() {
+    if (active) return;
+    active = true;
+    video.onplaying = () => {
+      if (!active || !['loading', 'buffering', 'playing'].includes(status)) return;
+      clearWatchdog();
+      publish('playing');
+    };
+    video.onwaiting = () => {
+      // Normal decoder/network waits should be invisible. Keep the last frame on
+      // screen, retain audio controls, and arm recovery only for a sustained wait.
+      // A startup wait already has a deadline; repeated events must not reset it.
+      if (!active || status !== 'playing') return;
+      waitingAt = video.currentTime;
+      publish('buffering');
+      armWatchdog();
+    };
+    // A network 'stalled' event does not necessarily mean playback stopped:
+    // buffered frames may still be advancing. Only 'waiting' signals a real wait.
+    video.onstalled = null;
+    video.ontimeupdate = () => {
+      if (active && status === 'buffering' && !video.paused &&
+          (video.readyState >= 3 || video.currentTime > waitingAt + 0.05)) {
+        clearWatchdog();
+        publish('playing');
+      }
+    };
+    video.onpause = () => {
+      if (active && !video.ended && ['playing', 'buffering'].includes(status)) {
+        clearWatchdog();
+        publish('paused', 'Playback paused. Tap to resume.');
+      }
+    };
+    video.onended = () => {
+      if (active && video.ended) {
+        clearWatchdog();
+        onEnded();
+      }
+    };
+    video.onerror = () => {
+      if (active && video.error) recover('retry', 'The video could not be loaded. Retry or continue to the ending.');
+    };
+    video.onvolumechange = () => { if (active) publish(status, message); };
+    if (loadSource && !asset) {
+      if (downloadFailed) recover('retry', 'The video could not finish downloading. Retry or continue to the ending.');
+      else {
+        publish('downloading', 'Preparing the full cinematic…');
+        download();
+      }
+    } else if (video.error) recover('retry', 'The video could not be loaded. Retry or continue to the ending.');
+    else attempt();
+  }
+  function retry() {
+    if (!active || !['gesture', 'paused', 'retry'].includes(status)) return;
+    if (status === 'retry' && loadSource && !asset) {
+      download();
+      return;
+    }
+    if (status === 'retry') {
+      // A new load discards a failed request. Audio preference remains unchanged.
+      video.load();
+    }
+    // Keep this synchronous: the Play button must supply browser user activation.
+    attempt();
+  }
+  function toggleMute() {
+    video.muted = !video.muted;
+    if (active) publish(status, message);
+  }
+  return { prepare, start, retry, toggleMute, stop, get status() { return status; } };
 }

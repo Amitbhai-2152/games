@@ -216,23 +216,24 @@ if (roomId) {
     return GAMEPLAY_HANDLER.test(name);
   }
 
+  const serverManagedButtonIds = new Set(['rollDiceBtn', 'endTurnBtn', 'auctionSubmitBidButton', 'auctionPassBidButton']);
+
+  // The reusable auction buttons are enabled/disabled by the active workflow,
+  // not a permanent property-specific restriction from a previous render.
   function lockButton(button, enabled, message = '') {
     if (!button.hasAttribute('data-royal-rule-disabled')) {
-      button.dataset.royalRuleDisabled = String(button.disabled);
+      button.dataset.royalRuleDisabled = String(!serverManagedButtonIds.has(button.id) && button.disabled);
     }
     if (!button.hasAttribute('data-royal-original-title')) {
       button.dataset.royalOriginalTitle = button.getAttribute('title') || '';
     }
     enabled = enabled && button.dataset.royalRuleDisabled !== 'true';
-    button.disabled = !enabled;
-    button.classList.toggle('royal-multiplayer-disabled', !enabled);
-    button.setAttribute('aria-disabled', String(!enabled));
-    if (!enabled && message) button.title = message;
-    else if (button.hasAttribute('data-royal-original-title')) {
-      const originalTitle = button.dataset.royalOriginalTitle;
-      if (originalTitle) button.title = originalTitle;
-      else button.removeAttribute('title');
-    }
+    if (button.disabled !== !enabled) button.disabled = !enabled;
+    if (button.classList.contains('royal-multiplayer-disabled') !== !enabled) button.classList.toggle('royal-multiplayer-disabled', !enabled);
+    if (button.getAttribute('aria-disabled') !== String(!enabled)) button.setAttribute('aria-disabled', String(!enabled));
+    const title = !enabled && message ? message : button.dataset.royalOriginalTitle;
+    if (title && button.getAttribute('title') !== title) button.title = title;
+    else if (!title && button.hasAttribute('title')) button.removeAttribute('title');
   }
 
   function ownPlayer() {
@@ -447,8 +448,25 @@ if (roomId) {
     }
   }
 
-  function updateControls(mapped) {
-    document.querySelectorAll('button[onclick]').forEach(button => {
+  function collectAddedGameplayButtons(records) {
+    const buttons = new Set();
+    const add = button => {
+      const name = handlerName(button);
+      if (Object.hasOwn(HANDLER_ACTIONS, name) || isGameplayHandler(name) ||
+          name === 'openTradeModal' || name === 'openDebtModal') buttons.add(button);
+    };
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1 || !node.isConnected) continue;
+        if (node.matches('button[onclick]')) add(node);
+        for (const button of node.querySelectorAll('button[onclick]')) add(button);
+      }
+    }
+    return buttons;
+  }
+
+  function updateControls(mapped, addedButtons = null) {
+    (addedButtons || document.querySelectorAll('button[onclick]')).forEach(button => {
       const name = handlerName(button);
       if (name === 'openTradeModal') {
         lockButton(button, actionAllowed('PROPOSE_TRADE'), 'Trade proposals are available during your normal turn.');
@@ -484,6 +502,7 @@ if (roomId) {
       }
     });
 
+    if (addedButtons) return;
     for (const [id, actionType] of [
       ['rollDiceBtn', 'ROLL_DICE'],
       ['endTurnBtn', 'END_TURN']
@@ -658,8 +677,10 @@ if (roomId) {
   window.royalRetryAiAdvance = () => void aiController.retry();
 
   installHandlerGuards();
-  const controlObserver = new MutationObserver(() => {
-    if (currentView) updateControls(currentView);
+  const controlObserver = new MutationObserver(records => {
+    if (!currentView) return;
+    const buttons = collectAddedGameplayButtons(records);
+    if (buttons.size) updateControls(currentView, buttons);
   });
   controlObserver.observe(document.body, { childList: true, subtree: true });
 

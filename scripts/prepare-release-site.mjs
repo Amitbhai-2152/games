@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,6 +20,14 @@ const allowlistedFiles = [
   'multiplayer/cinematic-state.mjs',
   'multiplayer/cinematic.css'
 ];
+const endingVideo = join(root, 'game-ending.mp4');
+if (process.argv.includes('--require-ending-video') &&
+    (!existsSync(endingVideo) || !statSync(endingVideo).isFile() || statSync(endingVideo).size === 0)) {
+  throw new Error('Release blocked: game-ending.mp4 must be present and non-empty.');
+}
+if (process.argv.includes('--require-ending-video') && statSync(endingVideo).size > 32 * 1024 * 1024) {
+  throw new Error('Release blocked: game-ending.mp4 exceeds the 32 MiB complete-preloading limit.');
+}
 const optionalFiles = new Set(['game-ending.mp4']);
 const files = allowlistedFiles.filter(relative => !optionalFiles.has(relative) || existsSync(join(root, relative)));
 
@@ -54,5 +62,5 @@ const manifest = readFileSync(join(output, '.royal-release-manifest'), 'utf8').t
 if (manifest.join('\n') !== files.join('\n')) throw new Error('Release allowlist manifest does not match');
 const edgeOrSql = manifest.filter(path => /(^|\/)(supabase|migrations)(\/|$)|\.sql$|royal-action/i.test(path));
 if (edgeOrSql.length) throw new Error(`Backend files entered publish directory: ${edgeOrSql.join(', ')}`);
-if (!files.includes('game-ending.mp4')) console.warn('game-ending.mp4 is missing; the cinematic will safely skip to its closing screen until the file is added.');
+if (!files.includes('game-ending.mp4')) console.warn('game-ending.mp4 is missing; the cinematic will offer a retry or explicit skip until the file is added.');
 console.log(`Prepared ${files.length} allowlisted static files in ${output}`);
