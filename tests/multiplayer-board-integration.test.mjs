@@ -1569,58 +1569,55 @@ test('reusable auction buttons recover eligibility and unchanged permissions avo
   assert.equal(propertyButton.disabled,true,'static affordability restrictions remain intact');
 });
 
-test('six meme clips map deterministically to public gameplay events, never victory or private data', async () => {
-  const { MEME_FILES, chooseMeme } = await import('../multiplayer/meme-audio.mjs');
+test('exactly six manual meme controls exist; gameplay cannot trigger meme playback', async () => {
+  const { MEME_FILES } = await import('../multiplayer/meme-audio.mjs');
   assert.equal(new Set(MEME_FILES).size, 6);
-  const cases = [
-    [{type:'roll',d1:1,d2:1}, 'aayein.mp3'],
-    [{type:'ledger',category:'rent',delta:-1200}, 'are-baap-re.mp3'],
-    [{type:'auction-start'}, 'abhi-maza-aayega-na-bhidu.mp3'],
-    [{type:'jail'}, 'fahh.mp3'],
-    [{type:'bankruptcy'}, 'fahh.mp3'],
-    [{type:'roll',d1:6,d2:6}, 'dhin-tana-dhin.mp3'],
-    [{type:'auction-result',winnerIndex:null}, 'ye-kya-bak-rahe-ho.mp3']
-  ];
-  for (const [event, filename] of cases) assert.equal(chooseMeme([event]), filename);
-  assert.equal(chooseMeme([{type:'ledger',category:null,delta:-999999}]), null);
-  assert.equal(chooseMeme([{type:'roll',d1:2,d2:3}]), null);
-  assert.equal(chooseMeme([{type:'bankruptcy'}, {type:'victory'}]), null);
-  assert.equal(chooseMeme([cases[0][0],cases[5][0]]), 'dhin-tana-dhin.mp3');
-  assert.match(boardClientSource, /if \(isConsecutiveView && mapped\.phase !== 'GAME_OVER'\) window\.royalMemeAudio\?\.request\(presentationEvents\)/);
+  assert.deepEqual([...originalGameHtml.matchAll(/data-royal-meme="([0-9])"/g)].map(m=>Number(m[1])), [0,1,2,3,4,5]);
+  assert.doesNotMatch(originalGameHtml, /playSoloMeme|royalMemeAudio\?\.request/);
+  assert.doesNotMatch(boardClientSource, /royalMemeAudio\?\.(?:request|play)\(/);
+  assert.match(originalGameHtml, /if \(dialogueId >= 6\) return window\.royalMemeAudio\?\.play\(dialogueId - 6\)/);
 });
 
-test('meme audio is bounded, suppresses duplicate requests, stops on mute and handles rejected playback', async () => {
-  const { createMemePlayer } = await import('../multiplayer/meme-audio.mjs');
-  let time = 0, enabled = true, id = 0, starts = 0, pauses = 0, reject = false;
-  const jobs = new Map();
-  const schedule = (fn, delay) => { jobs.set(++id, {fn, at: time + delay}); return id; };
-  const advance = end => {
-    while (true) {
-      const next = [...jobs].filter(([,j]) => j.at <= end).sort((a,b) => a[1].at-b[1].at)[0];
-      if (!next) break;
-      time = next[1].at; jobs.delete(next[0]); next[1].fn();
-    }
-    time = end;
-  };
+test('manual meme playback immediately uses selected clips, replaces older audio, respects mute, and handles rejection', async () => {
+  const { createMemePlayer, MEME_FILES } = await import('../multiplayer/meme-audio.mjs');
+  let enabled = true, id = 0, pauses = 0, reject = false;
+  const played = [], jobs = new Map();
   const p = createMemePlayer({
-    allowed: () => enabled, now: () => time, schedule, cancel: key => jobs.delete(key),
-    makeAudio: () => ({
-      play() { starts++; return reject ? Promise.reject(new Error('autoplay denied')) : Promise.resolve(); },
+    allowed: () => enabled, schedule: fn => { jobs.set(++id, fn); return id; },
+    cancel: key => jobs.delete(key), makeAudio: file => ({
+      play() { played.push(file); return reject ? Promise.reject(new Error('autoplay denied')) : Promise.resolve(); },
       pause() { pauses++; }, removeAttribute() {}, load() {}
     })
   });
-  const events = [{type:'roll',d1:6,d2:6}];
-  assert.equal(p.request(events), true);
-  assert.equal(p.request(events), false);
-  advance(1199); assert.equal(starts, 0);
-  advance(1200); assert.equal(starts, 1);
-  assert.equal(p.request(events), false);
-  advance(9200); assert.equal(pauses, 1);
-  assert.equal(p.request(events), true);
-  enabled = false; p.stop(); advance(11000); assert.equal(starts, 1);
-  assert.equal(p.request(events), false);
-  enabled = true; advance(18000); reject = true;
-  assert.equal(p.request(events), true); advance(19200);
+  assert.equal(p.play({type:'roll',d1:6,d2:6}), false);
+  for (let i = 0; i < 6; i++) assert.equal(p.play(i), true);
+  assert.deepEqual(played, MEME_FILES);
+  assert.equal(pauses, 5);
+  assert.equal(jobs.size, 1);
+  [...jobs.values()][0](); assert.equal(pauses, 6); assert.equal(jobs.size, 0);
+  enabled = false; assert.equal(p.play(0), false);
+  enabled = true; reject = true; assert.equal(p.play(1), true);
   await Promise.resolve();
-  assert.equal(starts, 2); assert.equal(pauses, 2); assert.equal(jobs.size, 0);
+  assert.equal(pauses, 7); assert.equal(jobs.size, 0);
+});
+
+test('manual meme send uses only ids 6-11 in multiplayer, with no local duplicate, and plays solo directly', async () => {
+  const { createManualMemeSender } = await import('../multiplayer/meme-audio.mjs');
+  let online = true, active = true, time = 0;
+  const sent = [], played = [];
+  const request = createManualMemeSender({ isMultiplayer:()=>online, isActive:()=>active,
+    now:()=>time, send:async id=>{sent.push(id);return true;}, play:id=>{played.push(id);return true;} });
+  assert.equal(await request(-1), 'inactive');
+  for (let i = 0; i < 6; i++) {
+    assert.equal(await request(i), 'sent');
+    assert.equal(await request(i), 'cooldown');
+    time += 5000;
+  }
+  assert.deepEqual(sent,[6,7,8,9,10,11]);
+  assert.deepEqual(played,[]);
+  online = false;
+  assert.equal(await request(5), 'played');
+  assert.deepEqual(played,[5]);
+  time += 5000; active = false;
+  assert.equal(await request(0), 'inactive');
 });

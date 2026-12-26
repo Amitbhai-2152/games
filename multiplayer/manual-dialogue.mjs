@@ -3,7 +3,7 @@ export function createManualDialogueReceiver({ roomId, render, isSuppressed = ()
   return event => {
     if (!event || event.room_id !== roomId ||
         typeof event.event_id !== 'string' || !event.event_id ||
-        !Number.isInteger(event.dialogue_id) || event.dialogue_id < 0 || event.dialogue_id > 5 ||
+        !Number.isInteger(event.dialogue_id) || event.dialogue_id < 0 || event.dialogue_id > 11 ||
         typeof event.sender_id !== 'string' || typeof event.sender_name !== 'string' || !event.sender_name.trim()) return false;
     if (seen.has(event.event_id)) return false;
     seen.add(event.event_id);

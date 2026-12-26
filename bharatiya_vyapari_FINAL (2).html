@@ -4728,7 +4728,6 @@
                     <i id="soundIcon" class="fa-solid fa-volume-high"></i>
                 </button>
 
-                <button id="memeAudioToggle" type="button" aria-pressed="true" class="px-2 py-1 rounded-lg bg-wood-800 border border-gold-500/50 text-gold-300 text-[11px] font-bold" title="मज़ेदार मीम ध्वनि चालू/बंद">मीम: चालू</button>
                 <button id="saveGameNowBtn" type="button" onclick="saveGameNow()" class="px-2 py-1 rounded-lg bg-teal-950/90 hover:bg-teal-900 border border-teal-400/50 text-teal-200 text-[11px] font-bold flex items-center gap-1 transition shadow" title="अभी सुरक्षित सेव बनाएं; सामान्य खेल में ऑटो-सेव भी चलता है">
                     <i class="fa-solid fa-floppy-disk text-teal-300"></i>
                     <span class="hidden sm:inline">सेव</span>
@@ -5033,6 +5032,21 @@
                         </button>
                     </div>
                 </div>
+                <details id="memeAudioPanel" class="mt-1 border-t border-gold-500/30 pt-1 text-amber-100">
+                    <summary class="cursor-pointer py-1 text-[11px] font-bold text-gold-300">🎧 मीम ऑडियो</summary>
+                    <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 py-1">
+                        <button type="button" data-royal-meme="0" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Aayein</button>
+                        <button type="button" data-royal-meme="1" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Are baap re</button>
+                        <button type="button" data-royal-meme="2" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Abhi maza aayega na bhidu</button>
+                        <button type="button" data-royal-meme="3" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Fahh / Faah</button>
+                        <button type="button" data-royal-meme="4" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Dhin tana Dhin</button>
+                        <button type="button" data-royal-meme="5" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 hover:bg-wood-700 px-2 py-1 text-[11px] font-bold text-gold-200 active:scale-95 transition">Ye kya bak rahe ho</button>
+                    </div>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <button id="memeAudioToggle" type="button" aria-pressed="true" class="min-h-[44px] rounded-lg border border-gold-500/50 bg-wood-800 px-2 py-1 text-[11px] font-bold text-gold-300">मीम ध्वनि: चालू</button>
+                        <span id="memeAudioStatus" role="status" class="text-[10px] text-amber-200"></span>
+                    </div>
+                </details>
             </div>
         </section>
 
@@ -6140,10 +6154,9 @@
            ============================================================== */
         let audioCtx = null;
         let soundEnabled = true;
-        window.royalCanPlayMemeAudio = () => soundEnabled && gameState.started && gameState.phase !== 'GAME_OVER' && !window.__royalCinematicActive;
-        function playSoloMeme(event) {
-            if (typeof window !== 'undefined' && !window.__royalMultiplayerActive) window.royalMemeAudio?.request([event]);
-        }
+        window.royalCanSendMemeAudio = () => gameState.started && gameState.phase !== 'GAME_OVER' && !window.__royalCinematicActive;
+        window.royalCanPlayMemeAudio = () => soundEnabled && window.royalCanSendMemeAudio();
+
 
         function ensureAudio() {
             if (!soundEnabled) return null;
@@ -8549,7 +8562,6 @@
             })[char]);
 
             if (presentationSource === 'manual' || presentationSource === 'remote') window.royalMemeAudio?.stop();
-            else window.royalMemeAudio?.stopActive();
             sfxTaunt(taunt.id);
 
             const layer = document.getElementById('floatingTauntLayer');
@@ -9536,7 +9548,6 @@
                 updateDieDOM('die1', d1);
                 updateDieDOM('die2', d2);
                 gameState.lastDice = [d1, d2];
-                if (typeof playSoloMeme === 'function') playSoloMeme({type:'roll', d1, d2});
 
                 document.getElementById('diceResultText').innerHTML = `पासा: <strong>${d1} + ${d2} = ${sum}</strong> ${isDoubles ? '<span class="text-gold-400 font-black">(जोड़ा / Doubles!)</span>' : ''} <span class="text-[9px] text-indigo-300 opacity-75">[#${hexOutput.slice(0, 6)}]</span>`;
 
@@ -9921,7 +9932,6 @@
                 finishTurnPhase(gameState.pendingBonusTurn);return;
             }
             gameState.phase='AUCTION';
-            if (typeof playSoloMeme === 'function') playSoloMeme({type:'auction-start'});
             gameState.auction={spaceId:space.id,minimumBid,activeBidders,
                 humanBidders:activeBidders.filter(id=>!gameState.players[id].isAI),humanCursor:0,
                 initiatorId:gameState.currentPlayerIndex,bidByPlayerId:{},bidReasons:{},stage:'BIDDING',
@@ -10082,10 +10092,7 @@
             if(a.winnerId!==null){
                 sfxFanfare();const name=gameState.players[a.winnerId].name;
                 showCenterScreenBanner('🔨','सीलबंद बोलियाँ खुल गईं!',`${name} ने नीलामी जीती`,`${space.name} • ${formatRupee(a.winningBid)}`);
-            }else {
-                sfxWorldEventAlert();
-                if (typeof playSoloMeme === 'function') playSoloMeme({type:'auction-result', winnerIndex:null});
-            }
+            }else sfxWorldEventAlert();
             scheduleGameTimeout(finalizeSealedAuction,1750);
         }
 
@@ -10685,7 +10692,6 @@
             player.jailTurns = 0;
             gameState.doublesStreak = 0;
             sfxJail();
-            if (typeof playSoloMeme === 'function') playSoloMeme({type:'jail'});
             if (typeof triggerAutomaticTaunt === 'function') triggerAutomaticTaunt(1, 'jailed', player.name);
             setToast(`${player.name} को कारागार (जेल) भेज दिया गया!`);
             finishTurnPhase(false);
@@ -10752,7 +10758,6 @@
                 ? `${creditorName} + जैकपॉट तिजोरी`
                 : creditorName;
             recordLedgerEntry(player.id, reason, -amount, pBefore, player.cash, ledgerCounterparty);
-            if (typeof playSoloMeme === 'function' && creditorId != null && /किराया/u.test(reason)) playSoloMeme({type:'ledger',category:'rent',delta:-amount});
 
             if (creditorId !== null && creditorId !== undefined) {
                 const cred = gameState.players[creditorId];
@@ -11053,7 +11058,6 @@
             player.cash = 0;
             player.bankrupt = true;
             if (gameState.players.filter(p => !p.bankrupt).length > 1) {
-                if (typeof playSoloMeme === 'function') playSoloMeme({type:'bankruptcy'});
                 if (typeof triggerAutomaticTaunt === 'function') triggerAutomaticTaunt(3, 'bankruptcy', player.name);
             }
             setToast(`${player.name} दिवालिया हो गए!`);
@@ -12168,7 +12172,8 @@
             syncRoyalMobileDimensions();
         }
         window.royalPlayManualDialogue = function (dialogueId, senderName) {
-            if (window.__royalCinematicActive || !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 5) return false;
+            if (window.__royalCinematicActive || !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 11) return false;
+            if (dialogueId >= 6) return window.royalMemeAudio?.play(dialogueId - 6) === true;
             triggerTauntReaction(dialogueId, senderName, 'remote');
             return true;
         };

@@ -198,7 +198,7 @@ Deno.serve(async request => {
   if (body.operation === 'manual-dialogue') {
     if (typeof body.roomId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.roomId) ||
       typeof body.eventId !== 'string' || !/^[0-9a-f-]{36}$/i.test(body.eventId) ||
-      !Number.isInteger(body.dialogueId) || (body.dialogueId as number) < 0 || (body.dialogueId as number) > 5 ||
+      !Number.isInteger(body.dialogueId) || (body.dialogueId as number) < 0 || (body.dialogueId as number) > 11 ||
       ['actorId', 'senderId', 'senderName', 'userId'].some(key => Object.prototype.hasOwnProperty.call(body, key))) {
       return respond({ error: 'Invalid manual dialogue' }, 400);
     }

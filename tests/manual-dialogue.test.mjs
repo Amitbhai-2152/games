@@ -31,7 +31,7 @@ test('receiver rejects cross-room and malformed rows and bounds event deduplicat
   const rendered = [];
   const receive = createManualDialogueReceiver({ roomId: 'room-a', maxRemembered: 2, render: id => rendered.push(id) });
   assert.equal(receive({ ...event, room_id: 'room-b' }), false);
-  for (const dialogue_id of [-1, 6, 1.5, '1']) assert.equal(receive({ ...event, dialogue_id }), false);
+  for (const dialogue_id of [-1, 12, 1.5, '1']) assert.equal(receive({ ...event, dialogue_id }), false);
   assert.equal(receive({ ...event, sender_id: null }), false);
   assert.equal(receive(event), true);
   assert.equal(receive(event), false);
@@ -93,5 +93,32 @@ test('manual dialogue has no match revision writes and invalid Edge IDs are reje
   assert.doesNotMatch(migration, /update public\.royal_matches|revision\s*=|insert into public\.royal_match_history/i);
   assert.match(migration, /p_dialogue_id is null or p_dialogue_id not between 0 and 5/);
   assert.match(edge, /!Number\.isInteger\(body\.dialogueId\)/);
-  assert.match(edge, /body\.dialogueId as number\) > 5/);
+  assert.match(edge, /body\.dialogueId as number\) > 11/);
+});
+
+test('all six meme events travel the same authenticated room-scoped path and deduplicate echoes', () => {
+  const a = [], b = [];
+  const receiveA = createManualDialogueReceiver({roomId:'room-a',render:id=>a.push(id)});
+  const receiveB = createManualDialogueReceiver({roomId:'room-a',render:id=>b.push(id)});
+  for(let id=6; id<=11; id++) {
+    const meme = {...event, event_id:'meme-'+id, dialogue_id:id};
+    assert.equal(receiveA(meme),true);
+    assert.equal(receiveA(meme),false);
+    assert.equal(receiveB(meme),true);
+    assert.equal(receiveB({...meme, room_id:'other-room'}),false);
+  }
+  assert.deepEqual(a,[6,7,8,9,10,11]);
+  assert.deepEqual(b,a);
+  assert.match(client,/dialogueId>11/);
+  assert.match(board,/dialogueId > 11/);
+});
+
+test('additive migration extends the original RPC and constraint without relaxing security or mutating game state', () => {
+  const sql = readFileSync(new URL('../multiplayer/013_manual_meme_audio.sql', import.meta.url),'utf8');
+  const copy = readFileSync(new URL('../supabase/migrations/20261225001300_royal_manual_meme_audio.sql', import.meta.url),'utf8');
+  assert.equal(copy,sql);
+  assert.match(sql,/check \(dialogue_id between 0 and 11\)/);
+  const originalFunction = migration.slice(migration.indexOf('create or replace function public.royal_send_manual_dialogue('),migration.indexOf('\ndo $$'));
+  assert.ok(sql.includes(originalFunction.replace('p_dialogue_id not between 0 and 5','p_dialogue_id not between 0 and 11')));
+  assert.doesNotMatch(sql,/update public\.royal_matches|revision\s*=|insert into public\.royal_match_history/i);
 });

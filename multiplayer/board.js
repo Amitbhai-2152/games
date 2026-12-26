@@ -585,7 +585,6 @@ if (roomId) {
     historyController.observeRevision(mapped.revision);
     window.royalStartMultiplayerBoard(mapped);
     window.royalPlayMultiplayerPresentation?.(presentationEvents);
-    if (isConsecutiveView && mapped.phase !== 'GAME_OVER') window.royalMemeAudio?.request(presentationEvents);
 
     auctionReveal.update(mapped.auction);
 
@@ -734,7 +733,7 @@ if (roomId) {
   window.royalMultiplayerUnsupported = showUnsupported;
   window.royalSendManualDialogue = async dialogueId => {
     if (!currentView || currentView.phase === 'GAME_OVER' || window.__royalCinematicActive ||
-      !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 5) return false;
+      !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 11) return false;
     try {
       const event = await sendManualDialogue(roomId, dialogueId, crypto.randomUUID());
       receiveManualDialogue(event);

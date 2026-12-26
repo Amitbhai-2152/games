@@ -1,62 +1,65 @@
-// Cosmetic reactions only. No game state, network actions or private data.
+// All clips are user-supplied. Playback is driven exclusively by a manual button
+// (solo) or an authenticated manual dialogue event (multiplayer).
 export const MEME_FILES = Object.freeze([
   'aayein.mp3', 'are-baap-re.mp3', 'abhi-maza-aayega-na-bhidu.mp3',
   'fahh.mp3', 'dhin-tana-dhin.mp3', 'ye-kya-bak-rahe-ho.mp3'
 ]);
 
-export function chooseMeme(events) {
-  if (!Array.isArray(events) || events.some(e => e.type === 'victory')) return null;
-  const has = predicate => events.some(predicate);
-  if (has(e => e.type === 'jail' || e.type === 'bankruptcy')) return MEME_FILES[3];
-  if (has(e => e.type === 'roll' && e.d1 === 6 && e.d2 === 6)) return MEME_FILES[4];
-  if (has(e => e.type === 'auction-result' && e.winnerIndex === null)) return MEME_FILES[5];
-  if (has(e => e.type === 'ledger' && e.category === 'rent' && e.delta <= -1200)) return MEME_FILES[1];
-  if (has(e => e.type === 'roll' && e.d1 === 1 && e.d2 === 1)) return MEME_FILES[0];
-  if (has(e => e.type === 'auction-start')) return MEME_FILES[2];
-  return null;
-}
-
 export function createMemePlayer({
-  allowed, makeAudio, now = Date.now, schedule = setTimeout, cancel = clearTimeout
+  allowed, makeAudio, schedule = setTimeout, cancel = clearTimeout
 }) {
-  let pending = null, active = null, expiry = null, last = -Infinity;
-  function stopActive() {
+  let active = null, expiry = null;
+  function stop() {
     if (expiry !== null) cancel(expiry);
     expiry = null;
     const audio = active;
     active = null;
     if (audio) {
+      audio.onended = audio.onerror = null;
       audio.pause();
       audio.removeAttribute('src');
       audio.load();
     }
   }
-  function stop() {
-    if (pending !== null) cancel(pending);
-    pending = null;
-    stopActive();
+  function play(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= MEME_FILES.length || !allowed()) return false;
+    stop();
+    try {
+      const audio = makeAudio(MEME_FILES[index]);
+      active = audio;
+      audio.volume = 0.65;
+      audio.onended = audio.onerror = () => { if (active === audio) stop(); };
+      expiry = schedule(() => { if (active === audio) stop(); }, 8000);
+      // In solo play this happens directly inside a user gesture; a remote
+      // event can still be denied by the receiving browser's autoplay policy.
+      Promise.resolve(audio.play()).catch(() => { if (active === audio) stop(); });
+      return true;
+    } catch {
+      stop();
+      return false;
+    }
   }
-  function request(events) {
-    const file = chooseMeme(events);
-    if (!file || !allowed() || pending !== null || active || now() - last < 8000) return false;
+  return { play, stop };
+}
+
+export function createManualMemeSender({ isMultiplayer, isActive, send, play, now = Date.now }) {
+  let pending = false, last = -Infinity;
+  return async index => {
+    if (!Number.isInteger(index) || index < 0 || index >= MEME_FILES.length || !isActive()) return 'inactive';
+    if (pending || now() - last < 5000) return 'cooldown';
     last = now();
-    pending = schedule(() => {
-      pending = null;
-      if (!allowed()) return;
-      try {
-        const audio = makeAudio(file);
-        active = audio;
-        audio.volume = 0.65;
-        audio.onended = audio.onerror = () => { if (active === audio) stopActive(); };
-        expiry = schedule(() => { if (active === audio) stopActive(); }, 8000);
-        Promise.resolve(audio.play()).catch(() => { if (active === audio) stopActive(); });
-      } catch {
-        stopActive();
-      }
-    }, 1200);
-    return true;
-  }
-  return { request, stop, stopActive };
+    if (!isMultiplayer()) return play(index) ? 'played' : 'muted';
+    pending = true;
+    try {
+      // Server returns the committed signal; the existing receiver deduplicates
+      // the sender's response and Realtime echo, including when delivery races.
+      return await send(index + 6) ? 'sent' : 'failed';
+    } catch {
+      return 'failed';
+    } finally {
+      pending = false;
+    }
+  };
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
@@ -67,10 +70,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     makeAudio: file => new Audio(new URL('../assets/memes/' + file, import.meta.url).href)
   });
   const button = document.getElementById('memeAudioToggle');
+  const status = document.getElementById('memeAudioStatus');
   function paint() {
     if (!button) return;
     button.setAttribute('aria-pressed', String(enabled));
-    button.textContent = enabled ? 'मीम: चालू' : 'मीम: बंद';
+    button.textContent = enabled ? 'मीम ध्वनि: चालू' : 'मीम ध्वनि: बंद';
   }
   button?.addEventListener('click', () => {
     enabled = !enabled;
@@ -78,6 +82,23 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     try { localStorage.setItem('royal-meme-audio', enabled ? 'on' : 'off'); } catch {}
     paint();
   });
+  const sendMeme = createManualMemeSender({
+    isActive: () => window.royalCanSendMemeAudio?.() === true,
+    isMultiplayer: () => window.__royalMultiplayerActive === true,
+    send: id => window.royalSendManualDialogue?.(id),
+    play: player.play
+  });
+  const statusText = {
+    inactive: 'खेल शुरू होने के बाद मीम भेजें।', cooldown: 'अगले मीम के लिए थोड़ा रुकें।',
+    played: 'मीम बज रहा है।', muted: 'मीम ध्वनि बंद है।',
+    sent: 'मीम सभी खिलाड़ियों को भेजा गया।', failed: 'मीम नहीं भेजा जा सका। फिर कोशिश करें।'
+  };
+  for (const control of document.querySelectorAll('[data-royal-meme]')) {
+    control.addEventListener('click', async () => {
+      const result = await sendMeme(Number(control.dataset.royalMeme));
+      if (status) status.textContent = statusText[result];
+    });
+  }
   paint();
   window.royalMemeAudio = player;
   window.addEventListener('pagehide', player.stop);
