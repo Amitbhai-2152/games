@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createManualDialogueReceiver, isFreshManualDialogueEvent } from '../multiplayer/manual-dialogue.mjs';
+import { createManualDialogueReceiver, isFreshManualDialogueEvent, createMemeEchoGate } from '../multiplayer/manual-dialogue.mjs';
 
 const client = readFileSync(new URL('../multiplayer/client.js', import.meta.url), 'utf8');
 const board = readFileSync(new URL('../multiplayer/board.js', import.meta.url), 'utf8');
@@ -31,7 +31,7 @@ test('receiver rejects cross-room and malformed rows and bounds event deduplicat
   const rendered = [];
   const receive = createManualDialogueReceiver({ roomId: 'room-a', maxRemembered: 2, render: id => rendered.push(id) });
   assert.equal(receive({ ...event, room_id: 'room-b' }), false);
-  for (const dialogue_id of [-1, 6, 1.5, '1']) assert.equal(receive({ ...event, dialogue_id }), false);
+  for (const dialogue_id of [-1, 12, 1.5, '1']) assert.equal(receive({ ...event, dialogue_id }), false);
   assert.equal(receive({ ...event, sender_id: null }), false);
   assert.equal(receive(event), true);
   assert.equal(receive(event), false);
@@ -63,9 +63,9 @@ test('manual UI routes multiplayer clicks through authenticated delivery and kee
   assert.match(html, /presentationSource === 'manual' && window\.__royalMultiplayerActive/);
   assert.match(html, /triggerTauntReaction\(tauntIndex, speakerName, 'automatic'\)/);
   assert.match(html, /triggerTauntReaction\(dialogueId, senderName, 'remote'\)/);
-  assert.match(board, /sendManualDialogue\(roomId, dialogueId, crypto\.randomUUID\(\)\)/);
+  assert.match(board, /sendManualDialogue\(roomId, dialogueId, eventId\)/);
   assert.match(board, /receiveManualDialogue\(event\)/);
-  assert.match(board, /isSuppressed: \(\) => window\.__royalCinematicActive === true \|\| currentView\?\.phase === 'GAME_OVER'/);
+  assert.match(board, /isSuppressed: event => window\.__royalCinematicActive === true \|\| currentView\?\.phase === 'GAME_OVER'/);
   assert.match(client, /table:'royal_match_dialogues',filter:`room_id=eq\.\$\{roomId\}`/);
   assert.match(client, /isFreshManualDialogueEvent\(row,dialogueSubscribedAt\)/);
 });
@@ -93,5 +93,50 @@ test('manual dialogue has no match revision writes and invalid Edge IDs are reje
   assert.doesNotMatch(migration, /update public\.royal_matches|revision\s*=|insert into public\.royal_match_history/i);
   assert.match(migration, /p_dialogue_id is null or p_dialogue_id not between 0 and 5/);
   assert.match(edge, /!Number\.isInteger\(body\.dialogueId\)/);
-  assert.match(edge, /body\.dialogueId as number\) > 5/);
+  assert.match(edge, /body\.dialogueId as number\) > 11/);
+});
+
+test('all six meme events travel the same authenticated room-scoped path and deduplicate echoes', () => {
+  const a = [], b = [];
+  const receiveA = createManualDialogueReceiver({roomId:'room-a',render:id=>a.push(id)});
+  const receiveB = createManualDialogueReceiver({roomId:'room-a',render:id=>b.push(id)});
+  for(let id=6; id<=11; id++) {
+    const meme = {...event, event_id:'meme-'+id, dialogue_id:id};
+    assert.equal(receiveA(meme),true);
+    assert.equal(receiveA(meme),false);
+    assert.equal(receiveB(meme),true);
+    assert.equal(receiveB({...meme, room_id:'other-room'}),false);
+  }
+  assert.deepEqual(a,[6,7,8,9,10,11]);
+  assert.deepEqual(b,a);
+  assert.match(client,/dialogueId>11/);
+  assert.match(board,/dialogueId > 11/);
+});
+
+test('additive migration extends the original RPC and constraint without relaxing security or mutating game state', () => {
+  const sql = readFileSync(new URL('../multiplayer/013_manual_meme_audio.sql', import.meta.url),'utf8');
+  const copy = readFileSync(new URL('../supabase/migrations/20261226063035_royal_manual_meme_audio.sql', import.meta.url),'utf8');
+  assert.equal(copy,sql);
+  assert.match(sql,/check \(dialogue_id between 0 and 11\)/);
+  const originalFunction = migration.slice(migration.indexOf('create or replace function public.royal_send_manual_dialogue('),migration.indexOf('\ndo $$'));
+  assert.ok(sql.includes(originalFunction.replace('p_dialogue_id not between 0 and 5','p_dialogue_id not between 0 and 11')));
+  assert.doesNotMatch(sql,/update public\.royal_matches|revision\s*=|insert into public\.royal_match_history/i);
+});
+
+test('optimistic local meme plays once while the other player receives the confirmed event', () => {
+  const gate = createMemeEchoGate();
+  const self = {...event, dialogue_id:6, event_id:'local-meme'};
+  gate.mark(self.event_id);
+  const sender = [], other = [];
+  const receiveSender = createManualDialogueReceiver({roomId:'room-a',isSuppressed:e=>gate.consume(e,self.sender_id),render:id=>sender.push(id)});
+  const receiveOther = createManualDialogueReceiver({roomId:'room-a',render:id=>other.push(id)});
+  assert.equal(receiveSender(self),true);
+  assert.equal(receiveSender(self),false);
+  assert.equal(receiveOther(self),true);
+  assert.deepEqual(sender,[]);
+  assert.deepEqual(other,[6]);
+  const remote = {...self,event_id:'remote-meme',sender_id:'other-player'};
+  assert.equal(receiveSender(remote),true);
+  assert.deepEqual(sender,[6]);
+  assert.match(board,/memeEchoGate.mark\(eventId\)/);
 });

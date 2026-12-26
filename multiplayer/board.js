@@ -18,7 +18,7 @@ import {
   powerCardPermission
 } from './board-state.mjs';
 import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, createAuctionRevealController, withTimeout } from './presentation-events.mjs';
-import { createManualDialogueReceiver } from './manual-dialogue.mjs';
+import { createManualDialogueReceiver, createMemeEchoGate } from './manual-dialogue.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
 if (roomId) {
@@ -73,9 +73,10 @@ if (roomId) {
   const auctionDismissals = createWorkflowDismissalTracker(workflowStorage, `royal-auction-dismissed:${roomId}`, 100);
   window.__royalBroadcastHistory = broadcastHistory;
   window.__royalResetPresentationEventGate = () => acceptPresentationEvent.reset();
+  const memeEchoGate = createMemeEchoGate();
   const receiveManualDialogue = createManualDialogueReceiver({
     roomId,
-    isSuppressed: () => window.__royalCinematicActive === true || currentView?.phase === 'GAME_OVER',
+    isSuppressed: event => window.__royalCinematicActive === true || currentView?.phase === 'GAME_OVER' || memeEchoGate.consume(event, userId),
     render: (dialogueId, senderName) => window.royalPlayManualDialogue?.(dialogueId, senderName)
   });
   const confirmedRollPresenter = createConfirmedRollPresenter({
@@ -731,11 +732,13 @@ if (roomId) {
 
   window.royalMultiplayerRequest = (actionType, payload = {}) => void dispatch(actionType, payload);
   window.royalMultiplayerUnsupported = showUnsupported;
-  window.royalSendManualDialogue = async dialogueId => {
+  window.royalSendManualDialogue = async (dialogueId, previewed = false) => {
     if (!currentView || currentView.phase === 'GAME_OVER' || window.__royalCinematicActive ||
-      !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 5) return false;
+      !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 11) return false;
     try {
-      const event = await sendManualDialogue(roomId, dialogueId, crypto.randomUUID());
+      const eventId = crypto.randomUUID();
+      if (dialogueId >= 6 && previewed === true) memeEchoGate.mark(eventId);
+      const event = await sendManualDialogue(roomId, dialogueId, eventId);
       receiveManualDialogue(event);
       return true;
     } catch (error) {

@@ -68,6 +68,14 @@ jobs:
             exit 1
           fi
           ffmpeg -v error -xerror -i "$video" -map 0:v:0 -map 0:a:0 -f null -
+          for clip in release-site/assets/memes/*.mp3; do
+            codec="$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of default=nw=1:nk=1 "$clip")"
+            if [[ "$codec" != "mp3" ]]; then
+              echo "::error::Expected MP3 audio in $clip"
+              exit 1
+            fi
+            ffmpeg -v error -xerror -i "$clip" -map 0:a:0 -f null -
+          done
       - name: Run multiplayer backend hardening regression tests
         run: node tests/multiplayer-backend-hardening.test.mjs
       - name: Run cinematic lifecycle regression tests

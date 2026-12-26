@@ -132,7 +132,7 @@ export async function submitMatchAction(roomId,action){
 }
 
 export async function sendManualDialogue(roomId,dialogueId,eventId=crypto.randomUUID()){
- if(typeof roomId!=='string'||!roomId||!Number.isInteger(dialogueId)||dialogueId<0||dialogueId>5||
+ if(typeof roomId!=='string'||!roomId||!Number.isInteger(dialogueId)||dialogueId<0||dialogueId>11||
   typeof eventId!=='string'||!/^[0-9a-f-]{36}$/i.test(eventId))throw new Error('Invalid manual dialogue');
  const result=await invokeAction({operation:'manual-dialogue',roomId,dialogueId,eventId},false);
  if(!result?.event||result.event.room_id!==roomId||result.event.event_id!==eventId)throw new Error('Manual dialogue response is invalid');
