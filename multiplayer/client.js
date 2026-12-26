@@ -60,12 +60,18 @@ export async function createRoom(name){
  return result.roomId;
 }
 export async function joinRoom(code,name){
+ // RLS exposes only rooms in which this authenticated identity already has a seat.
+ // Reopening an existing invitation must not overwrite the host's name or create a second identity.
+ await authenticate();
+ const existing=await client.from('royal_rooms').select('id').eq('code',code).maybeSingle();
+ if(existing.error)throw existing.error;
+ if(existing.data?.id){await heartbeat(existing.data.id);return existing.data.id;}
  const result=await invokeAction({operation:'room-join',inviteCode:code,displayName:name});
  if(typeof result?.roomId!=='string')throw new Error('Room join response is invalid');
  return result.roomId;
 }
 export async function readRoom(id){
- await authenticate();
+ await authenticate(false);
  const room=await client.from('royal_rooms').select('id,code,host_id,status,config,revision').eq('id',id).single();
  if(room.error)throw room.error;
  const members=await client.from('royal_members').select('user_id,display_name,joined_at,ready,seat,connected,last_seen_at').eq('room_id',id).order('joined_at');
@@ -80,7 +86,7 @@ export async function heartbeat(roomId){
 }
 
 export async function startMatch(roomId){
- await authenticate();
+ await authenticate(false);
  const {data,error}=await client.functions.invoke('royal-action',{body:{operation:'start',roomId}});
  if(error)throw error;
  return data;
@@ -144,22 +150,22 @@ export async function advanceAiTurn(roomId,expectedRevision){
 }
 
 export async function setReady(roomId,ready){
- return rpc('royal_set_ready',{p_room_id:roomId,p_ready:ready});
+ return rpc('royal_set_ready',{p_room_id:roomId,p_ready:ready},false);
 }
 
 export async function setRoomConfig(roomId,config){
- return rpc('royal_set_config',{p_room_id:roomId,p_config:config});
+ return rpc('royal_set_config',{p_room_id:roomId,p_config:config},false);
 }
 
 export async function leaveRoom(roomId){
- return rpc('royal_leave_room',{p_room_id:roomId});
+ return rpc('royal_leave_room',{p_room_id:roomId},false);
 }
 
 export function subscribeToRoom(roomId,onChange){
  const channel=client.channel(`royal-room:${roomId}`)
   .on('postgres_changes',{event:'*',schema:'public',table:'royal_rooms',filter:`id=eq.${roomId}`},onChange)
   .on('postgres_changes',{event:'*',schema:'public',table:'royal_members',filter:`room_id=eq.${roomId}`},onChange);
- channel.subscribe();
+ channel.subscribe(status=>{if(status==='SUBSCRIBED')onChange();});
  return ()=>client.removeChannel(channel);
 }
 

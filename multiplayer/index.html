@@ -1,10 +1,33 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Royal Multiplayer Lobby Preview</title><style>
 *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#42321f,#10131d 65%);color:#f7e5bd;font:16px system-ui;padding:24px}main{width:min(100%,520px);border:1px solid #8e7144;border-radius:24px;padding:28px;background:#151923;box-shadow:0 24px 80px #0008;animation:enter .6s ease-out}h1{font-family:Georgia,serif;font-size:clamp(28px,6vw,42px);margin:12px 0}small{letter-spacing:2px;color:#d5ad68}p{color:#c7c4bc;line-height:1.5}label{display:block;margin:18px 0 6px}input,button,select{width:100%;font:inherit;padding:14px;border-radius:12px;border:1px solid #786340}input,select{background:#10131d;color:white}button{margin-top:12px;background:#e5c07c;color:#241a0c;font-weight:700;cursor:pointer}button:disabled{opacity:.5}button.secondary{background:transparent;color:#e5c07c}#status{min-height:24px;overflow-wrap:anywhere}#inviteCode{overflow-wrap:anywhere;user-select:all}li{padding:10px;border-bottom:1px solid #ffffff20}a{color:#e5c07c}@keyframes enter{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}@media(prefers-reduced-motion:reduce){*{animation:none!important}}
-</style><main><small>♛ ROYAL MULTIPLAYER · DEVELOPMENT PREVIEW</small><h1>भारतीय व्यापारी</h1><p>Create a private room, ready both players, and the existing 3D board opens when the host starts the match.</p><section id="setup"><label for="name">Player name</label><input id="name" maxlength="40" autocomplete="nickname"><button id="create">Create private room</button><label for="code">Invitation code</label><input id="code" maxlength="32" autocomplete="off"><button class="secondary" id="join">Join room</button></section><section id="room" hidden><h2>Royal chamber</h2><p id="inviteCode"></p><button id="copy">Copy invitation link</button><h3>Players</h3><ul id="players"></ul><section id="hostConfig" hidden><h3>Host configuration</h3><label for="playerCount">Players</label><input id="playerCount" type="number" min="2" max="8" value="2"><label for="startingCash">Starting cash</label><select id="startingCash"><option value="15000">₹15,000</option><option value="25000">₹25,000</option><option value="40000">₹40,000</option></select><label for="jailRentAllowed">Jail rent rule</label><select id="jailRentAllowed"><option value="true">Rent is allowed</option><option value="false">Rent is disabled</option></select><label for="progressiveElimination">Progressive elimination</label><select id="progressiveElimination"><option value="true">Enabled</option><option value="false">Disabled</option></select><fieldset id="aiSeatsFieldset" style="border:1px solid #786340;border-radius:12px;padding:10px;margin:14px 0"><legend>AI seats</legend><div id="aiSeatChecks" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px"></div><small style="display:block;margin:6px 0 0;color:#c7c4bc;letter-spacing:normal">AI seats must be empty; human players keep their seats.</small></fieldset><button id="saveConfig" type="button">Save host configuration</button></section><button id="ready">Ready</button><button id="start" hidden>Start match</button><button class="secondary" id="back">Leave room</button></section><p id="status" role="status" aria-live="polite"></p><a href="../index.html">Return to original game</a></main><script type="module">
+</style><main><small>♛ ROYAL MULTIPLAYER</small><h1>भारतीय व्यापारी</h1><p id="entryHelp">Create a private room or join the same room using your friend’s invitation.</p><section id="setup"><label for="name">Player name</label><input id="name" maxlength="40" autocomplete="nickname"><label for="code">Invitation code or link</label><input id="code" maxlength="2048" autocomplete="off" placeholder="Paste invitation"><button id="join">Join invited room</button><button class="secondary" id="create">Create private room</button><button class="secondary" id="clearInvite" hidden>Clear invitation / create a new room</button></section><section id="room" hidden><h2>Royal chamber</h2><p id="inviteCode"></p><p id="myRole" aria-live="polite"></p><p id="identityWarning" role="status" hidden></p><button id="copy">Copy invitation link</button><h3>Players</h3><ul id="players"></ul><section id="hostConfig" hidden><h3>Host configuration</h3><label for="playerCount">Players</label><input id="playerCount" type="number" min="2" max="8" value="2"><label for="startingCash">Starting cash</label><select id="startingCash"><option value="15000">₹15,000</option><option value="25000">₹25,000</option><option value="40000">₹40,000</option></select><label for="jailRentAllowed">Jail rent rule</label><select id="jailRentAllowed"><option value="true">Rent is allowed</option><option value="false">Rent is disabled</option></select><label for="progressiveElimination">Progressive elimination</label><select id="progressiveElimination"><option value="true">Enabled</option><option value="false">Disabled</option></select><fieldset id="aiSeatsFieldset" style="border:1px solid #786340;border-radius:12px;padding:10px;margin:14px 0"><legend>AI seats</legend><div id="aiSeatChecks" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px"></div><small style="display:block;margin:6px 0 0;color:#c7c4bc;letter-spacing:normal">AI seats must be empty; human players keep their seats.</small></fieldset><button id="saveConfig" type="button">Save host configuration</button></section><button id="ready">Ready</button><button id="start" hidden>Start match</button><button class="secondary" id="back">Leave room</button></section><p id="status" role="status" aria-live="polite"></p><a href="../index.html">Return to original game</a></main><script type="module">
 import {createRoom,joinRoom,readRoom,setReady,setRoomConfig,leaveRoom,heartbeat,startMatch,subscribeToRoom} from './client.js';
+import {enterLobbyRoom,parseInvitationCode,verifyLobbyEntry} from './room-config.mjs';
 const el=id=>document.getElementById(id);
 let current=null,timer=null,heartbeatTimer=null,busy=false,unsubscribe=null,selfReady=false,persistentError='',launchedRoom=null,configDirty=false,lastRoom=null;
-const invite=new URL(location.href).searchParams.get('room');if(invite)el('code').value=invite;
+const invitationUrl=new URL(location.href);
+let invitationMode=invitationUrl.searchParams.has('room'),joinedWithInvitation=false,refreshSequence=0;
+const invite=invitationUrl.searchParams.get('room');if(invite)el('code').value=invite;
+function syncEntryControls(){
+ const raw=el('code').value.trim();
+ if(raw)invitationMode=true;
+ el('create').hidden=invitationMode;
+ el('create').disabled=busy||invitationMode;
+ el('join').disabled=busy||!parseInvitationCode(raw);
+ el('clearInvite').hidden=!invitationMode;
+ el('clearInvite').disabled=busy;
+ el('entryHelp').textContent=invitationMode
+  ? 'You have an invitation. Enter your name and join your friend’s room. Do not create another room.'
+  : 'Create a private room, or paste your friend’s invitation to join theirs.';
+}
+el('code').addEventListener('input',syncEntryControls);
+el('clearInvite').onclick=()=>{
+ if(busy)return;
+ invitationMode=false;el('code').value='';
+ const url=new URL(location.href);url.searchParams.delete('room');history.replaceState(null,'',url);
+ syncEntryControls();status('Invitation cleared.');
+};
+syncEntryControls();
 function status(message,error=false){
  if(error)persistentError=message;
  else persistentError='';
@@ -32,14 +55,22 @@ function renderAiSeats(room, checked){
   return label;
  }));
 }
-async function refresh(){
+async function refresh(initialRoom=null){
  const id=current;if(!id)return;
+ const sequence=++refreshSequence;
  try{
-  const r=await readRoom(id);if(current!==id)return;lastRoom=r;
+  const r=verifyLobbyEntry(initialRoom||await readRoom(id),id,lastRoom?.code?.toUpperCase());
+  if(current!==id||sequence!==refreshSequence)return;lastRoom=r;
   if(r.status==='IN_MATCH'||r.status==='FINISHED'){launchBoard(id);return;}
   el('inviteCode').textContent=r.code;
   const host=r.host_id===r.currentUserId;
   const ownMember=r.members.find(m=>m.user_id===r.currentUserId);
+  el('myRole').textContent=`You: ${ownMember.display_name} · ${host?'Host':'Player'} · ${r.members.length} human player(s)`;
+  const sameHostSession=joinedWithInvitation&&host;
+  el('identityWarning').hidden=!sameHostSession;
+  el('identityWarning').textContent=sameHostSession
+   ? 'This browser is already signed in as the host of this room. You reopened the host seat, not a new player. To join as a different person, use a different device, browser profile, or an incognito window; keep the original host session open.'
+   : '';
   selfReady=Boolean(ownMember&&ownMember.ready);
   el('hostConfig').hidden=!host||r.status!=='LOBBY';if(!configDirty){el('playerCount').value=String(r.config.playerCount);el('startingCash').value=String(r.config.startingCash);el('jailRentAllowed').value=String(r.config.jailRentAllowed);el('progressiveElimination').value=String(r.config.progressiveElimination);renderAiSeats(r);}
   el('ready').hidden=r.status!=='LOBBY';
@@ -60,38 +91,42 @@ async function refresh(){
    Object.assign(avatar.style,{display:'grid',placeItems:'center',width:'36px',height:'36px',borderRadius:'50%',background:seatColors[seat%seatColors.length]+'22',color:seatColors[seat%seatColors.length],border:'1px solid '+seatColors[seat%seatColors.length],fontSize:'20px'});
    const identity=document.createElement('div');identity.style.minWidth='0';
    const name=document.createElement('strong');name.textContent=m.display_name;name.style.display='block';name.style.overflowWrap='anywhere';
-   const role=document.createElement('small');role.textContent=m.user_id===r.host_id?'Host':'Player';role.style.letterSpacing='normal';
+   const role=document.createElement('small');role.textContent=(m.user_id===r.host_id?'Host':'Player')+(m.user_id===r.currentUserId?' · You':'');role.style.letterSpacing='normal';
    identity.append(name,role);
    const state=document.createElement('span');state.textContent=(m.ready?'Ready':'Not ready')+' ? '+(connected?'Online':'Disconnected');state.style.color=connected?'#86efac':'#fda4af';state.style.fontSize='12px';
    li.append(avatar,identity,state);return li;
   }));
   if(!persistentError)el('status').textContent='Room connected · roster refreshed';
- }catch(e){if(current===id)status('Connection interrupted: '+e.message,true);}
+ }catch(e){if(current===id&&sequence===refreshSequence)status('Connection interrupted: '+e.message,true);}
 }
 async function enter(join){
- if(busy)return;
+ if(busy||current)return;
  const name=el('name').value.trim();
  if(!name){status('Enter your player name.',true);return;}
- const code=el('code').value.trim();
- if(join&&!/^[a-f0-9]{32}$/i.test(code)){status('Enter a valid invitation code.',true);return;}
- busy=true;el('create').disabled=el('join').disabled=true;status('Connecting…');
+ busy=true;syncEntryControls();status('Connecting…');
  try{
-  current=join?await joinRoom(code,name):await createRoom(name);
+  const entered=await enterLobbyRoom({join,invitationMode,input:el('code').value,name,createRoom,joinRoom,readRoom});
+  current=entered.id;joinedWithInvitation=join;lastRoom=null;configDirty=false;
   el('setup').hidden=true;el('room').hidden=false;
-  await refresh();
+  await refresh(entered);
+  if(launchedRoom===current)return;
   unsubscribe=subscribeToRoom(current,()=>refresh());
   timer=setInterval(refresh,15000);
   heartbeatTimer=setInterval(()=>heartbeat(current).catch(e=>{if(current)status('Connection interrupted: '+e.message,true);}),20000);
  }catch(e){status(e.message||'Connection failed',true);}
- finally{busy=false;el('create').disabled=el('join').disabled=false;}
+ finally{busy=false;syncEntryControls();}
 }
 el('create').onclick=()=>enter(false);
 el('join').onclick=()=>enter(true);
+for(const id of ['name','code'])el(id).addEventListener('keydown',event=>{
+ if(event.key==='Enter'){event.preventDefault();enter(invitationMode||Boolean(el('code').value.trim()));}
+});
 el('ready').onclick=async()=>{if(!current||busy)return;busy=true;el('ready').disabled=true;const nextReady=!selfReady;try{await setReady(current,nextReady);selfReady=nextReady;el('ready').textContent=selfReady?'Cancel ready':'Ready';status('Ready state updated.');await refresh();}catch(e){status(e.message||'Ready update failed',true);await refresh();}finally{busy=false;el('ready').disabled=false;}};
 ['startingCash','jailRentAllowed','progressiveElimination'].forEach(id=>el(id).addEventListener('change',()=>{configDirty=true;}));el('playerCount').addEventListener('input',()=>{configDirty=true;const box=el('aiSeatChecks');if(box){const checked=[...box.querySelectorAll('input:checked')].map(cb=>Number(cb.value));renderAiSeats(lastRoom||{config:{playerCount:Number(el('playerCount').value),aiSeats:[]},members:[]},checked);}});
 el('saveConfig').onclick=async()=>{if(!current)return;const count=Number(el('playerCount').value);if(!Number.isInteger(count)||count<2||count>8){status('Player count must be between 2 and 8.',true);return;}const aiSeats=[...el('aiSeatChecks').querySelectorAll('input:checked')].map(cb=>Number(cb.value));if(aiSeats.length>=count){status('At least one seat must be a human player.',true);return;}try{await setRoomConfig(current,{playerCount:count,startingCash:Number(el('startingCash').value),jailRentAllowed:el('jailRentAllowed').value==='true',progressiveElimination:el('progressiveElimination').value==='true',aiSeats});configDirty=false;status('Host configuration saved.');await refresh();}catch(e){status(e.message||'Configuration failed',true);}};
 el('start').onclick=async()=>{if(!current||el('start').disabled)return;el('start').disabled=true;status('Starting match…');try{await startMatch(current);launchBoard(current);}catch(e){status(e.message||'Match start failed',true);}};
-el('back').onclick=async()=>{clearInterval(timer);clearInterval(heartbeatTimer);if(unsubscribe)unsubscribe();let leaveFailed=false;if(current)try{await leaveRoom(current);}catch(e){status(e.message||'Leave failed',true);leaveFailed=true;}current=null;el('room').hidden=true;el('setup').hidden=false;if(!leaveFailed)status('Returned to lobby.');};
+el('back').onclick=async()=>{clearInterval(timer);clearInterval(heartbeatTimer);if(unsubscribe)unsubscribe();let leaveFailed=false;if(current)try{await leaveRoom(current);}catch(e){status(e.message||'Leave failed',true);leaveFailed=true;}current=null;lastRoom=null;joinedWithInvitation=false;refreshSequence++;el('room').hidden=true;el('setup').hidden=false;syncEntryControls();if(!leaveFailed)status('Returned to lobby.');};
+window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
 window.addEventListener('pagehide',()=>{clearInterval(timer);clearInterval(heartbeatTimer);if(unsubscribe)unsubscribe();},{once:true});
 el('copy').onclick=async()=>{try{const url=new URL(location.href);url.searchParams.set('room',el('inviteCode').textContent);await navigator.clipboard.writeText(url.href);status('Invitation copied.');}catch{status('Copy the invitation code manually.',true);}};
 </script></html>

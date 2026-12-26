@@ -11,7 +11,7 @@ import {
   powerCardPermission,
   turnStatus
 } from '../multiplayer/board-state.mjs';
-import { validateReadyRoomRoster, validateRoomConfiguration } from '../multiplayer/room-config.mjs';
+import { validateReadyRoomRoster, validateRoomConfiguration, parseInvitationCode, enterLobbyRoom, verifyLobbyEntry } from '../multiplayer/room-config.mjs';
 import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, createAuctionRevealController, auctionWorkflowKey, authoritativeDice, withTimeout } from '../multiplayer/presentation-events.mjs';
 
 const boardClientSource = readFileSync(new URL('../multiplayer/board.js', import.meta.url), 'utf8');
@@ -560,6 +560,62 @@ test('handleEndTurn routes to authoritative END_TURN with active-player, phase, 
 test('original game menu links to the multiplayer lobby without removing single-player setup', () => {
   assert.match(originalGameHtml, /id="multiplayerEntryBtn" href="\.\/multiplayer\/index\.html"/);
   assert.match(originalGameHtml, /onclick="openSetupModal\(\)"/);
+});
+
+test('invitation parsing accepts both a room code and the complete copied lobby URL', () => {
+  const code = 'ABCDEF0123456789ABCDEF0123456789';
+  assert.equal(parseInvitationCode(code.toLowerCase()), code);
+  assert.equal(parseInvitationCode(`https://example.test/games/multiplayer/index.html?room=${code.toLowerCase()}`), code);
+  assert.equal(parseInvitationCode(`https://example.test/games/multiplayer/?room=${code}`), code);
+  assert.equal(parseInvitationCode(`https://example.test/games/multiplayer/index.html?room=${code}&room=${code}`), null);
+  assert.equal(parseInvitationCode(`https://example.test/other?room=${code}`), null);
+  assert.equal(parseInvitationCode('invalid'), null);
+});
+
+test('two distinct player identities join the exact same invitation and only the original creator is host', async () => {
+  const code = 'ABCDEF0123456789ABCDEF0123456789', id = 'room-id';
+  const members = [{ user_id: 'host', display_name: 'Host' }];
+  const snapshot = user => ({ id, code, host_id: 'host', currentUserId: user, members: [...members] });
+  let creates = 0, joins = 0;
+  const enter = (user, options) => enterLobbyRoom({
+    ...options, name: user,
+    createRoom: async () => { creates++; return id; },
+    joinRoom: async received => {
+      joins++; assert.equal(received, code);
+      if(!members.some(m=>m.user_id===user)) members.push({user_id:user,display_name:user});
+      return id;
+    },
+    readRoom: async received => {assert.equal(received,id); return snapshot(user);}
+  });
+  const host = await enter('host', {join:false,invitationMode:false,input:''});
+  assert.equal(host.host_id,host.currentUserId);
+  await assert.rejects(enter('guest',{join:false,invitationMode:true,input:code}),/Choose Join room/);
+  assert.equal(creates,1,'an invitation must never create a second room');
+  const guest=await enter('guest',{join:true,invitationMode:true,input:`https://example.test/games/multiplayer/index.html?room=${code}`});
+  assert.equal(guest.id,host.id);
+  assert.equal(guest.members.length,2);
+  assert.notEqual(guest.host_id,guest.currentUserId);
+  assert.equal(joins,1);
+  assert.equal(snapshot('host').members.length,2);
+  const sameSession=await enter('host',{join:true,invitationMode:true,input:code});
+  assert.equal(sameSession.currentUserId,sameSession.host_id);
+  assert.equal(sameSession.members.length,2,'a duplicate session is the same seat, not a different player');
+});
+
+test('lobby refuses a mismatched invitation or missing authenticated membership and explains a shared host session', async () => {
+  const code='ABCDEF0123456789ABCDEF0123456789';
+  const room={id:'a',code,host_id:'host',currentUserId:'guest',members:[{user_id:'host'},{user_id:'guest'}]};
+  assert.throws(()=>verifyLobbyEntry(room,'b',code),/does not match/);
+  assert.throws(()=>verifyLobbyEntry(room,'a','12345678901234567890123456789012'),/does not match/);
+  assert.throws(()=>verifyLobbyEntry({...room,members:[{user_id:'host'}]},'a',code),/could not be verified/);
+  assert.match(lobbyHtml,/el\('create'\)\.hidden=invitationMode/);
+  assert.match(lobbyHtml,/joinedWithInvitation&&host/);
+  assert.match(lobbyHtml,/different device, browser profile, or an incognito window/);
+  assert.match(lobbyHtml,/sequence!==refreshSequence/);
+  const clientSource=readFileSync(new URL('../multiplayer/client.js',import.meta.url),'utf8');
+  const joinBlock=clientSource.slice(clientSource.indexOf('export async function joinRoom'),clientSource.indexOf('export async function readRoom'));
+  assert.ok(joinBlock.indexOf("eq('code',code).maybeSingle()")<joinBlock.indexOf("operation:'room-join'"));
+  assert.match(joinBlock,/if\(existing.data\?\.id\)\{await heartbeat\(existing.data.id\);return existing.data.id;\}/);
 });
 
 test('host lobby preserves both original rule toggles in saved configuration', () => {
