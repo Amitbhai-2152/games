@@ -1,6 +1,6 @@
 function publicLedgerCategory(description) {
   const text = typeof description === 'string' ? description : '';
-  if (/सीलबंद नीलामी में .+ जीता/u.test(text)) return 'auction-won';
+  if (/(?:सीलबंद|लाइव) नीलामी में .+ जीता/u.test(text)) return 'auction-won';
   if (/(?:trade|offer|व्यापार|प्रस्ताव)/iu.test(text)) return null;
   if (/दोहरा छक्का/u.test(text)) return 'jackpot';
   if (/ संपत्ति खरीद$/u.test(text)) return 'property-purchase';

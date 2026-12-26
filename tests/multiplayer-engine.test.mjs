@@ -2178,4 +2178,88 @@ test('ENG-02 serverAiPending exposes debt settlement and trade response phases',
   assert.equal(view2.serverAiPending, true);
 });
 
+test('live auctions: 2–8 players across all 30 properties, public escalating bids, settlement exactly once', () => {
+  const ids = Array.from({length:8},(_,i)=>`10000000-0000-4000-8000-00000000000${i+1}`);
+  for(let n=2;n<=8;n++) for(const space of BOARD_SPACES.filter(s=>['city','utility'].includes(s.type))) {
+    let state=createMatch({memberIds:ids.slice(0,n),hostId:ids[0],auctionMode:'LIVE'});
+    const now=100000;
+    state.phase='ACTION_DECISION';state.players[0].position=space.id;
+    const action=(actorId,actionType,payload={},time=now)=>({actionId:crypto.randomUUID(),actorId,actionType,
+      payload:{expectedRevision:state.revision,...payload},now:time});
+    const act=(...args)=>{state=applyAction(state,action(...args)).state;};
+    act(ids[0],'PASS_PROPERTY');
+    const workflowId=state.auction.workflowId,min=state.auction.minimumBid;
+    assert.equal(state.auction.deadline,now+45000);
+    act(ids[0],'AUCTION_BID',{workflowId,bid:min});
+    assert.equal(buildPlayerView(state,ids[1]).auction.bids[ids[0]],min);
+    assert.throws(()=>applyAction(state,action(ids[0],'AUCTION_WITHDRAW',{workflowId})));
+    assert.throws(()=>applyAction(state,action(ids[1],'AUCTION_BID',{workflowId,bid:min})));
+    assert.throws(()=>applyAction(state,action(ids[1],'AUCTION_BID',{workflowId,bid:15001})));
+    assert.throws(()=>applyAction(state,action(ids[1],'AUCTION_BID',{workflowId:'wrong',bid:min+100})));
+    assert.throws(()=>applyAction(state,action(ids[0],'END_TURN')));
+    act(ids[1],'AUCTION_BID',{workflowId,bid:min+100});
+    // An outbid player is permitted to raise again until explicitly withdrawing.
+    act(ids[0],'AUCTION_BID',{workflowId,bid:min+200});
+    act(ids[1],'AUCTION_WITHDRAW',{workflowId});
+    if(n>2) assert.throws(()=>applyAction(state,action(ids[1],'AUCTION_BID',{workflowId,bid:min+300})));
+    for(const id of ids.slice(2,n)) act(id,'AUCTION_WITHDRAW',{workflowId});
+    assert.equal(state.phase,'POST_ROLL');assert.equal(state.auction.winnerId,ids[0]);
+    assert.equal(state.ownership[space.id].ownerId,ids[0]);
+    assert.equal(state.players[0].cash,15000-min-200);
+    assert.ok(state.players.slice(1).every(p=>p.cash===15000));
+    assert.throws(()=>applyAction(state,action(ids[1],'AUCTION_CLOSE',{workflowId},now+90000)));
+  }
+});
+
+test('live auction deadline is server-controlled, bounded and settles on reconnect; everyone out remains unsold', () => {
+  const ids=['10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002'];
+  const setup=()=>{let s=createMatch({memberIds:ids,hostId:ids[0],auctionMode:'LIVE'});s.phase='ACTION_DECISION';s.players[0].position=1;return s;};
+  let state=setup(), now=1000;
+  const act=(actorId,actionType,payload={},time=now)=>{
+    const request={actionId:crypto.randomUUID(),actorId,actionType,payload:{expectedRevision:state.revision,...payload},now:time};
+    state=applyAction(state,request).state;return request;
+  };
+  act(ids[0],'PASS_PROPERTY');
+  let workflowId=state.auction.workflowId;
+  assert.throws(()=>act(ids[0],'AUCTION_CLOSE',{workflowId},45000));
+  act(ids[0],'AUCTION_BID',{workflowId,bid:250},45000);
+  assert.equal(state.auction.deadline,55000);
+  for(let i=0;i<4;i++){const actor=ids[(i+1)%2];act(actor,'AUCTION_BID',{workflowId,bid:350+i*100},state.auction.deadline-1);}
+  assert.equal(state.auction.deadline,91000);
+  assert.throws(()=>act(ids[1],'AUCTION_BID',{workflowId,bid:1000},91000));
+  const winner=state.auction.leaderId, price=state.auction.highestBid;
+  const close=act(ids[0],'AUCTION_CLOSE',{workflowId},91000);
+  assert.equal(state.ownership[1].ownerId,winner);
+  assert.equal(state.players.find(p=>p.id===winner).cash,15000-price);
+  assert.deepEqual(applyAction(state,close).state,state);
+  state=setup();act(ids[0],'PASS_PROPERTY');workflowId=state.auction.workflowId;
+  act(ids[0],'AUCTION_WITHDRAW',{workflowId});act(ids[1],'AUCTION_WITHDRAW',{workflowId});
+  assert.equal(state.auction.winnerId,null);assert.equal(state.ownership[1],undefined);
+  assert.equal(state.phase,'POST_ROLL');
+  state=setup();state.players.forEach(p=>p.cash=100);act(ids[0],'PASS_PROPERTY');
+  assert.equal(state.phase,'POST_ROLL');assert.equal(state.auction,null);
+});
+
+test('live auction mixed AI never exceeds cash, has bounded AI progress, and resolves after human withdrawal/deadline', () => {
+  const id='10000000-0000-4000-8000-000000000001';
+  for(let n=2;n<=8;n++)for(const space of BOARD_SPACES.filter(s=>['city','utility'].includes(s.type))){
+    let state=createMatch({memberIds:[id],hostId:id,playerCount:n,aiSeats:Array.from({length:n-1},(_,i)=>i+1),auctionMode:'LIVE'});
+    state.phase='ACTION_DECISION';state.players[0].position=space.id;
+    const act=(actorId,actionType,payload={},trustedSystemAction=false,now=1000)=>{
+      state=applyAction(state,{actionId:crypto.randomUUID(),actorId,actionType,payload:{expectedRevision:state.revision,...payload},trustedSystemAction,autoRunAI:!trustedSystemAction,now}).state;
+    };
+    act(id,'PASS_PROPERTY');
+    let steps=0;
+    while(state.phase==='AUCTION'&&steps++<200){
+      const a=state.auction;
+      if(!a.withdrawn.includes(id)&&a.leaderId!==id){act(id,'AUCTION_WITHDRAW',{workflowId:a.workflowId});continue;}
+      const ai=a.activeBidders.find(x=>x.startsWith('ai:')&&x!==a.leaderId&&!a.withdrawn.includes(x));
+      if(ai){act(ai,'RUN_AI_TURN',{},true);continue;}
+      act(id,'AUCTION_CLOSE',{workflowId:a.workflowId},false,a.deadline);
+    }
+    assert.equal(state.phase,'POST_ROLL');assert.ok(steps<200);
+    assert.ok(state.players.every(p=>p.cash>=0));assert.ok(state.auction.bidHistory.length<=12);
+  }
+});
+
 console.log(`RESULT ${passed} multiplayer engine security tests passed`);

@@ -1757,3 +1757,21 @@ test('real board revision wiring presents repeated human/AI rolls, same faces, a
   assert.equal(calls.filter(c => c[0] === 'land').length, 6);
   assert.equal(calls.filter(c => c[0] === 'snapshot').length, 6);
 });
+
+test('live auction permits public out-of-turn rebids, locks leader and withdrawn players, and retains legacy privacy', () => {
+  const raw=view({phase:'AUCTION',auction:{mode:'LIVE',stage:'BIDDING',workflowId:'auction:live',
+    activeBidders:['host-id','guest-id'],withdrawn:[],leaderId:'host-id',highestBid:500,minimumBid:250,increment:100,
+    bids:{'host-id':500,'guest-id':400},bidHistory:[{playerId:'host-id',bid:500}]}});
+  const guest=mapPlayerView(raw,'guest-id'),host=mapPlayerView(raw,'host-id');
+  assert.equal(guest.auction.leaderId,0);
+  assert.equal(canSubmitBoardAction('AUCTION_BID',guest,'guest-id'),true);
+  assert.equal(canSubmitBoardAction('AUCTION_WITHDRAW',guest,'guest-id'),true);
+  assert.equal(canSubmitBoardAction('AUCTION_BID',host,'host-id'),false);
+  assert.equal(canSubmitBoardAction('AUCTION_WITHDRAW',host,'host-id'),false);
+  assert.equal(canSubmitBoardAction('AUCTION_SEALED_BID',guest,'guest-id'),false);
+  assert.equal(canSubmitBoardAction('AUCTION_CLOSE',host,'host-id'),true);
+  raw.auction.withdrawn=['guest-id'];
+  assert.equal(canSubmitBoardAction('AUCTION_BID',mapPlayerView(raw,'guest-id'),'guest-id'),false);
+  assert.equal(canSubmitBoardAction('AUCTION_BID',guest,'guest-id',true),false);
+  assert.equal(raw.auction.bids['host-id'],500);
+});

@@ -4111,6 +4111,48 @@
         }
         #sealedAuctionPanel #auctionBidInput:focus { border-color:#67e8f9; box-shadow:0 0 0 3px rgba(103,232,249,.16); }
         #sealedAuctionPanel #auctionBidInput:disabled { opacity:.4; }
+        /* Live auction: compact high-contrast surface, independent of legacy sealed auctions. */
+        #liveAuctionPanel { box-sizing:border-box; width:min(100%,620px); max-height:calc(100vh - 40px); max-height:calc(100dvh - 40px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); overflow:auto; overscroll-behavior:contain; padding:clamp(14px,3vw,26px); margin:auto; border:1px solid #d5b36a; border-radius:24px; background:radial-gradient(ellipse at 100% 0%,#263b49 0%,transparent 48%),linear-gradient(145deg,#172432,#0b131e 75%); color:#f9f6eb; box-shadow:0 24px 90px #000a,0 0 35px #d5b36a22; font-variant-numeric:tabular-nums; }
+        #liveAuctionPanel.hidden { display:none!important; }
+        #auctionModal:has(#liveAuctionPanel:not(.hidden)) { padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left)); }
+        .live-auction-header { display:flex; justify-content:space-between; align-items:center; gap:12px; padding-bottom:12px; border-bottom:1px solid #d5b36a33; }
+        .live-auction-header h3 { font-size:clamp(20px,5vw,30px); font-weight:900; color:#f7d894; overflow-wrap:anywhere; }
+        .live-auction-live { font-size:12px; font-weight:800; color:#a7f3d0; background:#14453e; padding:7px 10px; border-radius:999px; white-space:nowrap; }
+        .live-auction-live[data-ended='true']::before { animation:none; background:#d5b36a; }
+        .live-auction-live::before { content:""; display:inline-block; width:8px;height:8px; background:#34d399; border-radius:50%; margin-inline-end:6px; animation:liveAuctionPulse 1.5s infinite; }
+        .live-auction-stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-block:12px; }
+        .live-auction-stat { min-width:0; background:#ffffff08; border:1px solid #ffffff22; padding:10px 12px; border-radius:14px; }
+        .live-auction-stat small { display:block; color:#a8bec9; font-size:12px; }
+        .live-auction-stat strong { display:block; font-size:clamp(17px,4vw,24px); color:#fff; overflow-wrap:anywhere; }
+        .live-auction-leader { background:linear-gradient(110deg,#153a37,#1d3739); border:1px solid #5bd6a8; padding:14px; border-radius:16px; text-align:center; }
+        #liveAuctionHighest { display:block; color:#fde3a5; font-size:clamp(28px,7vw,46px); font-weight:900; overflow-wrap:anywhere; line-height:1.15; }
+        #liveAuctionLeader { display:block; color:#abf3d3; font-weight:700; overflow-wrap:anywhere; }
+        #liveAuctionHighest.live-auction-pop { animation:liveAuctionPop .35s ease-out; }
+        .live-auction-timer { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:12px 0 6px; color:#d9e6ed; font-size:13px; }
+        .live-auction-track { height:5px; border-radius:999px; background:#ffffff22; overflow:hidden; }
+        #liveAuctionProgress { height:100%; width:100%; background:linear-gradient(90deg,#d7ae65,#44d6a9); transition:width .4s linear; }
+        #liveAuctionClock[data-urgent="true"] { color:#ffb4a8; }
+        #liveAuctionControls { margin-top:13px; }
+        #liveAuctionBidInput { width:100%; min-width:0; background:#0c1622; color:#fff; border:1px solid #91a1b1; border-radius:12px; padding:10px 12px; min-height:48px; font-size:20px; font-weight:800; }
+        .live-auction-buttons { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:10px; }
+        .live-auction-buttons button,.live-auction-quick button { min-height:44px; border-radius:12px; font-weight:800; font-size:14px; padding:8px 6px; }
+        .live-auction-quick { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; margin-top:8px; }
+        .live-auction-quick button { border:1px solid #526676; color:#e6edf4; background:#223345; }
+        #liveAuctionBidButton { background:linear-gradient(105deg,#f4ce83,#d49b45); color:#1c211e; border:1px solid #ffe0a1; }
+        #liveAuctionOutButton { background:#482b36; color:#ffd8d6; border:1px solid #a5616a; }
+        #liveAuctionPanel button:disabled { opacity:.42; cursor:not-allowed; }
+        #liveAuctionPanel button:focus-visible,#liveAuctionBidInput:focus-visible { outline:2px solid #fbd68e; outline-offset:3px; }
+        #liveAuctionStatus { color:#c6d5df; font-size:13px; min-height:20px; margin:6px 0; overflow-wrap:anywhere; }
+        #liveAuctionRoster { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; margin-top:10px; }
+        .live-auction-person { display:flex; justify-content:space-between; gap:6px; align-items:center; background:#ffffff09; border:1px solid #ffffff16; border-radius:10px; padding:8px; font-size:12px; min-width:0; }
+        .live-auction-person span:first-child { overflow-wrap:anywhere; min-width:0; }
+        .live-auction-person span:last-child { text-align:right; color:#b9cbd4; flex-shrink:0; }
+        .live-auction-person[data-leading="true"] { border-color:#53d3a4; color:#a7f3d0; }
+        #liveAuctionReveal { text-align:center; margin-top:12px; padding:16px 10px; background:#d9b66b13; border:1px solid #d9b66b88; border-radius:14px; color:#ffe5a9; font-weight:900; font-size:clamp(17px,4vw,25px); animation:liveAuctionPop .5s ease-out; overflow-wrap:anywhere; }
+        @keyframes liveAuctionPulse { 50% { opacity:.45; } }
+        @keyframes liveAuctionPop { from { opacity:.65; transform:scale(.97); } to { opacity:1;transform:scale(1); } }
+        @media(max-width:380px) { #liveAuctionPanel { border-radius:15px; padding:12px; } #liveAuctionRoster { grid-template-columns:1fr; } }
+        @media(prefers-reduced-motion:reduce) { #liveAuctionPanel *,#liveAuctionPanel *::before { animation:none!important;transition:none!important; } }
         #sealedAuctionPanel #auctionSubmitBidButton, #sealedAuctionPanel #auctionPassBidButton {
             display:block; width:100%; min-height:2.8rem; padding:.75rem .6rem; border-radius:.8rem; font-weight:900; cursor:pointer;
         }
@@ -5368,6 +5410,25 @@
          ========================================== -->
     <!-- सीलबंद रणनीतिक नीलामी: सभी बोलियाँ एक साथ खुलेंगी -->
     <div id="auctionModal" class="fixed inset-0 z-50 hidden bg-black/90 backdrop-blur-xl flex items-center justify-center p-3 overflow-y-auto">
+        <section id="liveAuctionPanel" class="hidden" aria-label="लाइव नीलामी">
+            <header class="live-auction-header"><h3 id="liveAuctionTitle">लाइव नीलामी</h3><span id="liveAuctionBadge" class="live-auction-live">लाइव</span></header>
+            <div class="live-auction-stats">
+                <div class="live-auction-stat"><small>सूची मूल्य</small><strong id="liveAuctionListValue">—</strong></div>
+                <div class="live-auction-stat"><small>अगली न्यूनतम बोली</small><strong id="liveAuctionNext">—</strong></div>
+            </div>
+            <div class="live-auction-leader"><small>सबसे ऊँची बोली</small><strong id="liveAuctionHighest" aria-live="polite">—</strong><span id="liveAuctionLeader">अभी कोई बोली नहीं</span></div>
+            <div class="live-auction-timer"><span>समय शेष</span><strong id="liveAuctionClock">45 सेकंड</strong></div>
+            <div class="live-auction-track"><div id="liveAuctionProgress"></div></div>
+            <div id="liveAuctionControls">
+                <p id="liveAuctionStatus" aria-live="polite"></p>
+                <label for="liveAuctionBidInput" class="text-sm font-bold">अपनी बोली (₹)</label>
+                <input id="liveAuctionBidInput" type="number" inputmode="numeric" step="1" min="0" autocomplete="off">
+                <div class="live-auction-quick"><button type="button" onclick="setLiveAuctionBid(0)">न्यूनतम</button><button type="button" onclick="setLiveAuctionBid(100)">+₹100</button><button type="button" onclick="setLiveAuctionBid(500)">+₹500</button></div>
+                <div class="live-auction-buttons"><button type="button" id="liveAuctionBidButton" onclick="submitLiveAuctionBid()">बोली लगाएँ</button><button type="button" id="liveAuctionOutButton" onclick="withdrawLiveAuction()">नीलामी छोड़ें</button></div>
+            </div>
+            <div id="liveAuctionReveal" class="hidden" aria-live="polite"></div>
+            <div id="liveAuctionRoster" aria-label="खिलाड़ी एवं बोलियाँ"></div>
+        </section>
         <div id="sealedAuctionPanel" class="sealed-auction-shell bg-gradient-to-br from-[#180b05] via-[#251006] to-[#090d1a] border-2 border-gold-400 rounded-3xl max-w-2xl w-full p-4 sm:p-6 shadow-[0_0_55px_rgba(250,204,21,0.18)] my-auto">
             <div class="flex items-center justify-between gap-3 border-b border-gold-500/30 pb-3 mb-4">
                 <div class="flex items-center gap-3 min-w-0">
@@ -5672,7 +5733,7 @@
                     </div>
                     <div class="bg-black/40 border border-emerald-500/30 rounded-xl p-2.5">
                         <div class="text-emerald-400 font-black mb-1">2️⃣ शहर खरीदें या बोली लगाएं</div>
-                        <p class="text-amber-100/90 text-[11px]">यदि आप खाली शहर पर रुके हैं, तो उसे <strong>खरीदें</strong>। यदि आप नहीं खरीदते, तो सभी पात्र खिलाड़ियों के बीच उसकी <strong>सीलबंद रणनीतिक नीलामी</strong> होगी!</p>
+                        <p class="text-amber-100/90 text-[11px]">यदि आप खाली शहर पर रुके हैं, तो उसे <strong>खरीदें</strong>। यदि आप नहीं खरीदते, तो सभी पात्र खिलाड़ियों के बीच उसकी <strong>लाइव नीलामी</strong> होगी!</p>
                     </div>
                     <div class="bg-black/40 border border-amber-500/30 rounded-xl p-2.5">
                         <div class="text-amber-400 font-black mb-1">3️⃣ किराया वसूलें और घर बनाएं</div>
@@ -10134,14 +10195,135 @@
            ============================================================== */
         function handlePassProperty() {
             if (window.__royalMultiplayerActive) {
-                window.royalMultiplayerUnsupported('Sealed auction');
+                window.royalMultiplayerUnsupported('Auction');
                 return;
             }
             const p=gameState.players[gameState.currentPlayerIndex];
             const space=BOARD_SPACES[p.position];
             closeDeedModal();
-            addLog(`🔒 ${p.name} ने ${space.name} को सीधे नहीं खरीदा — अब सभी पात्र खिलाड़ी गुप्त बोली देंगे।`,'amber');
-            startPropertyAuction(space);
+            addLog(`🔒 ${p.name} ने ${space.name} को सीधे नहीं खरीदा — अब सभी पात्र खिलाड़ी लाइव नीलामी में भाग ले सकते हैं।`,'amber');
+            startLivePropertyAuction(space);
+        }
+
+        function liveAuctionMinimum(a) { return a.leaderId===null?a.minimumBid:a.highestBid+a.increment; }
+        function liveAuctionNow() { return window.royalLiveAuctionNow?.() ?? Date.now(); }
+        function liveAuctionOwnId(a) { return window.__royalMultiplayerActive?gameState.multiplayerUserIndex:a.localBidder; }
+        function liveAuctionCanAct(a) {
+            const id=liveAuctionOwnId(a);
+            return a.stage==='BIDDING'&&a.activeBidders.includes(id)&&!a.withdrawn.includes(id)&&a.leaderId!==id&&!gameState.players[id]?.isAI&&liveAuctionNow()<a.deadline;
+        }
+        function setLiveAuctionBid(extra=0) {
+            const a=gameState.auction;if(!a||a.mode!=='LIVE'||!liveAuctionCanAct(a))return;
+            const value=liveAuctionMinimum(a)+extra;
+            const input=document.getElementById('liveAuctionBidInput');
+            if(value<=gameState.players[liveAuctionOwnId(a)].cash)input.value=String(value);
+        }
+        window.royalUpdateLiveAuctionClock=function(){
+            const a=gameState.auction;if(a?.mode!=='LIVE'||a.stage!=='BIDDING')return;
+            const remaining=Math.max(0,a.deadline-liveAuctionNow()), clock=document.getElementById('liveAuctionClock');
+            clock.textContent=remaining?Math.ceil(remaining/1000)+' सेकंड':'नतीजा तैयार हो रहा है…';
+            clock.dataset.urgent=String(remaining<=10000);
+            document.getElementById('liveAuctionProgress').style.width=Math.min(100,remaining/450)+'%';
+        };
+        function renderLiveAuction() {
+            const a=gameState.auction;if(a?.mode!=='LIVE')return;
+            const el=id=>document.getElementById(id), reveal=a.stage==='REVEAL', id=liveAuctionOwnId(a), p=gameState.players[id];
+            const space=BOARD_SPACES[a.spaceId], minimum=liveAuctionMinimum(a);
+            const panel=el('liveAuctionPanel'), nextKey=a.workflowId;
+            const same=panel.dataset.workflowId===nextKey;
+            const input=el('liveAuctionBidInput'), oldDraft=input.value, oldId=panel.dataset.bidderId;
+            panel.dataset.workflowId=nextKey;panel.dataset.bidderId=String(id);
+            el('liveAuctionTitle').textContent=space.name+' • लाइव नीलामी';
+            el('liveAuctionBadge').textContent=reveal?'समाप्त':'लाइव';el('liveAuctionBadge').dataset.ended=String(reveal);
+            el('liveAuctionListValue').textContent=formatRupee(space.price);
+            el('liveAuctionNext').textContent=reveal?'—':formatRupee(minimum);
+            const highest=el('liveAuctionHighest'), amount=a.highestBid?formatRupee(a.highestBid):'—';
+            if(highest.textContent!==amount){highest.textContent=amount;highest.classList.remove('live-auction-pop');void highest.offsetWidth;highest.classList.add('live-auction-pop');}
+            el('liveAuctionLeader').textContent=a.leaderId===null?'अभी कोई बोली नहीं':gameState.players[a.leaderId].name+' सबसे आगे';
+            el('liveAuctionControls').classList.toggle('hidden',reveal);
+            el('liveAuctionReveal').classList.toggle('hidden',!reveal);
+            if(reveal){
+                el('liveAuctionClock').textContent='नीलामी समाप्त';
+                el('liveAuctionProgress').style.width='0%';
+                el('liveAuctionReveal').textContent=a.winnerId===null?'कोई बोली नहीं — संपत्ति अनबिकी रही।':'🏆 '+gameState.players[a.winnerId].name+' ने '+formatRupee(a.winningBid)+' में '+space.name+' जीता!';
+            }else{
+                const allowed=liveAuctionCanAct(a);
+                input.min=String(minimum);input.max=String(p?.cash||0);
+                input.disabled=!allowed;input.value=allowed?(same&&oldId===String(id)&&oldDraft!==''?oldDraft:String(minimum)):'';
+                el('liveAuctionBidButton').disabled=!allowed||p.cash<minimum;
+                el('liveAuctionOutButton').disabled=!allowed;
+                panel.querySelectorAll('.live-auction-quick button').forEach((b,i)=>b.disabled=!allowed||p.cash<minimum+[0,100,500][i]);
+                el('liveAuctionStatus').textContent=allowed?p.name+' • उपलब्ध नकदी '+formatRupee(p.cash):a.leaderId===id?'आपकी बोली सबसे आगे है। विजेता की बोली वापस नहीं ली जा सकती।':a.withdrawn.includes(id)?'आप नीलामी छोड़ चुके हैं।':'दूसरे खिलाड़ियों की बोली की प्रतीक्षा…';
+                window.royalUpdateLiveAuctionClock();
+            }
+            const roster=el('liveAuctionRoster');roster.replaceChildren();
+            a.activeBidders.forEach(bidder=>{
+                const row=document.createElement('div'), name=document.createElement('span'), detail=document.createElement('span');
+                row.className='live-auction-person';row.dataset.leading=String(bidder===a.leaderId);
+                name.textContent=gameState.players[bidder].name+(gameState.players[bidder].isAI?' • AI':'');
+                detail.textContent=a.withdrawn.includes(bidder)?'बाहर':a.bids[bidder]?formatRupee(a.bids[bidder]):'प्रतीक्षा';
+                row.append(name,detail);roster.append(row);
+            });
+        }
+        function startLivePropertyAuction(space) {
+            const minimumBid=Math.max(200,Math.floor(space.price*.5)), n=gameState.players.length, initiatorId=gameState.currentPlayerIndex;
+            const activeBidders=gameState.players.filter(p=>!p.bankrupt&&p.cash>=minimumBid).sort((a,b)=>(a.id-initiatorId+n)%n-(b.id-initiatorId+n)%n).map(p=>p.id);
+            if(!activeBidders.length){gameState.auction=null;finishTurnPhase(gameState.pendingBonusTurn);return;}
+            const now=Date.now();
+            const a={mode:'LIVE',workflowId:'solo:'+now+':'+Math.random(),spaceId:space.id,minimumBid,increment:100,activeBidders,withdrawn:[],leaderId:null,highestBid:0,bids:{},results:[],stage:'BIDDING',initiatorId,winnerId:null,winningBid:0,deadline:now+45000,maxDeadline:now+90000,localBidder:null};
+            gameState.phase='AUCTION';gameState.auction=a;
+            document.getElementById('auctionModal').classList.remove('hidden');
+            const tick=()=>{if(gameState.auction!==a||a.stage!=='BIDDING')return;if(Date.now()>=a.deadline){finishLocalLiveAuction(a);return;}window.royalUpdateLiveAuctionClock();scheduleGameTimeout(tick,250);};
+            advanceLocalAuction(a);if(a.stage==='BIDDING')scheduleGameTimeout(tick,250);
+        }
+        function advanceLocalAuction(a) {
+            if(gameState.auction!==a||a.stage!=='BIDDING')return;
+            if(Date.now()>=a.deadline){finishLocalLiveAuction(a);return;}
+            const ids=a.activeBidders, previous=ids.indexOf(a.localBidder);
+            const candidates=Array.from({length:ids.length},(_,i)=>ids[(previous+1+i)%ids.length]).filter(id=>id!==a.leaderId&&!a.withdrawn.includes(id));
+            if(!candidates.length){finishLocalLiveAuction(a);return;}
+            a.localBidder=candidates[0];renderAuctionModal();
+            const p=gameState.players[a.localBidder];
+            if(p.isAI)scheduleGameTimeout(()=>{
+                if(gameState.auction!==a||a.stage!=='BIDDING'||a.localBidder!==p.id)return;
+                const bid=liveAuctionMinimum(a), limit=getAISealedAuctionBid(p,BOARD_SPACES[a.spaceId],a).bid;
+                applyLocalLiveBid(a,p.id,limit>=bid&&p.cash>=bid?bid:0);
+            },600);
+        }
+        function applyLocalLiveBid(a,id,bid) {
+            if(gameState.auction!==a||a.stage!=='BIDDING'||a.localBidder!==id||a.withdrawn.includes(id)||a.leaderId===id)return;
+            if(Date.now()>=a.deadline){finishLocalLiveAuction(a);return;}
+            if(bid===0)a.withdrawn.push(id);
+            else{
+                if(!Number.isSafeInteger(bid)||bid<liveAuctionMinimum(a)||bid>gameState.players[id].cash){setToast('वैध बोली लिखें।');return;}
+                a.bids[id]=bid;a.leaderId=id;a.highestBid=bid;
+                a.deadline=Math.min(a.maxDeadline,Math.max(a.deadline,Date.now()+10000));sfxCash();
+            }
+            advanceLocalAuction(a);
+        }
+        function submitLiveAuctionBid() {
+            const a=gameState.auction;if(a?.mode!=='LIVE'||window.__royalMultiplayerActive||!liveAuctionCanAct(a))return;
+            const value=document.getElementById('liveAuctionBidInput').value.trim();
+            if(!value||Number(value)<=0){setToast('अपनी वैध बोली लिखें।');return;}
+            applyLocalLiveBid(a,a.localBidder,Number(value));
+        }
+        function withdrawLiveAuction() {
+            const a=gameState.auction;if(a?.mode!=='LIVE'||window.__royalMultiplayerActive||!liveAuctionCanAct(a))return;
+            applyLocalLiveBid(a,a.localBidder,0);
+        }
+        function finishLocalLiveAuction(a) {
+            if(gameState.auction!==a||a.stage!=='BIDDING')return;
+            const winner=a.leaderId===null?null:gameState.players[a.leaderId], space=BOARD_SPACES[a.spaceId];
+            a.stage='REVEAL';a.winnerId=null;a.winningBid=0;
+            if(winner&&!winner.bankrupt&&winner.cash>=a.highestBid&&!gameState.ownership[space.id]){
+                const before=winner.cash;winner.cash-=a.highestBid;
+                gameState.ownership[space.id]={ownerId:winner.id,houses:0,buildCosts:[],mortgaged:false};
+                a.winnerId=winner.id;a.winningBid=a.highestBid;
+                recordLedgerEntry(winner.id,`लाइव नीलामी में ${space.name} जीता`,-a.highestBid,before,winner.cash,'भारतीय रिज़र्व बैंक');
+                addLog(`🏆 <strong>${winner.name}</strong> ने ${space.name} की लाइव नीलामी जीती।`,'gold');sfxFanfare();
+            }else addLog('कोई वैध बोली नहीं — संपत्ति अनबिकी रही।','slate');
+            renderAuctionModal();
+            scheduleGameTimeout(()=>{if(gameState.auction!==a)return;gameState.auction=null;document.getElementById('auctionModal').classList.add('hidden');finishTurnPhase(gameState.pendingBonusTurn);},2400);
         }
 
         /* सीलबंद नीलामी: मानव बोलियाँ एक-एक करके लॉक होती हैं; कोई पिछली रकम नहीं दिखती। */
@@ -10214,6 +10396,9 @@
 
         function renderAuctionModal() {
             const a=gameState.auction;if(!a)return;
+            document.getElementById('liveAuctionPanel').classList.toggle('hidden',a.mode!=='LIVE');
+            document.getElementById('sealedAuctionPanel').classList.toggle('hidden',a.mode==='LIVE');
+            if(a.mode==='LIVE'){renderLiveAuction();return;}
             const space=BOARD_SPACES[a.spaceId],reveal=a.stage==='REVEAL';
             document.getElementById('auctionPropertyTitle').textContent=`${space.name} • रणनीतिक नीलामी`;
             document.getElementById('auctionListValue').textContent=formatRupee(space.price);
@@ -10346,7 +10531,7 @@
         function openTradeModal() {
             const currentPlayer = gameState.players[gameState.currentPlayerIndex];
             const tradePhases = ['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION'];
-            if (!currentPlayer || currentPlayer.bankrupt || currentPlayer.isAI || !tradePhases.includes(gameState.phase) || gameState.pendingDebt || gameState.auction) {
+            if (!currentPlayer || currentPlayer.bankrupt || currentPlayer.isAI || !tradePhases.includes(gameState.phase) || gameState.pendingDebt || (gameState.auction?.stage === 'BIDDING' || (typeof window !== 'undefined' && !window.__royalMultiplayerActive && gameState.auction))) {
                 setToast('व्यापार केवल मानव खिलाड़ी की सामान्य चाल में किया जा सकता है; चाल/नीलामी/ऋण समाधान के दौरान नहीं।');
                 return;
             }
@@ -10614,7 +10799,7 @@
             const tradePhases = ['PRE_ROLL', 'POST_ROLL', 'ACTION_DECISION'];
             if (!currentPlayer || currentPlayer.bankrupt || currentPlayer.isAI ||
                 !tradePhases.includes(gameState.phase) || gameState.pendingDebt ||
-                gameState.auction || gameState.pendingTradeOffer) {
+                (gameState.auction?.stage === 'BIDDING' || (typeof window !== 'undefined' && !window.__royalMultiplayerActive && gameState.auction)) || gameState.pendingTradeOffer) {
                 setToast('यह चाल व्यापार प्रस्ताव भेजने के लिए उपलब्ध नहीं है।');
                 return;
             }
@@ -12691,7 +12876,7 @@
                     const landedSpace = Number.isInteger(event.to) ? BOARD_SPACES[event.to] : null;
                     broadcast(`🚶 ${actor} ${escapeBroadcastText(landedSpace?.name || 'अगले खाने')} पर पहुँचे।`, 'slate');
                 } else if (event.type === 'auction-start') {
-                    broadcast(`📣 ${spaceName} की सीलबंद नीलामी शुरू हुई।`, 'amber');
+                    broadcast(`📣 ${spaceName} की नीलामी शुरू हुई।`, 'amber');
                 } else if (event.type === 'auction-result') {
                     const winner = Number.isInteger(event.winnerIndex) ? gameState.players[event.winnerIndex] : null;
                     broadcast(winner
@@ -12713,7 +12898,7 @@
                         : '🤝 मुकाबला बराबरी पर समाप्त हुआ।', 'gold');
                 } else if (event.type === 'ledger') {
                     if (event.category === 'auction-won' && !hasAuctionResult) {
-                        broadcast(`🏆 ${actor} ने सीलबंद नीलामी में ${spaceName} जीती।`, 'gold');
+                        broadcast(`🏆 ${actor} ने नीलामी में ${spaceName} जीती।`, 'gold');
                     } else if (event.category === 'property-purchase' && event.delta < 0) {
                         broadcast(`🏛️ ${actor} ने ${spaceName} संपत्ति ${amount} में खरीद ली।`, 'emerald');
                     } else if (event.category === 'rent' && event.delta < 0) {
