@@ -1,5 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { isFreshManualDialogueEvent } from './manual-dialogue.mjs';
+import { withTimeout } from './presentation-events.mjs';
+import { parseRecoveryCode } from './seat-recovery.mjs';
 const client = createClient('https://rbpplsyftqzojpvloezz.supabase.co','sb_publishable__Jbh2PPbxQCh5756gJsmRg_gXtUlbmM',{
  auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}
 });
@@ -37,7 +39,7 @@ function captchaToken(){
 }
 async function authenticate(allowAnonymous=true){
  if(!authPending) authPending=(async()=>{
- const {data,error}=await client.auth.getSession(); if(error) throw error;
+ const {data,error}=await withTimeout(client.auth.getSession(),8000,'Local session read timed out'); if(error) throw error;
  if(data.session) return data.session.user;
  if(!allowAnonymous) throw new Error('This match belongs to another authenticated session. Restore that browser session to reconnect.');
  const token=await captchaToken();
@@ -85,6 +87,31 @@ export async function heartbeat(roomId){
  const {data,error}=await client.rpc('royal_heartbeat',{p_room_id:roomId});if(error)throw error;return data;
 }
 
+// Recovery secrets are sent only in an authenticated POST body, never in a URL.
+export async function registerRecoveryCode(code) {
+ const {roomId,secret}=parseRecoveryCode(code);
+ return await invokeAction({operation:'recovery-register',roomId,secret},false);
+}
+export async function recoverPlayerSeat(oldCode,nextCode) {
+ const old=parseRecoveryCode(oldCode),next=parseRecoveryCode(nextCode);
+ if(old.roomId!==next.roomId||old.secret===next.secret)throw new Error('Invalid recovery request');
+ return await invokeAction({operation:'recovery-claim',roomId:old.roomId,secret:old.secret,nextSecret:next.secret},true);
+}
+export async function readSeatRoster(roomId) {
+ await authenticate(false);
+ const {data:room,error:roomError}=await client.from('royal_rooms').select('host_id,status').eq('id',roomId).single();
+ if(roomError)throw roomError;
+ const {data:members,error}=await client.from('royal_members').select('user_id,seat_player_id,display_name,seat,connected,last_seen_at').eq('room_id',roomId).order('seat');
+ if(error)throw error;
+ return {hostId:room.host_id,status:room.status,members};
+}
+export async function requestTemporaryAi(roomId,playerId,expectedRevision) {
+ return await invokeAction({operation:'seat-takeover',roomId,playerId,expectedRevision},false);
+}
+export async function resumeHumanSeat(roomId,expectedRevision) {
+ return await invokeAction({operation:'seat-resume',roomId,expectedRevision},false);
+}
+
 export async function startMatch(roomId){
  await authenticate(false);
  const {data,error}=await client.functions.invoke('royal-action',{body:{operation:'start',roomId,liveAuction:true}});
@@ -99,10 +126,8 @@ export async function readAuctionClock(roomId){
 }
 
 export async function readPlayerView(roomId){
- await authenticate(false);
- const {data:session,error:sessionError}=await client.auth.getSession();
- if(sessionError)throw sessionError;
- const userId=session.session?.user?.id;
+ const user=await authenticate(false);
+ const userId=user?.id;
  if(!userId)throw new Error('Authentication required');
  const {data,error}=await client.from('royal_player_views').select('revision,view_state')
   .eq('room_id',roomId).eq('user_id',userId).single();
@@ -176,10 +201,8 @@ export function subscribeToRoom(roomId,onChange){
 }
 
 export async function subscribeToPlayerView(roomId,onChange,onStatus=()=>{},onDialogue=()=>{}){
- await authenticate(false);
- const {data,error}=await client.auth.getSession();
- if(error)throw error;
- const userId=data.session?.user?.id;
+ const user=await authenticate(false);
+ const userId=user?.id;
  if(!userId)throw new Error('Authentication required');
  let dialogueReady=false;
  let dialogueSubscribedAt=0;

@@ -495,7 +495,7 @@ test('maps AI seats as non-human and requests their turn only through the server
   assert.equal(state.aiActionPending, true);
   assert.equal(state.auction.bidReasons[0], 'AI valuation reason');
   assert.equal(state.auction.results[0].playerId, 0);
-  assert.match(boardClientSource, /advance: expectedRevision => advanceAiTurn\(roomId, expectedRevision\)/);
+  assert.match(boardClientSource, /advance: expectedRevision => withTimeout\(advanceAiTurn\(roomId, expectedRevision\), 12000/);
   assert.match(boardClientSource, /aiController\.update\(view\)/);
   assert.match(boardClientSource, /window\.royalRetryAiAdvance/);
   assert.match(boardClientSource, /button\.textContent = 'Retry AI'/);
@@ -924,7 +924,7 @@ test('match refresh recovery keeps the authenticated seat, heartbeats membership
   assert.match(clientSource, /authenticate\(false\)/, 'board reads and heartbeat require the original session instead of creating a replacement identity');
   assert.match(clientSource, /Restore that browser session to reconnect/);
   assert.match(boardClientSource, /getCurrentUserId\(\{\s*allowAnonymous:\s*false\s*\}\)/);
-  assert.match(boardClientSource, /setInterval\(\(\) =>[\s\S]{0,120}heartbeat\(roomId\)/);
+  assert.match(boardClientSource, /function heartbeatAndRecover\(\)[\s\S]{0,300}heartbeat\(roomId\)/);
   assert.match(boardClientSource, /recoveryAttempts >= 5/);
   assert.match(boardClientSource, /Reconnecting to match/);
   assert.match(boardClientSource, /applyView\(row, clearError\)/, 'authoritative recovery remains revision-deduplicated');
@@ -932,7 +932,7 @@ test('match refresh recovery keeps the authenticated seat, heartbeats membership
 
 test('gameplay heartbeats remain below the server per-user limit for normal and concurrent rooms', () => {
   const migration = readFileSync(new URL('../supabase/migrations/20261225000700_royal_authoritative_start_hardening.sql', import.meta.url), 'utf8');
-  const intervalMs = Number(boardClientSource.match(/heartbeatTimer = setInterval\([\s\S]*?\}, (\d+)\);/)?.[1]);
+  const intervalMs = Number(boardClientSource.match(/heartbeatTimer = setInterval\(heartbeatAndRecover, (\d+)\)/)?.[1]);
   const limitPerMinute = Number(migration.match(/'heartbeat',\s*(\d+),\s*interval '1 minute'/)?.[1]);
   assert.equal(intervalMs, 20000);
   assert.equal(limitPerMinute, 60);
@@ -1025,13 +1025,13 @@ test('multiplayer dice and audiovisual hooks preserve server authority, remote s
   assert.doesNotMatch(boardClientSource, /setTimeout\(resolve,\s*80\)/, 'rolls proceed in order without an extra inter-roll timer');
   assert.match(boardClientSource, /confirmedRollPresenter\.cancel\(\)/);
   assert.match(boardClientSource, /confirmedRollPresenter\.stopPending\(\)/);
-  assert.match(boardClientSource, /window\.addEventListener\('pagehide'[\s\S]{0,160}confirmedRollPresenter\.cancel\(\)/);
+  assert.match(boardClientSource, /window\.addEventListener\('pagehide'[\s\S]{0,300}confirmedRollPresenter\.cancel\(\)/);
   assert.match(presentationSource, /multiplayerPresentationSeen\.has\(key\)/, 'duplicate Realtime events cannot repeat dialogue or effects');
   assert.match(presentationSource, /triggerAutomaticTaunt\(5/, 'confirmed doubles reuse the original dialogue');
   assert.match(originalGameHtml, /if \(window\.__royalCinematicActive\) return;/, 'gameplay tones stop while the ending cinematic owns audio');
   assert.match(tauntSource, /if \(window\.__royalCinematicActive\) return;/, 'dialogue does not overlap the ending cinematic');
   assert.match(tauntSource, /sfxTaunt\(taunt\.id\)/, 'the original taunt renderer and sound remain intact');
-  assert.match(boardClientSource, /isConsecutiveView\s*\?\s*collectPresentationEvents\(previous, mapped\)\s*:\s*collectPresentationSnapshot\(mapped\)\)\.filter\(acceptPresentationEvent\)/, 'only new consecutive confirmed events or bounded recovery snapshots reach presentation hooks');
+  assert.match(boardClientSource, /royalPlayMultiplayerPresentation\?\.\(presentationEvents\.filter\(acceptPresentationEvent\)\)/, 'only new consecutive confirmed events or bounded recovery snapshots reach presentation hooks');
   assert.match(presentationEventsSource, /minimumRollMs = 450/);
   assert.match(presentationEventsSource, /maximumRollMs = 900/);
   assert.match(presentationEventsSource, /maximumLandingMs = 300/);
@@ -1713,6 +1713,7 @@ test('real board revision wiring presents repeated human/AI rolls, same faces, a
     confirmedRollPresenter: presenter, confirmedRollTransition, mapPlayerView,
     collectPresentationEvents, collectPresentationSnapshot, acceptPresentationEvent: createPresentationEventGate(),
     userId: 'host-id', revision: -1, currentView: null, stickyError: '',
+    disposed: false, renderIncomplete: false, confirmedRecovery: () => true, withTimeout,
     rollingStartedAt: 0, visualGeneration: 0, visualActivity: '', visualBusy: false,
     historyController: { observeRevision() {} }, auctionReveal: { update() {} },
     updateControls() {}, renderStatus() {}, requestAiAdvance() {},
@@ -1774,4 +1775,195 @@ test('live auction permits public out-of-turn rebids, locks leader and withdrawn
   assert.equal(canSubmitBoardAction('AUCTION_BID',mapPlayerView(raw,'guest-id'),'guest-id'),false);
   assert.equal(canSubmitBoardAction('AUCTION_BID',guest,'guest-id',true),false);
   assert.equal(raw.auction.bids['host-id'],500);
+});
+
+test('render failure does not consume the authoritative revision; same row repairs the screen', () => {
+  let attempts = 0, invalidations = 0, presentations = 0;
+  const sandbox = {
+    userId: 'host-id', revision: -1, currentView: null, stickyError: '',
+    disposed: false, renderIncomplete: false, recoveryRequired: true,
+    rollingStartedAt: 0, visualGeneration: 0, visualActivity: '', visualBusy: false,
+    mapPlayerView, confirmedRollTransition, collectPresentationEvents, collectPresentationSnapshot,
+    acceptPresentationEvent: createPresentationEventGate(),
+    confirmedRollPresenter: {settle(){},cancel(){}},
+    historyController: {observeRevision(){}}, auctionReveal: {update(){}},
+    updateControls(){}, renderStatus(){}, requestAiAdvance(){}, console,
+    requireRecovery(){sandbox.recoveryRequired = true;},
+    confirmedRecovery(){sandbox.recoveryRequired = false; return true;},
+    window: {
+      royalStartMultiplayerBoard(){ if (++attempts === 1) throw new Error('interrupted DOM render'); },
+      royalInvalidateMultiplayerRender(){invalidations++;},
+      royalPlayMultiplayerPresentation(){presentations++;}
+    }
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(boardClientSource.slice(boardClientSource.indexOf('  function applyView('),boardClientSource.indexOf('  function recover(')),sandbox);
+  const row = {revision: 3, view_state: view()};
+  assert.throws(()=>sandbox.applyView(row), /interrupted DOM render/);
+  assert.equal(sandbox.revision,-1);
+  assert.equal(sandbox.renderIncomplete,true);
+  assert.equal(sandbox.recoveryRequired,true);
+  assert.equal(invalidations,1);
+  assert.equal(presentations,0);
+  sandbox.applyView(row);
+  assert.equal(sandbox.revision,3);
+  assert.equal(sandbox.renderIncomplete,false);
+  assert.equal(sandbox.recoveryRequired,false);
+  assert.equal(presentations,1);
+  sandbox.applyView(row);
+  assert.equal(attempts,2,'same rendered revision is not rebuilt');
+  assert.equal(presentations,1,'same revision never replays effects');
+});
+
+function recoveryHarness(clock) {
+  let read = () => new Promise(()=>{});
+  let applied = 0, errors = 0;
+  const sandbox = {
+    disposed:false, recoveryPromise:null, revision:4, recoveryRequired:true,
+    minimumConfirmedRevision:4, renderIncomplete:false, currentView:{revision:4},
+    recoveryAttempts:0, stickyError:'', roomId:'room',
+    withTimeout:(promise,ms,message)=>withTimeout(promise,ms,message,clock.schedule,clock.cancel),
+    readPlayerView:()=>read(),
+    applyView(row){applied++; sandbox.revision=row.revision; sandbox.currentView={revision:row.revision};},
+    confirmedRecovery(){ if (sandbox.renderIncomplete || sandbox.revision<sandbox.minimumConfirmedRevision) return false; sandbox.recoveryRequired=false;return true;},
+    requireRecovery(){ sandbox.recoveryRequired=true;},
+    setStatus(){errors++;}, setConnectionStatus(){}, updateControls(){},requestAiAdvance(){}
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(boardClientSource.slice(boardClientSource.indexOf('  function recover('),boardClientSource.indexOf('  function scheduleRecoveryFallback(')),sandbox);
+  return {sandbox,setRead:fn=>{read=fn;},getApplied:()=>applied,getErrors:()=>errors};
+}
+
+test('stalled authoritative read times out and next recovery can proceed; late reads cannot render', async () => {
+  const clock=createControlledTimers(), h=recoveryHarness(clock);
+  let late;
+  h.setRead(()=>new Promise(resolve=>{late=resolve;}));
+  const first=h.sandbox.recover(), duplicate=h.sandbox.recover();
+  assert.equal(first,duplicate);
+  const failed=assert.rejects(first,/timed out/);
+  clock.advance(9000); await failed;
+  assert.equal(h.sandbox.recoveryPromise,null);
+  assert.equal(h.sandbox.recoveryRequired,true);
+  h.setRead(async()=>({revision:5}));
+  await h.sandbox.recover();
+  assert.equal(h.sandbox.recoveryRequired,false);
+  assert.equal(h.sandbox.revision,5);
+  late({revision:4}); await flushControlledTasks();
+  assert.equal(h.getApplied(),1);
+  assert.equal(h.sandbox.revision,5);
+});
+
+test('accepted action cannot unlock controls before its confirmed revision arrives', async () => {
+  const clock=createControlledTimers(), h=recoveryHarness(clock);
+  h.sandbox.minimumConfirmedRevision=5;
+  h.setRead(async()=>({revision:4}));
+  await assert.rejects(h.sandbox.recover(),/Waiting for confirmed match revision/);
+  assert.equal(h.sandbox.recoveryRequired,true);
+  h.setRead(async()=>({revision:5}));
+  await h.sandbox.recover();
+  assert.equal(h.sandbox.recoveryRequired,false);
+});
+
+test('every gameplay action has a deadline; a timeout never blindly submits another roll', async () => {
+  const clock=createControlledTimers();
+  let sent=0,recoveries=0, lateResolve;
+  const sandbox={
+    ACTIONS:new Set(['ROLL_DICE','END_TURN']), roomId:'room', revision:4,
+    busy:false,recoveryRequired:false,minimumConfirmedRevision:-1,renderIncomplete:false,disposed:false,
+    currentView:{revision:4,lastDice:[2,3]},rollingStartedAt:0,visualActivity:'',visualGeneration:0,
+    crypto:{randomUUID:()=> 'id'},Date,
+    actionAllowed:()=>!sandbox.recoveryRequired,
+    submitMatchAction(){sent++;return new Promise(resolve=>{lateResolve=resolve;});},
+    withTimeout:(promise,ms,message)=>withTimeout(promise,ms,message,clock.schedule,clock.cancel),
+    requireRecovery(){sandbox.recoveryRequired=true;},
+    recover:async()=>{recoveries++;throw new Error('offline');},scheduleRecoveryFallback(){},
+    confirmedRollPresenter:{begin(){},stopPending(){},settle(){}},
+    cancelCosmeticRoll(){},updateControls(){},setStatus(){},renderStatus(){},showUnsupported(){}
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(boardClientSource.slice(boardClientSource.indexOf('  async function dispatch('),boardClientSource.indexOf('  function dispatchHandler(')),sandbox);
+  const pending=sandbox.dispatch('END_TURN');
+  await sandbox.dispatch('ROLL_DICE');
+  assert.equal(sent,1); assert.equal(sandbox.busy,true);
+  clock.advance(12000);await pending;
+  assert.equal(sandbox.busy,false);assert.equal(sandbox.recoveryRequired,true);
+  await sandbox.dispatch('ROLL_DICE');assert.equal(sent,1,'unconfirmed state blocks a new action');
+  lateResolve({revision:5});await flushControlledTasks();
+  assert.equal(sent,1);assert.equal(recoveries,1);
+  sandbox.recoveryRequired=false;
+  const roll=sandbox.dispatch('ROLL_DICE');clock.advance(12000);await roll;
+  assert.equal(sent,2);assert.equal(sandbox.busy,false);assert.equal(sandbox.recoveryRequired,true);
+});
+
+test('mobile recovery lifecycle includes visible periodic reads, manual reconnect and lightweight decorative effects', () => {
+  assert.match(boardClientSource,/function heartbeatAndRecover\(\)[\s\S]*?document\.hidden[\s\S]*?recover\(\)/);
+  assert.match(boardClientSource,/reconnectButton\.addEventListener\('click', reconnect\)/);
+  assert.match(boardClientSource,/withTimeout\(readPlayerView\(roomId\), 9000/);
+  assert.match(boardClientSource,/subscription\.then\(stop => \{ if \(expired \|\| disposed \|\| generation !== subscriptionGeneration\) void stop\(\)/);
+  assert.match(originalGameHtml,/royal-mobile-lite/);
+  assert.match(originalGameHtml,/particleCount = document\.body\.classList\.contains\('royal-mobile-lite'\) \? 3 : 12/);
+  assert.match(originalGameHtml,/multiplayerLandingCleanup\?\.\(\)/);
+});
+
+test('timed-out local session read releases shared authentication gate and never creates replacement player', async () => {
+  const clock=createControlledTimers();
+  let reads=0,anonymous=0,late;
+  const clientSource=readFileSync(new URL('../multiplayer/client.js',import.meta.url),'utf8');
+  const sandbox={
+    authPending:null,
+    withTimeout:(promise,ms,message)=>withTimeout(promise,ms,message,clock.schedule,clock.cancel),
+    captchaToken:async()=>{anonymous++;return 'token';},
+    client:{auth:{
+      getSession:()=>++reads===1?new Promise(resolve=>{late=resolve;}):Promise.resolve({data:{session:{user:{id:'original'}}}}),
+      signInAnonymously:async()=>{anonymous++;throw new Error('must not sign in');}
+    }}
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(clientSource.slice(clientSource.indexOf('async function authenticate('),clientSource.indexOf('export async function getCurrentUserId(')),sandbox);
+  const initial=sandbox.authenticate(false);
+  const rejected=assert.rejects(initial,/Local session read timed out/);
+  clock.advance(8000); await rejected;
+  assert.equal(sandbox.authPending,null);
+  assert.equal((await sandbox.authenticate(false)).id,'original');
+  late({data:{session:null}}); await flushControlledTasks();
+  assert.equal(anonymous,0);
+});
+
+test('early network recovery initializes board shell before first render; later page load cannot overwrite tokens', () => {
+  let builds=0, hidden=0, saves=0;
+  const sandbox={
+    applyLaptopCockpitClass(){},populatePrintedCenterTables(){},populateLuckFortuneModalTables(){},renderSetupModalUI(){},
+    buildBoardDOM(){builds++;},URLSearchParams,location:{search:'?multiplayerRoom=room'},
+    document:{getElementById:()=>({classList:{add(){hidden++;}}})},window:{},
+    initializeGamePersistence(){saves++;}
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(originalGameHtml.slice(originalGameHtml.indexOf('        let initialBoardShellReady = false;'),originalGameHtml.indexOf('        function setSetupPlayerCount(')),sandbox);
+  sandbox.ensureInitialBoardShell();
+  sandbox.window.onload();
+  assert.equal(builds,1);assert.equal(hidden,1);assert.equal(saves,0);
+  assert.match(originalGameHtml,/window\.royalStartMultiplayerBoard = function \(state\) \{\s*ensureInitialBoardShell\(\)/);
+});
+
+test('foreground watchdog coalesces heartbeats and reads even when realtime reports healthy', async () => {
+  let reads=0, beats=0, finish;
+  const sandbox={
+    disposed:false,document:{hidden:false},heartbeatPending:false,currentView:{phase:'PRE_ROLL'},
+    unsubscribe:()=>{},initializationPromise:null,roomId:'room',recoveryMenu:{hidden:true},
+    heartbeat:()=>{beats++;return new Promise(resolve=>{finish=resolve;});},
+    withTimeout:promise=>promise,recover:async()=>{reads++;},
+    requireRecovery(){},scheduleRecoveryFallback(){},initializeMatch:async()=>{}
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(boardClientSource.slice(boardClientSource.indexOf('  function heartbeatAndRecover('),boardClientSource.indexOf('  const initializeMatch =')),sandbox);
+  sandbox.heartbeatAndRecover();sandbox.heartbeatAndRecover();
+  assert.equal(beats,1);assert.equal(reads,1);
+  finish();await flushControlledTasks();
+  sandbox.document.hidden=true;sandbox.heartbeatAndRecover();
+  assert.equal(beats,1);
+  sandbox.document.hidden=false;sandbox.heartbeatAndRecover();
+  assert.equal(beats,2);assert.equal(reads,2);
+  finish();await flushControlledTasks();
+  sandbox.currentView.phase='GAME_OVER';sandbox.heartbeatAndRecover();
+  assert.equal(beats,2);
 });
