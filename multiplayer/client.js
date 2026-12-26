@@ -52,8 +52,8 @@ export async function getCurrentUserId(options={}){
  if(!user?.id)throw new Error('Authentication required');
  return user.id;
 }
-async function rpc(name,args){await authenticate();const {data,error}=await client.rpc(name,args);if(error)throw error;return data;}
-async function invokeAction(body){await authenticate();const {data,error}=await client.functions.invoke('royal-action',{body});if(error)throw error;return data;}
+async function rpc(name,args,allowAnonymous=true){await authenticate(allowAnonymous);const {data,error}=await client.rpc(name,args);if(error)throw error;return data;}
+async function invokeAction(body,allowAnonymous=true){await authenticate(allowAnonymous);const {data,error}=await client.functions.invoke('royal-action',{body});if(error)throw error;return data;}
 export async function createRoom(name){
  const result=await invokeAction({operation:'room-create',displayName:name});
  if(typeof result?.roomId!=='string')throw new Error('Room creation response is invalid');
@@ -106,11 +106,11 @@ export async function readMatchHistoryPage(roomId,cursor=null,pageSize=50){
  return await rpc('royal_read_match_history',{
   p_room_id:roomId,p_before_revision:cursor?.appliedRevision??null,
   p_before_event_index:cursor?.eventIndex??null,p_page_size:pageSize
- });
+ },false);
 }
 
 export async function submitMatchAction(roomId,action){
- await authenticate();
+ await authenticate(false);
  const {data,error}=await client.functions.invoke('royal-action',{
   body:{
    operation:'action',roomId,
@@ -128,14 +128,14 @@ export async function submitMatchAction(roomId,action){
 export async function sendManualDialogue(roomId,dialogueId,eventId=crypto.randomUUID()){
  if(typeof roomId!=='string'||!roomId||!Number.isInteger(dialogueId)||dialogueId<0||dialogueId>5||
   typeof eventId!=='string'||!/^[0-9a-f-]{36}$/i.test(eventId))throw new Error('Invalid manual dialogue');
- const result=await invokeAction({operation:'manual-dialogue',roomId,dialogueId,eventId});
+ const result=await invokeAction({operation:'manual-dialogue',roomId,dialogueId,eventId},false);
  if(!result?.event||result.event.room_id!==roomId||result.event.event_id!==eventId)throw new Error('Manual dialogue response is invalid');
  return result.event;
 }
 
 export async function advanceAiTurn(roomId,expectedRevision){
  if(!Number.isSafeInteger(expectedRevision)||expectedRevision<0)throw new Error('Invalid AI turn revision');
- await authenticate();
+ await authenticate(false);
  const {data,error}=await client.functions.invoke('royal-action',{
   body:{operation:'ai-turn',roomId,actionId:crypto.randomUUID(),expectedRevision}
  });
@@ -164,7 +164,7 @@ export function subscribeToRoom(roomId,onChange){
 }
 
 export async function subscribeToPlayerView(roomId,onChange,onStatus=()=>{},onDialogue=()=>{}){
- await authenticate();
+ await authenticate(false);
  const {data,error}=await client.auth.getSession();
  if(error)throw error;
  const userId=data.session?.user?.id;

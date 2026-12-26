@@ -186,5 +186,15 @@ test('all mobile gameplay decisions stay reachable from the dock and secondary s
     assert.match(css, /body\.royal-multiplayer-active\.mobile-drawer-(?:left|right) #(?:left|right)PanelSection/);
 });
 
+test('solo navigation and tablet tools remain available; compact purchase uses landed property', () => {
+    assert.equal((html.match(/data-solo-nav onclick=/g) || []).length, 5);
+    assert.match(css, /#mobileQuickNav \[data-mobile-view\] \{ display: none/);
+    const context = html.slice(html.indexOf('function syncMobileContextActions(state)'), html.indexOf('window.royalPlayManualDialogue ='));
+    assert.match(context, /state\.currentPlayerIndex === state\.currentUserIndex/);
+    assert.match(context, /BOARD_SPACES\[player\.position\]/);
+    assert.doesNotMatch(context, /selectedSpaceId/);
+    assert.match(html, /sameBiddingAuction && currentBidInput && !currentBidInput\.disabled/);
+});
+
 console.log('RESULT ' + passed + ' mobile layout regression tests passed');
-if (passed !== 17) process.exitCode = 1;
+if (passed !== 18) process.exitCode = 1;

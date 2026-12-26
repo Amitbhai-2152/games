@@ -4485,14 +4485,19 @@
         }
 
         /* Phase S3: the multiplayer phone shell keeps the board and next action in view. */
-        #royalMobileStatus, #mobileActionDock, #mobileDrawerScrim { display: none; }
+        #royalMobileStatus, #mobileActionDock, #mobileDrawerScrim,
+        #mobileQuickNav [data-mobile-view] { display: none; }
+        @media (max-width: 767px) {
+            body.royal-multiplayer-active #mobileQuickNav [data-mobile-view] { display: flex; }
+            body.royal-multiplayer-active #mobileQuickNav [data-solo-nav] { display: none; }
+        }
         @media (max-width: 767px) {
             body.royal-multiplayer-active { padding-bottom: calc(8.25rem + env(safe-area-inset-bottom)) !important; }
             body.royal-multiplayer-active > header > div > div:first-child { display: none; }
             body.royal-multiplayer-active > header > div > div:last-child {
                 width: auto; flex: 1 1 auto; justify-content: flex-end; flex-wrap: nowrap;
             }
-            body.royal-multiplayer-active > header > div > div:last-child > :not(#toolbarMore) { display: none !important; }
+            body.royal-multiplayer-active > header > div > div:last-child > :not(#toolbarMore):not(#fullscreenBtn):not(#toggle3DBtn) { display: none !important; }
             body.royal-multiplayer-active > header > div > div:last-child > #toolbarMore {
                 display: block; flex: 0 0 auto; width: auto;
             }
@@ -5060,6 +5065,21 @@
     </div>
     <!-- मोबाइल नेविगेशन: बोर्ड और खेल के सहायक पैनल -->
     <nav id="mobileQuickNav" class="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-wood-950/95 backdrop-blur-md border-t-2 border-gold-600/60 px-2 py-1.5 flex items-center justify-around shadow-2xl" aria-label="खेल नेविगेशन">
+        <button data-solo-nav onclick="scrollToSection('centerBoardSection')" class="flex flex-col items-center text-[10px] font-bold text-gold-300 py-1 px-2">
+            <i class="fa-solid fa-chess-board text-sm mb-0.5"></i><span>बोर्ड</span>
+        </button>
+        <button data-solo-nav onclick="scrollToSection('leftPanelSection')" class="flex flex-col items-center text-[10px] font-bold text-amber-200 py-1 px-2">
+            <i class="fa-solid fa-users text-sm mb-0.5"></i><span>खिलाड़ी (8)</span>
+        </button>
+        <button data-solo-nav onclick="openDeedModal(gameState.selectedSpaceId)" class="flex flex-col items-center text-[10px] font-bold text-amber-200 py-1 px-2">
+            <i class="fa-solid fa-building text-sm mb-0.5"></i><span>संपत्ति/निर्माण</span>
+        </button>
+        <button data-solo-nav onclick="openFairnessModal()" class="flex flex-col items-center text-[10px] font-bold text-indigo-300 py-1 px-2">
+            <i class="fa-solid fa-scale-balanced text-sm mb-0.5"></i><span>निष्पक्षता ऑडिट</span>
+        </button>
+        <button data-solo-nav onclick="openLedgerModal()" class="flex flex-col items-center text-[10px] font-bold text-teal-300 py-1 px-2">
+            <i class="fa-solid fa-receipt text-sm mb-0.5"></i><span>खाता-बही</span>
+        </button>
         <button type="button" data-mobile-view="board" onclick="royalMobileNavigate('board')" aria-current="page" class="flex flex-col items-center text-[10px] font-bold text-gold-300 py-1 px-2">
             <i class="fa-solid fa-chess-board text-sm mb-0.5"></i>
             <span>बोर्ड</span>
@@ -5964,7 +5984,10 @@
                 else mobileActionOrigin.appendChild(actions);
                 closeMobileDrawer();
             }
-            if (lastMultiplayerViewState) syncMobileContextActions(lastMultiplayerViewState);
+            if (lastMultiplayerViewState) {
+                syncMobileContextActions(lastMultiplayerViewState);
+                renderMultiplayerPortfolio(lastMultiplayerViewState);
+            }
         }
 
         function closeMobileDrawer() {
@@ -8832,7 +8855,9 @@
         }
 
         function renderOwnedPortfolioPanel() {
-            const p = gameState.players[gameState.currentPlayerIndex];
+            const portfolioIndex = document.body.classList.contains('royal-multiplayer-active') && window.matchMedia('(max-width: 767px)').matches
+                ? gameState.multiplayerUserIndex : gameState.currentPlayerIndex;
+            const p = gameState.players[portfolioIndex];
             if (!p) return;
             document.getElementById('selectedPlayerPortfolioLabel').textContent = p.name;
 
@@ -9009,6 +9034,10 @@
            ============================================================== */
         function selectSpace(spaceId) {
             gameState.selectedSpaceId = spaceId;
+            if (window.__royalMultiplayerActive) {
+                multiplayerRenderKeys.delete('board');
+                multiplayerRenderKeys.delete('spotlight');
+            }
             renderBoardTokensAndOwnership();
             renderSpotlightSpace(spaceId);
         }
@@ -11990,22 +12019,25 @@
             render();
             return true;
         }
+        function renderMultiplayerPortfolio(state) {
+            const portfolioIndex = window.matchMedia('(max-width: 767px)').matches ? state.currentUserIndex : state.currentPlayerIndex;
+            multiplayerRenderIfChanged('portfolio', `${portfolioIndex}:${JSON.stringify(state.ownership || {})}`, renderOwnedPortfolioPanel);
+        }
         function renderMultiplayerRevision(state) {
             lastMultiplayerViewState = state;
             const ownershipKey = JSON.stringify(state.ownership || {});
             const playersKey = JSON.stringify(state.players || []);
             const activePlayer = state.players?.[state.currentPlayerIndex];
-            const ownPlayer = state.players?.[state.currentUserIndex];
             multiplayerRenderIfChanged('printed-tables', 'static', populatePrintedCenterTables);
             multiplayerRenderIfChanged('world-event', `${state.round}:${state.activeWorldEventId || ''}`, renderWorldEventBanner);
-            multiplayerRenderIfChanged('rbi-tracker', `${state.round}:${playersKey}:${ownershipKey}`, renderRbiEliminationTracker);
+            multiplayerRenderIfChanged('rbi-tracker', `${state.round}:${state.inflationMultiplier}:${playersKey}:${ownershipKey}`, renderRbiEliminationTracker);
             const tokenPlayersKey = JSON.stringify((state.players || []).map(player => [player.id, player.position, player.bankrupt, player.color, player.icon]));
-            multiplayerRenderIfChanged('board', `${tokenPlayersKey}:${ownershipKey}`, renderBoardTokensAndOwnership);
+            multiplayerRenderIfChanged('board', `${gameState.selectedSpaceId}:${tokenPlayersKey}:${ownershipKey}`, renderBoardTokensAndOwnership);
             multiplayerRenderIfChanged('players', `${state.round}:${state.currentPlayerIndex}:${playersKey}:${ownershipKey}`, renderPlayersPanel);
-            multiplayerRenderIfChanged('portfolio', `${state.currentPlayerIndex}:${ownershipKey}`, renderOwnedPortfolioPanel);
+            renderMultiplayerPortfolio(state);
             multiplayerRenderIfChanged('power-cards', `${state.phase}:${state.currentUserIndex}:${state.currentPlayerIndex}:${playersKey}:${ownershipKey}`, renderPowerCardsPanel);
             multiplayerRenderIfChanged('turn-controls', `${state.phase}:${state.currentPlayerIndex}:${JSON.stringify(activePlayer)}:${JSON.stringify(state.pendingDebt)}`, renderTurnControls);
-            multiplayerRenderIfChanged('spotlight', `${gameState.selectedSpaceId}:${state.phase}:${JSON.stringify(activePlayer)}:${ownershipKey}`, () => renderSpotlightSpace(gameState.selectedSpaceId));
+            multiplayerRenderIfChanged('spotlight', `${gameState.selectedSpaceId}:${state.phase}:${state.activeWorldEventId || ''}:${JSON.stringify(activePlayer)}:${ownershipKey}`, () => renderSpotlightSpace(gameState.selectedSpaceId));
             multiplayerRenderIfChanged('building-stock', ownershipKey, () => {
                 const stock = getBankBuildingStock();
                 const houses = document.getElementById('bankHousesLeftLabel');
@@ -12023,17 +12055,17 @@
         }
         function syncMobileContextActions(state) {
             const context = document.getElementById('mobileContextActions');
-            const spotlightActions = document.getElementById('spotlightActionArea');
-            if (!context || !spotlightActions) return;
+            if (!context) return;
             const useMobileContext = window.matchMedia('(max-width: 767px)').matches && state.phase === 'ACTION_DECISION';
-            if (!useMobileContext) {
-                if (spotlightActions.firstChild) { context.replaceChildren(); return; }
-                while (context.firstChild) spotlightActions.appendChild(context.firstChild);
-                return;
+            const player = state.players?.[state.currentPlayerIndex];
+            const space = player && BOARD_SPACES[player.position];
+            const markup = useMobileContext && state.currentPlayerIndex === state.currentUserIndex && space
+                ? getPropertyActionButtonsHTML(space, state.ownership[space.id], player) : '';
+            if (context.dataset.renderedMarkup !== markup) {
+                context.replaceChildren();
+                context.innerHTML = markup;
+                context.dataset.renderedMarkup = markup;
             }
-            if (!spotlightActions.firstChild && context.firstChild) return;
-            context.replaceChildren();
-            while (spotlightActions.firstChild) context.appendChild(spotlightActions.firstChild);
         }
         window.royalPlayManualDialogue = function (dialogueId, senderName) {
             if (window.__royalCinematicActive || !Number.isInteger(dialogueId) || dialogueId < 0 || dialogueId > 5) return false;
@@ -12077,6 +12109,13 @@
             gameState.inflationMultiplier = state.inflationMultiplier;
             gameState.pendingBonusTurn = state.pendingBonusTurn;
             gameState.pendingDebt = state.pendingDebt;
+            const previousAuction = gameState.auction;
+            const currentBidInput = document.getElementById('auctionBidInput');
+            const draftBid = currentBidInput?.value ?? '';
+            const sameBiddingAuction = previousAuction?.stage === 'BIDDING' && state.auction?.stage === 'BIDDING' &&
+                (previousAuction.workflowId && state.auction.workflowId
+                    ? previousAuction.workflowId === state.auction.workflowId
+                    : previousAuction.spaceId === state.auction.spaceId && previousAuction.initiatorId === state.auction.initiatorId);
             gameState.auction = state.auction;
             gameState.pendingTradeOffer = state.pendingTradeOffer;
             gameState.rbiAuditContext = state.rbiAudit ? {
@@ -12125,6 +12164,7 @@
             syncMobileContextActions(state);
             if (state.phase === 'AUCTION' && gameState.auction) {
                 renderAuctionModal();
+                if (sameBiddingAuction && currentBidInput && !currentBidInput.disabled) currentBidInput.value = draftBid;
                 document.getElementById('auctionModal').classList.remove('hidden');
             } else if (gameState.auction?.stage !== 'REVEAL') {
                 document.getElementById('auctionModal').classList.add('hidden');

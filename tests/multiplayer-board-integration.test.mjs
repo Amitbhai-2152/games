@@ -12,7 +12,7 @@ import {
   turnStatus
 } from '../multiplayer/board-state.mjs';
 import { validateReadyRoomRoster, validateRoomConfiguration } from '../multiplayer/room-config.mjs';
-import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, authoritativeDice, withTimeout } from '../multiplayer/presentation-events.mjs';
+import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, createAuctionRevealController, auctionWorkflowKey, authoritativeDice, withTimeout } from '../multiplayer/presentation-events.mjs';
 
 const boardClientSource = readFileSync(new URL('../multiplayer/board.js', import.meta.url), 'utf8');
 const presentationEventsSource = readFileSync(new URL('../multiplayer/presentation-events.mjs', import.meta.url), 'utf8');
@@ -736,7 +736,7 @@ test('multiplayer broadcast uses confirmed public events, deduplicates recovery,
   assert.ok(events.some(event => event.type === 'roll' && event.isAI));
   assert.ok(events.some(event => event.type === 'movement' && event.from === 8 && event.to === 11));
   assert.deepEqual(events.find(event => event.type === 'auction-result'), {
-    type: 'auction-result', id: 'auction:2:12:', spaceId: 12, winnerIndex: 1, winningBid: 1800, playerIndex: null, isAI: false
+    type: 'auction-result', id: 'auction:legacy:[12,null,null,[["ai-id",1800]],1,1800]', spaceId: 12, winnerIndex: 1, winningBid: 1800, playerIndex: null, isAI: false
   });
   assert.equal(JSON.stringify(events).includes('private'), false);
   assert.equal(JSON.stringify(events).includes('sealed bid reason'), false);
@@ -786,7 +786,7 @@ test('auction popup workflow IDs survive later revisions and identify a genuinel
   };
   assert.notEqual(collectPresentationSnapshot(nextAuction).find(event => event.type === 'auction-result').id, firstResult.id,
     'a later auction for the same property and round gets a distinct workflow identity');
-  assert.match(boardClientSource, /mapped\.auction\.workflowId\s*\|\|/);
+  assert.match(boardClientSource, /auctionReveal\.update\(mapped\.auction\)/);
   assert.doesNotMatch(boardClientSource, /const rollId = mapped\.rollAuditLog\[0\]/);
 });
 
@@ -797,10 +797,10 @@ test('frontend accepts legacy auction views without workflow IDs and keeps each 
   };
   const initial = collectPresentationSnapshot(legacyReveal).find(event => event.type === 'auction-result');
   const restored = collectPresentationSnapshot({
-    ...legacyReveal, revision: 43, rollAuditLog: [{ id: 71, playerId: 'other-id', d1: 3, d2: 4 }]
+    ...legacyReveal, round: 5, revision: 43, rollAuditLog: [{ id: 71, playerId: 'other-id', d1: 3, d2: 4 }]
   }).find(event => event.type === 'auction-result');
   assert.equal(restored.id, initial.id, 'older deployed engines remain compatible with the roll-independent fallback');
-  assert.equal(initial.id, 'auction:4:8:player-id');
+  assert.equal(initial.id, auctionWorkflowKey(legacyReveal.auction));
 });
 
 test('auction dismissal survives refresh, stays match scoped, and retains a bounded workflow window', () => {
@@ -823,6 +823,42 @@ test('auction dismissal survives refresh, stays match scoped, and retains a boun
   assert.equal(createWorkflowDismissalTracker(storage, 'room-b', 2).has('auction:third'), false,
     'dismissal state never crosses into another match');
   assert.match(boardClientSource, /createWorkflowDismissalTracker\(workflowStorage, `royal-auction-dismissed:\$\{roomId\}`/);
+});
+
+test('auction result is shown once across refresh, and its timer cannot hide a newer live bidding modal', () => {
+  const dismissals = createWorkflowDismissalTracker(null, 'room');
+  const scheduled = [];
+  let shown = 0;
+  let hidden = 0;
+  const options = {
+    dismissals, show: () => { shown++; }, hide: () => { hidden++; },
+    schedule: fn => { scheduled.push(fn); return scheduled.length; },
+    cancelSchedule: () => {}
+  };
+  const a = { stage: 'REVEAL', workflowId: 'auction:a' };
+  const b = { stage: 'REVEAL', workflowId: 'auction:b' };
+  const controller = createAuctionRevealController(options);
+  controller.update(a);
+  controller.update(a);
+  assert.equal(shown, 1);
+  assert.equal(dismissals.has('auction:a'), true);
+  controller.update({ stage: 'BIDDING', workflowId: 'auction:b' });
+  scheduled[0](); // even a racing cancellation must be harmless
+  assert.equal(hidden, 0);
+  controller.update(b);
+  assert.equal(shown, 2);
+  scheduled[1]();
+  assert.equal(hidden, 1);
+  const refreshed = createAuctionRevealController(options);
+  refreshed.update(b);
+  assert.equal(shown, 2);
+  refreshed.dispose();
+});
+
+test('consecutive authoritative AI auction results with different workflow IDs both appear in broadcast', () => {
+  const base = { revision: 1, phase: 'POST_ROLL', round: 1, players: [], ownership: {}, ledger: [], rollAuditLog: [], auction: { stage: 'REVEAL', workflowId: 'auction:a', spaceId: 1 } };
+  const next = { ...base, revision: 2, auction: { ...base.auction, workflowId: 'auction:b', spaceId: 3 } };
+  assert.ok(collectPresentationEvents(base, next).some(event => event.type === 'auction-result' && event.id === 'auction:b'));
 });
 
 test('match refresh recovery keeps the authenticated seat, heartbeats membership, and bounds reconnect retries', () => {

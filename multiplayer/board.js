@@ -17,7 +17,7 @@ import {
   mapPlayerView,
   powerCardPermission
 } from './board-state.mjs';
-import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, withTimeout } from './presentation-events.mjs';
+import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, createAuctionRevealController, withTimeout } from './presentation-events.mjs';
 import { createManualDialogueReceiver } from './manual-dialogue.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
@@ -102,7 +102,11 @@ if (roomId) {
   let hasConnectedRealtime = false;
   let stickyError = '';
   let currentView;
-  let shownAuctionKey = '';
+  const auctionReveal = createAuctionRevealController({
+    dismissals: auctionDismissals,
+    show: () => window.royalShowAuctionResults(),
+    hide: () => document.getElementById('auctionModal')?.classList.add('hidden')
+  });
   const historyButtons = [];
   function syncHistoryButtons(snapshot) {
     const state = historyControlState(snapshot);
@@ -184,6 +188,7 @@ if (roomId) {
     statusNoticeTimer = setTimeout(() => {
       panel.hidden = true;
       panel.textContent = '';
+      stickyError = '';
       statusNoticeTimer = null;
     }, 8000);
   };
@@ -562,20 +567,7 @@ if (roomId) {
     window.royalStartMultiplayerBoard(mapped);
     window.royalPlayMultiplayerPresentation?.(presentationEvents);
 
-    if (mapped.auction?.stage === 'REVEAL') {
-      const revealKey = mapped.auction.workflowId ||
-        `auction:${mapped.round}:${mapped.auction.spaceId}:${mapped.auction.initiatorId}`;
-      if (revealKey !== shownAuctionKey && !auctionDismissals.has(revealKey)) {
-        shownAuctionKey = revealKey;
-        window.royalShowAuctionResults();
-        setTimeout(() => {
-          if (shownAuctionKey === revealKey) {
-            document.getElementById('auctionModal')?.classList.add('hidden');
-            auctionDismissals.dismiss(revealKey);
-          }
-        }, 4200);
-      }
-    }
+    auctionReveal.update(mapped.auction);
 
     if (transition) {
       rollingStartedAt = 0;
@@ -633,7 +625,8 @@ if (roomId) {
     recoveryAttempts += 1;
     recoveryTimer = setTimeout(() => {
       recoveryTimer = null;
-      void recover().then(() => { recoveryAttempts = 0; }).catch(scheduleRecoveryFallback);
+      if (!unsubscribe) void initializeMatch();
+      else void recover().then(() => { recoveryAttempts = 0; }).catch(scheduleRecoveryFallback);
     }, delay);
   }
 
@@ -781,11 +774,16 @@ if (roomId) {
       }, 20000);
     } catch (error) {
       setStatus(`Could not restore multiplayer match: ${error.message}`, true);
+      scheduleRecoveryFallback();
     }
   };
   if (document.readyState === 'complete') void initializeMatch();
   else window.addEventListener('load', initializeMatch, { once: true });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) location.reload(); // The restored document's subscriptions were disposed on pagehide.
+  });
   window.addEventListener('pagehide', () => {
+    auctionReveal.dispose();
     clearInterval(heartbeatTimer);
     clearTimeout(recoveryTimer);
     confirmedRollPresenter.cancel();
