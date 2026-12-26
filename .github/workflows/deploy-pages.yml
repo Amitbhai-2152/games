@@ -52,6 +52,8 @@ jobs:
         run: node tests/manual-dialogue.test.mjs
       - name: Prepare the approved release site
         run: node scripts/prepare-release-site.mjs --require-ending-video
+      - name: Verify rendered mobile layout in Chrome
+        run: node scripts/check-mobile-layout.mjs
       - name: Verify ending video and audio compatibility
         shell: bash
         run: |

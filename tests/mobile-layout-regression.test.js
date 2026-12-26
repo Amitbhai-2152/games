@@ -225,7 +225,7 @@ test('compact-mode code selects phone sizes and short touch landscape while pres
 test('mobile context and status follow authoritative player/phase, avoid redundant writes, preserve debt access', () => {
     const statusStart = html.indexOf('function updateRoyalMobileStatus(state)');
     const actionStart = html.indexOf('function syncMobileContextActions(state)');
-    const nodes = Object.fromEntries(['mobileOwnName','mobileRoundStatus','mobileCurrentTurn','mobileOwnCash','mobileContextActions','mobileActionDock'].map(id => [id,{textContent:'',dataset:{},hidden:false}]));
+    const nodes = Object.fromEntries(['mobileOwnName','mobileRoundStatus','mobileCurrentTurn','mobileOwnCash','mobileContextActions','mobileActionDock','mobileDecisionLabel'].map(id => [id,{textContent:'',dataset:{},hidden:false}]));
     let writes = 0;
     Object.defineProperty(nodes.mobileContextActions, 'innerHTML', {set(value) { writes++; this.markup = value; }});
     let compact = true;
@@ -233,7 +233,7 @@ test('mobile context and status follow authoritative player/phase, avoid redunda
         document: { getElementById: id => nodes[id], body: {classList:{toggle(){}}} },
         isRoyalCompactMultiplayer: () => compact,
         syncRoyalMobileDimensions() {}, formatRupee: amount => `₹${amount}`,
-        BOARD_SPACES: [{id:0},{id:1}],
+        BOARD_SPACES: [{id:0,name:'START'},{id:1,name:'मुंबई'}],
         getPropertyActionButtonsHTML: space => `property-${space.id}`
     };
     vm.createContext(sandbox);
@@ -248,12 +248,15 @@ test('mobile context and status follow authoritative player/phase, avoid redunda
     sandbox.syncMobileContextActions(state);
     assert.equal(writes,1,'unchanged decision controls are not rebuilt');
     assert.equal(nodes.mobileContextActions.markup,'property-1');
+    assert.equal(nodes.mobileDecisionLabel.textContent,'मुंबई');
+    assert.equal(nodes.mobileDecisionLabel.hidden,false);
     assert.equal(nodes.mobileActionDock.hidden,false);
     state.currentPlayerIndex = 1;
     sandbox.updateRoyalMobileStatus(state);
     sandbox.syncMobileContextActions(state);
     assert.equal(nodes.mobileOwnName.textContent,'Amit');
     assert.equal(nodes.mobileCurrentTurn.textContent,'Friend की बारी');
+    assert.equal(nodes.mobileDecisionLabel.hidden,true);
     assert.equal(nodes.mobileActionDock.hidden,true);
     state.phase = 'DEBT_SETTLEMENT';
     state.pendingDebt = {playerId:0};
@@ -292,5 +295,54 @@ test('compact board inspection opens deeds on one tap while desktop retains doub
     assert.deepEqual(selected,[7,7,7]);
 });
 
+test('compact refinement separates drawer content, wraps status and event fields, and retains scrollable board zoom', () => {
+    for (const name of ['players', 'properties', 'gadgets', 'broadcast', 'more']) {
+        assert.match(html, new RegExp('data-royal-drawer="' + name + '"'));
+        assert.match(css, new RegExp('data-mobile-view="' + name + '"'));
+    }
+    assert.match(css, /#royalMobileStatus > span\s*\{[^}]*white-space: normal; overflow-wrap: anywhere/);
+    assert.match(css, /#worldEventDesc\s*\{[^}]*white-space: normal/);
+    assert.match(css, /royal-board-zoomed #centerBoardSection \.board-perspective-stage\s*\{[^}]*overflow: auto/);
+    assert.match(css, /#mobileDecisionLabel\[hidden\] \{ display: none/);
+    assert.match(css, /#mobileActionDock\s*\{[^}]*max-height: min\(36dvh, 250px\); overflow-y: auto/);
+    assert.match(html, /id="royalBoardZoom"[^>]*aria-pressed="false"/);
+    assert.match(html, /data-dialogue-grid/);
+});
+
+test('board zoom toggles only compact presentation and restores the normal board without touching game state', () => {
+    const start = html.indexOf('function royalToggleBoardZoom(');
+    const end = html.indexOf('let mobileActionOrigin',start);
+    let compact = true, zoomed = false, resets = 0;
+    const button = { attributes: {}, textContent: '', setAttribute(k,v){this.attributes[k]=v;} };
+    const sandbox = {
+        isRoyalCompactMultiplayer: () => compact,
+        document: {
+            getElementById: () => button,
+            querySelector: () => ({scrollTo(){resets++;}}),
+            body: {classList: {contains(){return zoomed;}, toggle(k,v){zoomed=v;}}}
+        }
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(html.slice(start,end),sandbox);
+    sandbox.royalToggleBoardZoom();
+    assert.equal(zoomed,true);
+    assert.equal(button.attributes['aria-pressed'],'true');
+    sandbox.royalToggleBoardZoom();
+    assert.equal(zoomed,false);
+    assert.equal(resets,1);
+    compact=false;
+    sandbox.royalToggleBoardZoom(true);
+    assert.equal(zoomed,false);
+    assert.equal(button.attributes['aria-pressed'],'false');
+});
+test('lobby mobile layout keeps long invitations and all eight AI seat controls within the room card', () => {
+    const lobby = fs.readFileSync(path.join(__dirname,'..','multiplayer','index.html'),'utf8');
+    assert.match(lobby, /@media \(max-width: 600px\)/);
+    assert.match(lobby, /#aiSeatChecks \{ grid-template-columns: repeat\(2,minmax\(0,1fr\)\) !important/);
+    assert.match(lobby, /#aiSeatChecks label \{ min-height: 44px/);
+    assert.match(lobby, /#inviteCode, #identityWarning, #myRole \{ overflow-wrap: anywhere/);
+    assert.match(lobby, /id="saveConfig"/);
+    assert.match(lobby, /id="join"/);
+});
 console.log('RESULT ' + passed + ' mobile layout regression tests passed');
-if (passed !== 21) process.exitCode = 1;
+if (passed !== 24) process.exitCode = 1;
