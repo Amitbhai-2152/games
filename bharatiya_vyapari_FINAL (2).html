@@ -4876,6 +4876,11 @@
             body.royal-multiplayer-active .physical-board-wrapper { max-width: 580px; }
             body.royal-multiplayer-active #mobileQuickNav { min-height: 48px; }
         }
+        /* Lower-cost decorative effects on memory-constrained multiplayer phones. */
+        body.royal-mobile-lite .world-event-banner,
+        body.royal-mobile-lite .power-card-item::before { animation: none !important; }
+        body.royal-mobile-lite #auctionModal { backdrop-filter: none; -webkit-backdrop-filter: none; }
+        body.royal-mobile-lite .power-card-item { box-shadow: none; }
         @media (prefers-reduced-motion: reduce) {
             body.royal-multiplayer-active #mobileActionDock *,
             body.royal-multiplayer-active #mobileQuickNav *,
@@ -8867,13 +8872,14 @@
             setTimeout(() => pill.remove(), 2900);
 
             // चारों ओर 3D इमोजी पार्टिकल विस्फोट
-            for (let i = 0; i < 12; i++) {
+            const particleCount = document.body.classList.contains('royal-mobile-lite') ? 3 : 12;
+            for (let i = 0; i < particleCount; i++) {
                 const p = document.createElement('div');
                 p.className = 'emoji-burst-item';
                 p.textContent = taunt.particles[i % taunt.particles.length];
                 p.style.left = `${45 + (Math.random() * 14 - 7)}%`;
                 p.style.bottom = '24%';
-                const angle = (Math.PI * 2 * i) / 12 + (Math.random() * 0.35);
+                const angle = (Math.PI * 2 * i) / particleCount + (Math.random() * 0.35);
                 const dist = 90 + Math.random() * 140;
                 p.style.setProperty('--tx', `${Math.cos(angle) * dist}px`);
                 p.style.setProperty('--ty', `${Math.sin(angle) * dist - 70}px`);
@@ -12591,8 +12597,19 @@
             triggerTauntReaction(dialogueId, senderName, 'remote');
             return true;
         };
+        window.royalInvalidateMultiplayerRender = function () {
+            multiplayerRenderKeys.clear();
+        };
+        window.royalCancelMultiplayerMovement = function () {
+            multiplayerMovementCleanup?.();
+        };
         window.royalStartMultiplayerBoard = function (state) {
             document.body.classList.add('royal-multiplayer-active');
+            const mobile = window.matchMedia?.('(max-width: 1023px) and (pointer: coarse)')?.matches;
+            const constrained = (navigator.deviceMemory > 0 && navigator.deviceMemory <= 4) ||
+                (navigator.hardwareConcurrency > 0 && navigator.hardwareConcurrency <= 4) ||
+                (mobile && !navigator.deviceMemory);
+            document.body.classList.toggle('royal-mobile-lite', Boolean(mobile && constrained));
             syncMobileMultiplayerShell();
             if (multiplayerMovementCleanup) multiplayerMovementCleanup();
             const matchChanged = window.__royalBroadcastHistory?.setMatch(window.__royalAuthoritativeRoomId) === true;
@@ -12650,7 +12667,7 @@
             } : null;
             gameState.multiplayerUserIndex = state.currentUserIndex;
             gameState.rngMode = 'Server-authoritative secure RNG';
-            gameState.activeTimers = [];
+            if (!Array.isArray(gameState.activeTimers)) gameState.activeTimers = [];
             gameState.actionLog = [];
             gameState.finalShowdownAnnounced = state.players.filter(player => !player.bankrupt).length === 2;
             gameState.lastEventRoundTriggered = state.round;
@@ -12812,7 +12829,9 @@
             }
             return true;
         };
+        let multiplayerLandingCleanup = null;
         window.royalCancelMultiplayerRoll = function () {
+            multiplayerLandingCleanup?.();
             document.getElementById('die1')?.classList.remove('die-rolling', 'die-multiplayer-landing');
             document.getElementById('die2')?.classList.remove('die-rolling', 'die-multiplayer-landing');
         };
@@ -12839,6 +12858,7 @@
                 const complete = () => {
                     if (completed) return;
                     completed = true;
+                    if (multiplayerLandingCleanup === complete) multiplayerLandingCleanup = null;
                     clearTimeout(timer);
                     for (const die of diceElements) {
                         die.removeEventListener('animationend', onAnimationEnd);
@@ -12846,6 +12866,7 @@
                     }
                     resolve(true);
                 };
+                multiplayerLandingCleanup = complete;
                 const onAnimationEnd = event => {
                     if (!pending.delete(event.currentTarget)) return;
                     if (!pending.size) complete();

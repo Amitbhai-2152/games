@@ -1,5 +1,6 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 import { isFreshManualDialogueEvent } from './manual-dialogue.mjs';
+import { withTimeout } from './presentation-events.mjs';
 const client = createClient('https://rbpplsyftqzojpvloezz.supabase.co','sb_publishable__Jbh2PPbxQCh5756gJsmRg_gXtUlbmM',{
  auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}
 });
@@ -37,7 +38,7 @@ function captchaToken(){
 }
 async function authenticate(allowAnonymous=true){
  if(!authPending) authPending=(async()=>{
- const {data,error}=await client.auth.getSession(); if(error) throw error;
+ const {data,error}=await withTimeout(client.auth.getSession(),8000,'Local session read timed out'); if(error) throw error;
  if(data.session) return data.session.user;
  if(!allowAnonymous) throw new Error('This match belongs to another authenticated session. Restore that browser session to reconnect.');
  const token=await captchaToken();
@@ -99,10 +100,8 @@ export async function readAuctionClock(roomId){
 }
 
 export async function readPlayerView(roomId){
- await authenticate(false);
- const {data:session,error:sessionError}=await client.auth.getSession();
- if(sessionError)throw sessionError;
- const userId=session.session?.user?.id;
+ const user=await authenticate(false);
+ const userId=user?.id;
  if(!userId)throw new Error('Authentication required');
  const {data,error}=await client.from('royal_player_views').select('revision,view_state')
   .eq('room_id',roomId).eq('user_id',userId).single();
@@ -176,10 +175,8 @@ export function subscribeToRoom(roomId,onChange){
 }
 
 export async function subscribeToPlayerView(roomId,onChange,onStatus=()=>{},onDialogue=()=>{}){
- await authenticate(false);
- const {data,error}=await client.auth.getSession();
- if(error)throw error;
- const userId=data.session?.user?.id;
+ const user=await authenticate(false);
+ const userId=user?.id;
  if(!userId)throw new Error('Authentication required');
  let dialogueReady=false;
  let dialogueSubscribedAt=0;

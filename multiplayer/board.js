@@ -93,6 +93,14 @@ if (roomId) {
   });
   let userId;
   let busy = false;
+  let recoveryRequired = true;
+  let minimumConfirmedRevision = -1;
+  let renderIncomplete = false;
+  let disposed = false;
+  let initializationPromise;
+  let subscriptionGeneration = 0;
+  let heartbeatPending = false;
+  let realtimeHealthy = false;
   let visualBusy = false;
   let visualActivity = '';
   let rollingStartedAt = 0;
@@ -139,7 +147,6 @@ if (roomId) {
   }, 500);
   let recoveryPromise;
   let recoveryAttempts = 0;
-  let hasConnectedRealtime = false;
   let stickyError = '';
   let currentView;
   const auctionReveal = createAuctionRevealController({
@@ -208,10 +215,36 @@ if (roomId) {
     pointerEvents: 'none'
   });
   document.body.append(panel);
+  const reconnectButton = document.createElement('button');
+  reconnectButton.id = 'royalReconnectMatch';
+  reconnectButton.type = 'button';
+  reconnectButton.textContent = 'रीकनेक्ट करें';
+  reconnectButton.hidden = true;
+  Object.assign(reconnectButton.style, {
+    position: 'fixed', zIndex: '10001', top: 'max(12px, env(safe-area-inset-top))',
+    left: 'max(12px, env(safe-area-inset-left))', minHeight: '44px',
+    padding: '8px 14px', borderRadius: '10px', background: '#143c4a',
+    border: '1px solid #67e8f9', color: '#fff', font: 'bold 13px system-ui'
+  });
+  document.body.append(reconnectButton);
+  function requireRecovery() {
+    recoveryRequired = true;
+    reconnectButton.hidden = false;
+    if (currentView) {
+      try { updateControls(currentView); } catch (error) { console.warn('Could not refresh disabled controls', error); }
+    }
+  }
+  function confirmedRecovery() {
+    if (renderIncomplete || revision < minimumConfirmedRevision) return false;
+    recoveryRequired = false;
+    reconnectButton.hidden = realtimeHealthy;
+    return true;
+  }
   let statusNoticeTimer = null;
 
   const setStatus = (message, error = false, clearError = false) => {
     if (clearError) {
+      panel.style.pointerEvents = 'none';
       stickyError = '';
       clearTimeout(statusNoticeTimer);
       statusNoticeTimer = null;
@@ -262,7 +295,7 @@ if (roomId) {
   // not a permanent property-specific restriction from a previous render.
   function lockButton(button, enabled, message = '') {
     if (!button.hasAttribute('data-royal-rule-disabled')) {
-      button.dataset.royalRuleDisabled = String(!serverManagedButtonIds.has(button.id) && button.disabled);
+      button.dataset.royalRuleDisabled = String(!serverManagedButtonIds.has(button.id) && !/^activatePowerCard\s*\(/.test(button.getAttribute('onclick') || '') && button.disabled);
     }
     if (!button.hasAttribute('data-royal-original-title')) {
       button.dataset.royalOriginalTitle = button.getAttribute('title') || '';
@@ -288,10 +321,10 @@ if (roomId) {
   };
 
   window.royalMultiplayerPowerCardPermission = (cardIndex, cardType) =>
-    powerCardPermission(cardIndex, cardType, currentView, userId, busy);
+    powerCardPermission(cardIndex, cardType, currentView, userId, false);
 
   function actionAllowed(actionType, payload = {}, pending = busy) {
-    if (!canSubmitBoardAction(actionType, currentView, userId, pending)) return false;
+    if (disposed || recoveryRequired || renderIncomplete || !canSubmitBoardAction(actionType, currentView, userId, pending)) return false;
     const player = ownPlayer();
     if (!player) return false;
 
@@ -394,23 +427,24 @@ if (roomId) {
 
     busy = true;
     const expectedRevision = revision;
-    if (actionType === 'ROLL_DICE') {
-      // A new legal roll must not inherit a preceding presentation.
-      cancelCosmeticRoll();
-      rollingStartedAt = Date.now();
-      visualActivity = 'rolling';
-      confirmedRollPresenter.begin();
-    }
-    updateControls(currentView);
-    renderStatus();
     try {
+      if (actionType === 'ROLL_DICE') {
+        // A new legal roll must not inherit a preceding presentation.
+        cancelCosmeticRoll();
+        rollingStartedAt = Date.now();
+        visualActivity = 'rolling';
+        confirmedRollPresenter.begin();
+      }
+      updateControls(currentView);
+      renderStatus();
       const liveAction = ['AUCTION_BID', 'AUCTION_WITHDRAW', 'AUCTION_CLOSE'].includes(actionType);
       if (liveAction) {
         for (let attempt = 0; attempt < 3; attempt++) {
           const attemptedRevision = revision;
           try {
-            await withTimeout(submitMatchAction(roomId, { actionId: crypto.randomUUID(),
+            const result = await withTimeout(submitMatchAction(roomId, { actionId: crypto.randomUUID(),
               expectedRevision: attemptedRevision, actionType, payload }), 10000, 'Auction request timed out');
+            if (Number.isSafeInteger(result?.revision)) minimumConfirmedRevision = Math.max(minimumConfirmedRevision, result.revision);
             break;
           } catch (error) {
             await recover();
@@ -427,12 +461,18 @@ if (roomId) {
         }
       } else {
         const request = submitMatchAction(roomId, { actionId: crypto.randomUUID(), expectedRevision, actionType, payload });
-        if (actionType === 'ROLL_DICE') await withTimeout(request, 12000, 'Dice request timed out');
-        else await request;
+        const result = actionType === 'ROLL_DICE'
+          ? await withTimeout(request, 12000, 'Dice request timed out')
+          : await withTimeout(request, 12000, 'Match action timed out');
+        if (Number.isSafeInteger(result?.revision)) minimumConfirmedRevision = Math.max(minimumConfirmedRevision, result.revision);
       }
-      if (revision <= expectedRevision) await recover(true);
+      if (revision <= expectedRevision || revision < minimumConfirmedRevision || renderIncomplete) {
+        requireRecovery();
+        await recover(true);
+      }
       else renderStatus(true);
     } catch (error) {
+      requireRecovery();
       setStatus(`Action was not confirmed: ${error.message}. Match state is being recovered.`, true);
       if (actionType === 'ROLL_DICE' && revision <= expectedRevision) {
         confirmedRollPresenter.stopPending();
@@ -446,7 +486,9 @@ if (roomId) {
       }
     } finally {
       busy = false;
-      if (currentView) updateControls(currentView);
+      if (!disposed && currentView) {
+        try { updateControls(currentView); } catch (error) { requireRecovery(); scheduleRecoveryFallback(); }
+      }
       renderStatus();
     }
   }
@@ -531,7 +573,7 @@ if (roomId) {
     const buttons = new Set();
     const add = button => {
       const name = handlerName(button);
-      if (Object.hasOwn(HANDLER_ACTIONS, name) || isGameplayHandler(name) ||
+      if (Object.prototype.hasOwnProperty.call(HANDLER_ACTIONS, name) || isGameplayHandler(name) ||
           name === 'openTradeModal' || name === 'openDebtModal') buttons.add(button);
     };
     for (const record of records) {
@@ -631,7 +673,11 @@ if (roomId) {
       visualBusy = true;
       visualActivity = 'moving';
       renderStatus();
-      await window.royalAnimateMultiplayerMovement(plan.playerIndex, plan.from, plan.steps);
+      try {
+        await withTimeout(window.royalAnimateMultiplayerMovement(plan.playerIndex, plan.from, plan.steps), 4500, 'Movement presentation timed out');
+      } finally {
+        if (generation === visualGeneration) window.royalCancelMultiplayerMovement?.();
+      }
     }
     if (generation !== visualGeneration) return;
     visualBusy = false;
@@ -641,7 +687,7 @@ if (roomId) {
   }
 
   function requestAiAdvance(view) {
-    if (aiController) void aiController.update(view);
+    if (aiController && !disposed && !recoveryRequired && !renderIncomplete) void aiController.update(view);
   }
 
   function cancelCosmeticRoll() {
@@ -657,26 +703,40 @@ if (roomId) {
   }
 
   function applyView(row, clearError = false) {
+    if (disposed) return;
     if (clearError) stickyError = '';
-    if (!row || !Number.isSafeInteger(row.revision) || row.revision <= revision) {
+    if (!row || !Number.isSafeInteger(row.revision)) throw new Error('Invalid player view');
+    if (row.revision < revision || (renderIncomplete && row.revision < currentView?.revision)) return;
+    if (row.revision === revision && !renderIncomplete) {
+      if (currentView) updateControls(currentView);
       if (clearError && currentView) renderStatus(true);
       return;
     }
     const mapped = mapPlayerView(row.view_state, userId);
     if (mapped.revision !== row.revision) throw new Error('Player view revision mismatch');
-    const previous = currentView;
+    const previous = renderIncomplete ? null : currentView;
     const transition = confirmedRollTransition(previous, mapped);
     const isConsecutiveView = previous && mapped.revision === previous.revision + 1;
     const presentationEvents = (isConsecutiveView
       ? collectPresentationEvents(previous, mapped)
-      : collectPresentationSnapshot(mapped)).filter(acceptPresentationEvent);
-    revision = row.revision;
+      : collectPresentationSnapshot(mapped));
     currentView = mapped;
+    try {
+      window.royalStartMultiplayerBoard(mapped);
+      auctionReveal.update(mapped.auction);
+      updateControls(mapped);
+    } catch (error) {
+      renderIncomplete = true;
+      window.royalInvalidateMultiplayerRender?.();
+      requireRecovery();
+      throw error;
+    }
+    revision = row.revision;
+    renderIncomplete = false;
+    confirmedRecovery();
     historyController.observeRevision(mapped.revision);
-    window.royalStartMultiplayerBoard(mapped);
-    window.royalPlayMultiplayerPresentation?.(presentationEvents);
-
-    auctionReveal.update(mapped.auction);
+    try { window.royalPlayMultiplayerPresentation?.(presentationEvents.filter(acceptPresentationEvent)); }
+    catch (error) { console.warn('Optional presentation failed', error); }
 
     if (transition) {
       // Preserve the local tumble awaiting its first confirmation, but cancel
@@ -692,6 +752,8 @@ if (roomId) {
         if (runGeneration === visualGeneration) {
           visualBusy = false;
           visualActivity = '';
+          window.royalCancelMultiplayerMovement?.();
+          confirmedRollPresenter.settle(currentView.lastDice, currentView.revision);
           updateControls(currentView);
           renderStatus();
         }
@@ -713,15 +775,23 @@ if (roomId) {
   }
 
   function recover(clearError = false) {
+    if (disposed) return Promise.resolve();
     if (recoveryPromise) return recoveryPromise;
     recoveryPromise = (async () => {
       try {
-        const row = await readPlayerView(roomId);
+        const row = await withTimeout(readPlayerView(roomId), 9000, 'Match state request timed out');
+        if (disposed) return;
+        if (row?.revision < revision) throw new Error('Match state read is behind');
         applyView(row, clearError);
+        if (!confirmedRecovery()) throw new Error('Waiting for confirmed match revision');
+        updateControls(currentView);
+        requestAiAdvance(currentView);
         recoveryAttempts = 0;
         stickyError = '';
         setConnectionStatus('');
       } catch (error) {
+        if (disposed) return;
+        requireRecovery();
         setStatus(`Match recovery failed: ${error.message}. Retry when connected.`, true);
         throw error;
       } finally {
@@ -732,19 +802,23 @@ if (roomId) {
   }
 
   function scheduleRecoveryFallback() {
-    if (recoveryTimer) clearTimeout(recoveryTimer);
+    if (disposed) return;
+    if (recoveryTimer) return;
     if (recoveryAttempts >= 5) return;
     const delay = Math.min(30000, 1500 * (2 ** recoveryAttempts));
     recoveryAttempts += 1;
     recoveryTimer = setTimeout(() => {
       recoveryTimer = null;
-      if (!unsubscribe) void initializeMatch();
-      else void recover().then(() => { recoveryAttempts = 0; }).catch(scheduleRecoveryFallback);
+      if (!realtimeHealthy && !initializationPromise) {
+        subscriptionGeneration += 1;
+        if (unsubscribe) { void unsubscribe(); unsubscribe = null; }
+        void initializeMatch();
+      } else void recover().then(() => { recoveryAttempts = 0; }).catch(scheduleRecoveryFallback);
     }, delay);
   }
 
   aiController = createAiAdvanceController({
-    advance: expectedRevision => advanceAiTurn(roomId, expectedRevision),
+    advance: expectedRevision => withTimeout(advanceAiTurn(roomId, expectedRevision), 12000, 'AI action timed out'),
     recover,
     getView: () => currentView,
     onSuccess: () => { stickyError = ''; },
@@ -764,7 +838,9 @@ if (roomId) {
           setStatus('Retrying AI turn…', false, true);
           void aiController.retry();
         }, { once: true });
+        panel.style.pointerEvents = 'auto';
         panel.append(' ', button);
+        reconnectButton.hidden = false;
       }
     }
   });
@@ -839,71 +915,116 @@ if (roomId) {
       return false;
     }
   };
-  window.addEventListener('online', () => {
+  function reconnect() {
+    if (disposed) return;
     clearTimeout(recoveryTimer);
     recoveryTimer = null;
     recoveryAttempts = 0;
+    requireRecovery();
+    cancelCosmeticRoll();
+    window.royalCancelMultiplayerMovement?.();
     setConnectionStatus('Reconnecting to match…');
-    void recover().catch(scheduleRecoveryFallback);
-    void aiController.reconnect();
-  });
+    if (!initializationPromise) {
+      subscriptionGeneration += 1;
+      if (unsubscribe) { void unsubscribe(); unsubscribe = null; }
+      realtimeHealthy = false;
+    }
+    void initializeMatch().then(() => { if (!recoveryRequired && !disposed) return aiController.reconnect(); }).catch(scheduleRecoveryFallback);
+  }
+  reconnectButton.addEventListener('click', reconnect);
+  window.addEventListener('online', reconnect);
   window.addEventListener('offline', () => {
+    realtimeHealthy = false;
+    requireRecovery();
     cancelCosmeticRoll();
     setConnectionStatus('Connection lost. Reconnecting…');
     scheduleRecoveryFallback();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) cancelCosmeticRoll();
-    else { setConnectionStatus('Reconnecting to match…'); void recover().catch(scheduleRecoveryFallback); }
+    if (document.hidden) {
+      cancelCosmeticRoll();
+      window.royalCancelMultiplayerMovement?.();
+    } else {
+      if (!realtimeHealthy) reconnect();
+      else { requireRecovery(); void recover().catch(scheduleRecoveryFallback); }
+    }
   });
 
-  const initializeMatch = async () => {
-    try {
-      userId = await getCurrentUserId({ allowAnonymous: false });
-      await heartbeat(roomId).catch(() => {
-        setConnectionStatus('Reconnecting to match…');
-        scheduleRecoveryFallback();
-      });
-      unsubscribe = await subscribeToPlayerView(roomId, row => {
-        try {
-          applyView(row);
-        } catch (error) {
-          setStatus(`Invalid match update: ${error.message}`, true);
+  // Poll the same private player view periodically: Realtime can remain nominally
+  // connected while messages are silently missed on a suspended mobile WebView.
+  function heartbeatAndRecover() {
+    if (disposed || document.hidden || heartbeatPending || currentView?.phase === 'GAME_OVER') return;
+    heartbeatPending = true;
+    void withTimeout(heartbeat(roomId), 9000, 'Heartbeat timed out')
+      .catch(() => { requireRecovery(); scheduleRecoveryFallback(); })
+      .finally(() => { heartbeatPending = false; });
+    if (!unsubscribe && !initializationPromise) void initializeMatch().catch(scheduleRecoveryFallback);
+    else void recover().catch(scheduleRecoveryFallback);
+  }
+
+  const initializeMatch = () => {
+    if (disposed) return Promise.resolve();
+    if (initializationPromise) return initializationPromise;
+    initializationPromise = (async () => {
+      try {
+        userId = await withTimeout(getCurrentUserId({ allowAnonymous: false }), 9000, 'Session recovery timed out');
+        if (disposed) return;
+        // Render without waiting for a heartbeat or Realtime handshake.
+        await recover(true);
+        if (disposed) return;
+        if (heartbeatTimer == null) heartbeatTimer = setInterval(heartbeatAndRecover, 20000);
+        if (!unsubscribe) {
+          const generation = ++subscriptionGeneration;
+          let expired = false;
+          const subscription = subscribeToPlayerView(roomId, row => {
+            if (disposed || expired || generation !== subscriptionGeneration) return;
+            try { applyView(row); }
+            catch (error) { setStatus(`Invalid match update: ${error.message}`, true); scheduleRecoveryFallback(); }
+          }, status => {
+            if (disposed || expired || generation !== subscriptionGeneration) return;
+            if (status === 'SUBSCRIBED') {
+              realtimeHealthy = true;
+              if (!recoveryRequired) reconnectButton.hidden = true;
+              clearTimeout(recoveryTimer);
+              recoveryTimer = null;
+              recoveryAttempts = 0;
+              // Every handshake gets an authoritative read, including the first.
+              void recover().catch(scheduleRecoveryFallback);
+            } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
+              realtimeHealthy = false;
+              reconnectButton.hidden = false;
+              setConnectionStatus('Reconnecting to match…');
+              scheduleRecoveryFallback();
+            }
+          }, row => { if (!disposed && !expired && generation === subscriptionGeneration) receiveManualDialogue(row); });
+          subscription.then(stop => { if (expired || disposed || generation !== subscriptionGeneration) void stop(); }).catch(() => {});
+          try { unsubscribe = await withTimeout(subscription, 9000, 'Realtime setup timed out'); }
+          catch (error) { expired = true; throw error; }
         }
-      }, status => {
-        if (status === 'SUBSCRIBED') {
-          clearTimeout(recoveryTimer);
-          recoveryTimer = null;
-          recoveryAttempts = 0;
-          if (hasConnectedRealtime) { setConnectionStatus('Reconnecting to match…'); void recover().catch(scheduleRecoveryFallback); }
-          hasConnectedRealtime = true;
-        } else if (['CHANNEL_ERROR', 'TIMED_OUT', 'CLOSED'].includes(status)) {
-          setConnectionStatus('Reconnecting to match…');
+        void withTimeout(heartbeat(roomId), 9000, 'Heartbeat timed out').catch(scheduleRecoveryFallback);
+      } catch (error) {
+        if (!disposed) {
+          requireRecovery();
+          setStatus(`Could not restore multiplayer match: ${error.message}`, true);
           scheduleRecoveryFallback();
         }
-      }, row => receiveManualDialogue(row));
-      await recover().catch(() => scheduleRecoveryFallback());
-      heartbeatTimer = setInterval(() => {
-        void heartbeat(roomId).catch(() => {
-          setConnectionStatus('Reconnecting to match…');
-          scheduleRecoveryFallback();
-        });
-      }, 20000);
-    } catch (error) {
-      setStatus(`Could not restore multiplayer match: ${error.message}`, true);
-      scheduleRecoveryFallback();
-    }
+      }
+    })().finally(() => { initializationPromise = null; });
+    return initializationPromise;
   };
-  if (document.readyState === 'complete') void initializeMatch();
-  else window.addEventListener('load', initializeMatch, { once: true });
+  if (document.readyState !== 'loading') void initializeMatch();
+  else document.addEventListener('DOMContentLoaded', initializeMatch, { once: true });
   window.addEventListener('pageshow', event => {
     if (event.persisted) location.reload(); // The restored document's subscriptions were disposed on pagehide.
   });
   window.addEventListener('pagehide', () => {
+    disposed = true;
+    subscriptionGeneration += 1;
     auctionReveal.dispose();
     clearInterval(heartbeatTimer);
     clearTimeout(recoveryTimer);
     confirmedRollPresenter.cancel();
+    window.royalCancelMultiplayerMovement?.();
     clearInterval(liveAuctionTimer);
     delete window.royalLiveAuctionNow;
     aiController.dispose();
