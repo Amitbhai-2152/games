@@ -1,0 +1,129 @@
+// Local fixture-only Chromium geometry checks (no authentication or live API requests).
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve, extname, sep } from 'node:path';
+import { createMatch, buildPlayerView } from '../multiplayer/engine.mjs';
+import { mapPlayerView } from '../multiplayer/board-state.mjs';
+
+const executable = [process.env.CHROME_BIN, 'google-chrome', 'chromium', 'chromium-browser']
+  .filter(Boolean).find(name => spawnSync(name, ['--version'], {stdio:'ignore'}).status === 0);
+assert(executable, 'Chrome/Chromium required for rendered mobile checks (set CHROME_BIN)');
+const root = resolve('release-site');
+const profile = await mkdtemp(join(tmpdir(), 'royal-mobile-'));
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    const pathname = decodeURIComponent(url.pathname);
+    if (pathname === '/multiplayer/board.js') {
+      res.writeHead(200, {'Content-Type':'text/javascript'});
+      return res.end('window.__royalMultiplayerActive = true;');
+    }
+    const file = resolve(root, '.' + pathname);
+    if (!file.startsWith(root + sep)) { res.writeHead(403); return res.end(); }
+    // No media payload is necessary for geometry testing.
+    if (!['.html','.js','.mjs','.css'].includes(extname(file))) { res.writeHead(404); return res.end(); }
+    const content = await readFile(file);
+    res.writeHead(200, {'Content-Type': {'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.mjs':'text/javascript'}[extname(file)]});
+    res.end(content);
+  } catch { res.writeHead(404); res.end(); }
+});
+await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+const url = 'http://127.0.0.1:' + server.address().port;
+const chrome = spawn(executable, ['--headless=new','--no-sandbox','--disable-dev-shm-usage',
+  '--disable-background-networking','--no-first-run','--no-default-browser-check','--mute-audio',
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+  '--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+profile,'about:blank'],
+  {stdio:'ignore'});
+const delay = ms => new Promise(r=>setTimeout(r,ms));
+const sockets=[];
+async function eventually(fn, message, attempts=100) {
+  for (let i=0;i<attempts;i++) { try { const result=await fn(); if(result) return result; } catch {} await delay(100); }
+  throw new Error(message);
+}
+async function connect(wsUrl) {
+  const ws=new WebSocket(wsUrl); sockets.push(ws);
+  const pending=new Map(); let serial=0;
+  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
+  ws.addEventListener('message',e=>{
+    const result=JSON.parse(e.data);
+    const task=pending.get(result.id);if(!task)return;
+    pending.delete(result.id);clearTimeout(task.timer);
+    if(result.error) task.reject(new Error(JSON.stringify(result.error)));else task.resolve(result.result);
+  });
+  return (method,params={})=>new Promise((resolve,reject)=>{
+    const id=++serial; const timer=setTimeout(()=>{pending.delete(id);reject(new Error(method+' timed out'));},15000);
+    pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));
+  });
+}
+try {
+  const port = await eventually(async()=>Number((await readFile(join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0]),'Chrome did not start');
+  const ids=Array.from({length:8},(_,i)=>'fixture-'+i);
+  const state=createMatch({memberIds:ids,hostId:ids[0],names:['अमित राज बहुत लंबा नाम','दूसरा खिलाड़ी बहुत लंबा नाम',...ids.slice(2)],startingCash:40000,rng:()=>.5});
+  state.currentPlayerIndex=0;state.phase='ACTION_DECISION';state.players[0].position=1;
+  state.players[0].cash=123456789;
+  const fixture=mapPlayerView(buildPlayerView(state,ids[0]),ids[0]);
+  for (const [width,height,compact] of [[320,568,true],[360,640,true],[390,844,true],[412,915,true],[768,1024,false],[844,390,true],[1440,900,false]]) {
+    const target=await (await fetch('http://127.0.0.1:'+port+'/json/new?about:blank',{method:'PUT'})).json();
+    const call=await connect(target.webSocketDebuggerUrl);
+    await call('Network.enable');
+    await call('Network.setBlockedURLs',{urls:['https://*','http://fonts.googleapis.com/*','http://cdnjs.cloudflare.com/*']});
+    await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<1024});
+    await call('Emulation.setTouchEmulationEnabled',{enabled:width<1024,maxTouchPoints:5});
+    const evaluate=async expression=>{
+      const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+      if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);
+      return r.result.value;
+    };
+    await call('Page.navigate',{url:url+'/bharatiya_vyapari_FINAL%20(2).html?multiplayerRoom=fixture'});
+    await eventually(()=>evaluate("document.readyState === 'complete' && !!document.getElementById('tile_39') && typeof window.royalStartMultiplayerBoard === 'function'"),'Game did not render');
+    await evaluate(`window.__royalAuthoritativeRoomId='fixture';window.__royalMultiplayerActive=true;window.royalStartMultiplayerBoard(${JSON.stringify(fixture)});true`);
+    await delay(250);
+    const metrics=await evaluate(`(()=>{
+      const el=id=>document.getElementById(id);
+      const box=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height,bottom:r.bottom,right:r.right}};
+      return {width:innerWidth,scrollWidth:document.documentElement.scrollWidth,compact:isRoyalCompactMultiplayer(),
+        board:box(el('physicalBoardWrapper')), dock:box(el('mobileActionDock')), nav:box(el('mobileQuickNav')),
+        fields:['mobileOwnName','mobileOwnCash','mobileCurrentTurn','worldEventTitle','worldEventDesc'].map(id=>({id,w:el(id).clientWidth,sw:el(id).scrollWidth})),
+        actionParents:el('centerActionButtons').parentElement.id,decision:el('mobileDecisionLabel').textContent};
+    })()`);
+    const msg=width+'×'+height;
+    assert.equal(metrics.compact,compact,msg);
+    if (compact) {
+      assert(metrics.scrollWidth<=width+2,msg+' page overflow '+JSON.stringify(metrics));
+      assert(metrics.board.x>=-2 && metrics.board.right<=width+2,msg+' board outside viewport');
+      assert(metrics.dock.h>0 && metrics.nav.h>0 && metrics.dock.bottom<=metrics.nav.y+2,msg+' overlapping action dock/navigation');
+      assert.equal(metrics.actionParents,'mobileActionDock',msg);
+      assert(fixture.phase==='ACTION_DECISION' && metrics.decision.length>0,msg+' missing decision property');
+      for(const f of metrics.fields) assert(f.sw<=f.w+2,msg+' clipped '+JSON.stringify(f));
+      for(const view of ['players','properties','gadgets','broadcast','more']) {
+        const result=await evaluate(`(()=>{royalMobileNavigate(${JSON.stringify(view)});
+          return [...document.querySelectorAll('[data-royal-drawer]')].filter(e=>e.getBoundingClientRect().height>0).map(e=>e.dataset.royalDrawer)})()`);
+        assert(result.length>0 && result.every(name=>name===view),msg+' wrong drawer '+view+': '+result);
+      }
+      await evaluate("royalMobileNavigate('close');royalToggleBoardZoom();true");
+      const zoom=await evaluate(`(()=>{let s=document.querySelector('#centerBoardSection .board-perspective-stage');return [s.scrollWidth,s.clientWidth,document.documentElement.scrollWidth,document.getElementById('royalBoardZoom').getAttribute('aria-pressed')]})()`);
+      assert(zoom[0]>zoom[1] && zoom[2]<=width+2 && zoom[3]==='true',msg+' board zoom should scroll locally: '+zoom);
+      await evaluate("royalToggleBoardZoom(false);openDeedModal(1);true");
+      const deed=await evaluate(`(()=>{let e=document.querySelector('#deedModal > div');let r=e.getBoundingClientRect();return [r.left,r.right,r.top,r.bottom,innerHeight]})()`);
+      assert(deed[0]>=-1&&deed[1]<=width+1&&deed[2]>=-1&&deed[3]<=height+1,msg+' deed outside viewport: '+deed);
+      await evaluate("closeDeedModal();document.getElementById('memeAudioOpen').click();true");
+      const meme=await evaluate(`(()=>{let e=document.getElementById('memeAudioPanel'),r=e.getBoundingClientRect();return [e.open,r.left,r.right,r.top,r.bottom]})()`);
+      assert(meme[0]&&meme[1]>=-1&&meme[2]<=width+1&&meme[3]>=-1&&meme[4]<=height+1,msg+' meme outside viewport: '+meme);
+    } else {
+      assert.notEqual(metrics.actionParents,'mobileActionDock',msg+' desktop action relocation');
+      assert(metrics.board.w>0,msg+' board hidden');
+    }
+    console.log('PASS rendered '+msg+' compact='+compact);
+    await fetch('http://127.0.0.1:'+port+'/json/close/'+target.id).catch(()=>{});
+  }
+} finally {
+  for(const ws of sockets) ws.close();
+  chrome.kill('SIGTERM');
+  server.closeAllConnections();
+  await new Promise(resolve=>server.close(resolve));
+  await delay(250);
+  await rm(profile,{recursive:true,force:true,maxRetries:3});
+}

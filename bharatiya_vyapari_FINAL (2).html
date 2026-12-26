@@ -4665,6 +4665,175 @@
             body.royal-multiplayer-active #mobileQuickNav { min-height: calc(3rem + env(safe-area-inset-bottom)); }
 
         }
+        /* Phone layout refinement: readable text, bounded sheets and independent board zoom. */
+        #royalBoardZoom { display: none; }
+        #mobileDecisionLabel[hidden] { display: none; }
+        @media (max-width: 767px), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+            body.royal-multiplayer-active { min-width: 0; }
+            body.royal-multiplayer-active > header { backdrop-filter: none; }
+            body.royal-multiplayer-active > header > div { gap: .35rem; }
+            body.royal-multiplayer-active > header > div > div:last-child {
+                flex-wrap: wrap; justify-content: center; width: 100%; gap: .35rem;
+            }
+            body.royal-multiplayer-active > header button,
+            body.royal-multiplayer-active #toolbarMore summary {
+                font-size: .8rem; line-height: 1.3; white-space: normal; min-width: 0;
+            }
+            body.royal-multiplayer-active #fullscreenLabel,
+            body.royal-multiplayer-active #toggle3DLabel { display: inline !important; font-size: .75rem; }
+            body.royal-multiplayer-active #toolbarMore .toolbar-more-panel {
+                max-height: max(80px, calc(100dvh - var(--royal-header-height, 3.5rem) - var(--royal-nav-height, 3.7rem) - .75rem));
+            }
+            body.royal-multiplayer-active #royalMobileStatus {
+                grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .3rem .65rem;
+                font-size: .8rem; line-height: 1.4;
+            }
+            body.royal-multiplayer-active #royalMobileStatus > span {
+                overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere;
+            }
+            body.royal-multiplayer-active #worldEventBanner {
+                display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem;
+                padding: .5rem; width: 100%; min-width: 0;
+            }
+            body.royal-multiplayer-active #worldEventBanner > div { min-width: 0; }
+            body.royal-multiplayer-active #worldEventBanner > div:last-child {
+                display: flex; flex-wrap: wrap; width: 100%; gap: .35rem; margin: 0;
+            }
+            body.royal-multiplayer-active #worldEventTitle,
+            body.royal-multiplayer-active #worldEventDesc {
+                white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+                line-height: 1.4; font-size: .8rem;
+            }
+            body.royal-multiplayer-active #worldEventRoundsLeft {
+                flex: 1 1 100%; font-size: .75rem; white-space: normal;
+            }
+            body.royal-multiplayer-active #memeAudioOpen,
+            body.royal-multiplayer-active #royalBoardZoom {
+                display: inline-flex; flex: 1 1 0; min-height: 44px; min-width: 0;
+                align-items: center; justify-content: center; text-align: center;
+                white-space: normal; overflow-wrap: anywhere; font-size: .8rem;
+            }
+            body.royal-multiplayer-active .physical-board-wrapper { width: 100%; max-width: 680px; }
+            body.royal-multiplayer-active #centerBoardSection .board-perspective-stage { min-width: 0; }
+            body.royal-multiplayer-active.royal-board-zoomed #centerBoardSection .board-perspective-stage {
+                display: block; width: 100%; max-height: min(65dvh, 680px);
+                overflow: auto; overscroll-behavior: contain; touch-action: pan-x pan-y;
+                border: 1px solid #b98941; border-radius: .75rem;
+            }
+            body.royal-multiplayer-active.royal-board-zoomed .physical-board-wrapper {
+                width: max(700px, 130vw); max-width: none; margin: 0; transform: none;
+            }
+            body.royal-multiplayer-active.royal-board-zoomed .tile .truncate {
+                white-space: normal; overflow-wrap: anywhere; text-overflow: clip;
+                font-size: .69rem; line-height: 1.12;
+            }
+            body.royal-multiplayer-active #centerEventToast {
+                white-space: normal; overflow-wrap: anywhere; text-overflow: clip; font-size: .71rem;
+            }
+            body.royal-multiplayer-active #mobileActionDock {
+                max-height: min(36dvh, 250px); overflow-y: auto; overscroll-behavior: contain;
+            }
+            body.royal-multiplayer-active #mobileDecisionLabel {
+                margin: .15rem 0 .35rem; color: #fde68a; font-weight: 800;
+                text-align: center; font-size: .82rem; overflow-wrap: anywhere;
+            }
+            body.royal-multiplayer-active #mobileActionDock #centerActionButtons,
+            body.royal-multiplayer-active #mobileContextActions:not(:empty) {
+                display: flex; flex-wrap: wrap; gap: .4rem;
+            }
+            body.royal-multiplayer-active #mobileActionDock #centerActionButtons button,
+            body.royal-multiplayer-active #mobileContextActions button {
+                flex: 1 1 125px; min-width: 0; width: auto; min-height: 48px;
+                padding: .5rem; white-space: normal; overflow-wrap: anywhere;
+                text-align: center; font-size: .86rem; line-height: 1.3;
+            }
+            body.royal-multiplayer-active #mobileQuickNav button span {
+                font-size: .72rem; line-height: 1.25; overflow-wrap: anywhere;
+            }
+            body.royal-multiplayer-active #mobileQuickNav button { min-height: 48px; }
+            body.royal-multiplayer-active.mobile-drawer-left #leftPanelSection,
+            body.royal-multiplayer-active.mobile-drawer-right #rightPanelSection {
+                top: max(.4rem, env(safe-area-inset-top));
+                bottom: calc(var(--royal-nav-height, 3.7rem) + .4rem);
+                gap: .65rem; padding: .55rem;
+            }
+            body.royal-multiplayer-active.mobile-drawer-open [data-royal-drawer] { display: none; }
+            body.royal-multiplayer-active[data-mobile-view="players"] [data-royal-drawer="players"],
+            body.royal-multiplayer-active[data-mobile-view="properties"] [data-royal-drawer="properties"],
+            body.royal-multiplayer-active[data-mobile-view="gadgets"] [data-royal-drawer="gadgets"],
+            body.royal-multiplayer-active[data-mobile-view="broadcast"] [data-royal-drawer="broadcast"],
+            body.royal-multiplayer-active[data-mobile-view="more"] [data-royal-drawer="more"] { display: block; }
+            body.royal-multiplayer-active[data-mobile-view="more"] #mobileAdditionalControls {
+                display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+            }
+            body.royal-multiplayer-active[data-mobile-view="broadcast"] [data-royal-drawer="broadcast"] { display: flex; }
+            body.royal-multiplayer-active.mobile-drawer-open #playersListContainer,
+            body.royal-multiplayer-active.mobile-drawer-open #ownedPropertiesList,
+            body.royal-multiplayer-active.mobile-drawer-open #actionLogContainer {
+                max-height: none; overflow: visible; min-width: 0;
+            }
+            body.royal-multiplayer-active.mobile-drawer-open #playersListContainer { grid-template-columns: minmax(0, 1fr); }
+            body.royal-multiplayer-active.mobile-drawer-open [data-royal-drawer],
+            body.royal-multiplayer-active.mobile-drawer-open [data-royal-drawer] > * { min-width: 0; overflow-wrap: anywhere; }
+            body.royal-multiplayer-active.mobile-drawer-open [data-royal-drawer] .truncate {
+                white-space: normal; text-overflow: clip; overflow: visible; overflow-wrap: anywhere;
+            }
+            body.royal-multiplayer-active.mobile-drawer-open [data-royal-drawer] [class*="text-["],
+            body.royal-multiplayer-active.mobile-drawer-open [data-royal-drawer] .text-xs { font-size: .8rem; line-height: 1.45; }
+            body.royal-multiplayer-active.mobile-drawer-open [data-royal-drawer] .flex.items-center.justify-between {
+                flex-wrap: wrap; gap: .35rem;
+            }
+            body.royal-multiplayer-active.mobile-drawer-open [data-royal-drawer] button {
+                max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+            }
+            body.royal-multiplayer-active #royalLiveDialogueBar { padding: .6rem; }
+            body.royal-multiplayer-active #royalLiveDialogueBar > div {
+                display: flex; flex-wrap: wrap; gap: .45rem;
+            }
+            body.royal-multiplayer-active #royalLiveDialogueBar > div > span { flex: 1 1 100%; font-size: .85rem; }
+            body.royal-multiplayer-active #royalLiveDialogueBar .royal-meme-launch,
+            body.royal-multiplayer-active #autoTauntsToggle { flex: 1 1 0; min-height: 44px; font-size: .8rem; }
+            body.royal-multiplayer-active #royalLiveDialogueBar [data-dialogue-grid] {
+                display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1 1 100%; gap: .4rem;
+            }
+            body.royal-multiplayer-active #royalLiveDialogueBar [data-dialogue-grid] button {
+                min-width: 0; padding: .45rem; font-size: .8rem; line-height: 1.35; justify-content: center; overflow-wrap: anywhere;
+            }
+            /* Modal surface scrolls independently; long amounts/labels wrap instead of pushing buttons off-screen. */
+            body > div[id$="Modal"]:not(#victoryModal) > div:first-child {
+                min-width: 0; max-height: calc(100dvh - max(1rem, calc(env(safe-area-inset-top) + env(safe-area-inset-bottom) + 1rem)));
+                overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+            }
+            body > div[id$="Modal"]:not(#victoryModal) .flex.items-center.justify-between,
+            body > div[id$="Modal"]:not(#victoryModal) .flex.items-start.justify-between,
+            body > div[id$="Modal"]:not(#victoryModal) .flex.justify-end { flex-wrap: wrap; gap: .5rem; }
+            body > div[id$="Modal"]:not(#victoryModal) :is(button, input, select) {
+                min-width: 0; max-width: 100%; min-height: 44px;
+            }
+            body > div[id$="Modal"]:not(#victoryModal) :is(button, p, span, strong, h2, h3, h4, label) {
+                overflow-wrap: anywhere;
+            }
+            body > div[id$="Modal"]:not(#victoryModal) :is(button, label, p, .text-xs, [class*="text-["]) {
+                font-size: .8rem; line-height: 1.45;
+            }
+            body > div[id$="Modal"]:not(#victoryModal) :is(input, select) { font-size: 16px; }
+            body > div[id$="Modal"]:not(#victoryModal) .truncate {
+                white-space: normal; overflow: visible; text-overflow: clip;
+            }
+            body > div[id$="Modal"]:not(#victoryModal) .grid > * { min-width: 0; overflow-wrap: anywhere; }
+            body > div[id$="Modal"]:not(#victoryModal) .overflow-x-auto { max-width: 100%; }
+            #deedModalHeader { padding-inline: 3.25rem; }
+            #memeAudioPanel { max-width: calc(100vw - 1rem); max-height: calc(100dvh - 1rem); }
+            #memeAudioPanel button { font-size: .85rem; line-height: 1.35; white-space: normal; }
+            #memeAudioPanel .royal-meme-footer > span { flex: 1 1 100%; overflow-wrap: anywhere; }
+            #memeAudioPanel .royal-meme-footer > span:empty { display: none; }
+        }
+        @media (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
+            body.royal-multiplayer-active > header,
+            body.royal-multiplayer-active #royalMobileStatus { position: static; }
+            body.royal-multiplayer-active .physical-board-wrapper { max-width: 580px; }
+            body.royal-multiplayer-active #mobileQuickNav { min-height: 48px; }
+        }
         @media (prefers-reduced-motion: reduce) {
             body.royal-multiplayer-active #mobileActionDock *,
             body.royal-multiplayer-active #mobileQuickNav *,
@@ -4809,7 +4978,7 @@
         <!-- बायां स्तंभ: सभी सेठ, RBI ऑडिट ट्रैकर, संपत्तियां एवं पावर कार्ड्स (3 Cols on Laptop) -->
         <section id="leftPanelSection" class="lg:col-span-3 flex flex-col gap-3 order-2 lg:order-1">
             <button type="button" class="royal-mobile-drawer-close" onclick="royalMobileNavigate('close')">बंद करें ✕</button>
-            <div class="bg-wood-900/95 border-2 border-gold-600/60 rounded-2xl p-3 shadow-2xl">
+            <div data-royal-drawer="players" class="bg-wood-900/95 border-2 border-gold-600/60 rounded-2xl p-3 shadow-2xl">
                 <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-gold-500/30">
                     <h2 class="text-xs sm:text-sm font-extrabold text-gold-300 flex items-center gap-1.5">
                         <i class="fa-solid fa-crown text-gold-400"></i> सभी सेठ (<span id="activePlayersCountLabel">4/4</span>)
@@ -4851,7 +5020,7 @@
             </div>
 
             <!-- वर्तमान खिलाड़ी की संपत्तियां (Owned Properties Portfolio) -->
-            <div class="bg-wood-900/95 border-2 border-gold-600/50 rounded-2xl p-3 shadow-2xl">
+            <div data-royal-drawer="properties" class="bg-wood-900/95 border-2 border-gold-600/50 rounded-2xl p-3 shadow-2xl">
                 <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5 pb-1.5 border-b border-gold-500/30">
                     <h3 class="text-xs sm:text-sm font-extrabold text-gold-300 flex items-center gap-1.5">
                         <i class="fa-solid fa-city text-gold-400"></i> स्वामित्व टिकट
@@ -4868,7 +5037,7 @@
             </div>
 
             <!-- सीक्रेट पावर कार्ड्स और गैजेट्स (Secret Power Cards & Action Gadgets - Feature #3) -->
-            <div class="bg-wood-900/95 border-2 border-purple-500/60 rounded-2xl p-3 shadow-2xl">
+            <div data-royal-drawer="gadgets" class="bg-wood-900/95 border-2 border-purple-500/60 rounded-2xl p-3 shadow-2xl">
                 <div class="flex items-center justify-between mb-1.5 pb-1.5 border-b border-purple-400/30">
                     <h3 class="text-xs sm:text-sm font-extrabold text-purple-200 flex items-center gap-1.5">
                         <i class="fa-solid fa-bolt-lightning text-gold-400 animate-pulse"></i> सीक्रेट पावर कार्ड्स (गैजेट्स)
@@ -4913,6 +5082,7 @@
                         अगला इवेंट: राउंड 3
                     </span>
                     <button id="memeAudioOpen" type="button" class="royal-meme-launch" data-open-meme-panel aria-haspopup="dialog" aria-controls="memeAudioPanel">😂 मीम / Meme</button>
+                    <button id="royalBoardZoom" type="button" class="royal-meme-launch" aria-pressed="false" onclick="royalToggleBoardZoom()">बोर्ड बड़ा करें</button>
                 </div>
             </div>
 
@@ -5028,7 +5198,7 @@
             </div>
 
             <!-- एनिमेटेड 3D इमोजी और हिंदी डायलॉग साउंड रिएक्शन बार (Live Taunt & Emoji Bar - Feature #6) -->
-            <div class="w-full max-w-[760px] mt-1.5 bg-wood-900/95 border border-gold-500/60 rounded-xl px-2.5 py-1.5 shadow-lg shrink-0">
+            <div id="royalLiveDialogueBar" class="w-full max-w-[760px] mt-1.5 bg-wood-900/95 border border-gold-500/60 rounded-xl px-2.5 py-1.5 shadow-lg shrink-0">
                 <div class="flex items-center justify-between gap-1.5 flex-wrap">
                     <span class="text-[10.5px] font-extrabold text-gold-300 flex items-center gap-1 shrink-0">
                         <i class="fa-solid fa-masks-theater text-amber-400"></i> लाइव डायलॉग:
@@ -5038,7 +5208,7 @@
                         class="px-2.5 py-1 rounded-lg bg-emerald-950 border border-emerald-400 text-emerald-200 text-[9px] font-black tracking-wide">
                         ⚡ AUTO ON
                     </button>
-                    <div class="flex items-center gap-1 flex-wrap justify-center flex-1">
+                    <div data-dialogue-grid class="flex items-center gap-1 flex-wrap justify-center flex-1">
                         <button type="button" onclick="triggerTauntReaction(0)" class="px-2 py-0.5 rounded-lg bg-gradient-to-r from-amber-900/90 to-yellow-900/90 hover:from-amber-700 hover:to-yellow-700 border border-gold-400/60 text-[10px] font-extrabold text-gold-200 shadow active:scale-95 transition flex items-center gap-1">
                             <span>🤑</span>
                             <span>पैसा ही पैसा!</span>
@@ -5072,7 +5242,7 @@
         <section id="rightPanelSection" class="lg:col-span-3 flex flex-col gap-3 order-3">
             <button type="button" class="royal-mobile-drawer-close" onclick="royalMobileNavigate('close')">बंद करें ✕</button>
             <!-- संपत्ति अधिकार पत्र (Title Deed Spotlight) -->
-            <div class="bg-wood-900/95 border-2 border-gold-600/60 rounded-2xl overflow-hidden shadow-2xl">
+            <div data-royal-drawer="more" class="bg-wood-900/95 border-2 border-gold-600/60 rounded-2xl overflow-hidden shadow-2xl">
                 <div id="spotlightHeader" class="px-3.5 py-2.5 bg-gradient-to-r from-amber-600 to-yellow-600 text-wood-950 flex items-center justify-between border-b-2 border-gold-300">
                     <div>
                         <span id="spotlightGroupTag" class="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-black/20">विशेष स्थान</span>
@@ -5096,7 +5266,7 @@
             </div>
 
             <!-- त्वरित पारदर्शिता एवं व्यापार केंद्र -->
-            <div id="mobileAdditionalControls" class="grid grid-cols-3 gap-2">
+            <div id="mobileAdditionalControls" data-royal-drawer="more" class="grid grid-cols-3 gap-2">
                 <button onclick="openTradeModal()" class="p-2.5 rounded-xl bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-400/50 text-emerald-200 flex flex-col items-center justify-center gap-1 shadow transition">
                     <i class="fa-solid fa-handshake text-emerald-400 text-sm"></i>
                     <span class="text-[10px] font-extrabold">आपसी व्यापार</span>
@@ -5112,7 +5282,7 @@
             </div>
 
             <!-- ताज़ा व्यापार समाचार (Live Hindi Log) -->
-            <div class="bg-wood-900/95 border-2 border-gold-600/50 rounded-2xl p-3 shadow-2xl flex-1 flex flex-col">
+            <div data-royal-drawer="broadcast" class="bg-wood-900/95 border-2 border-gold-600/50 rounded-2xl p-3 shadow-2xl flex-1 flex flex-col">
                 <div class="flex items-center justify-between mb-2 pb-1.5 border-b border-gold-500/30">
                     <h3 class="text-xs sm:text-sm font-extrabold text-gold-300 flex items-center gap-1.5">
                         <i class="fa-solid fa-newspaper text-gold-400"></i> ताज़ा व्यापार समाचार एवं AI तर्क
@@ -5128,6 +5298,7 @@
 
     <div id="mobileDrawerScrim" aria-hidden="true" onclick="royalMobileNavigate('close')"></div>
     <div id="mobileActionDock" aria-label="मुख्य खेल कार्रवाई">
+        <p id="mobileDecisionLabel" hidden></p>
         <div id="mobileContextActions" aria-label="संपत्ति का निर्णय"></div>
     </div>
     <!-- मोबाइल नेविगेशन: बोर्ड और खेल के सहायक पैनल -->
@@ -6082,6 +6253,17 @@
                 for (const [, element] of sizes) if (element) royalMobileResizeObserver.observe(element);
             }
         }
+        function royalToggleBoardZoom(force = null) {
+            const button = document.getElementById('royalBoardZoom');
+            const stage = document.querySelector('#centerBoardSection .board-perspective-stage');
+            const zoomed = isRoyalCompactMultiplayer() && (force ?? !document.body.classList.contains('royal-board-zoomed'));
+            document.body.classList.toggle('royal-board-zoomed', zoomed);
+            if (button) {
+                button.setAttribute('aria-pressed', String(zoomed));
+                button.textContent = zoomed ? 'पूरा बोर्ड देखें' : 'बोर्ड बड़ा करें';
+            }
+            if (!zoomed) stage?.scrollTo(0, 0);
+        }
         let mobileActionOrigin = null;
         let mobileActionOriginNext = null;
         let lastMultiplayerViewState = null;
@@ -6094,6 +6276,7 @@
                 mobileActionOriginNext = actions.nextSibling;
             }
             const useDock = isRoyalCompactMultiplayer();
+            if (!useDock && document.body.classList.contains('royal-board-zoomed')) royalToggleBoardZoom(false);
             if (useDock && actions.parentElement !== dock) dock.appendChild(actions);
             else if (!useDock && actions.parentElement !== mobileActionOrigin) {
                 if (mobileActionOriginNext?.parentNode === mobileActionOrigin) mobileActionOrigin.insertBefore(actions, mobileActionOriginNext);
@@ -6122,6 +6305,8 @@
         }
 
         function royalMobileNavigate(view) {
+            const menu = document.getElementById('toolbarMore');
+            if (isRoyalCompactMultiplayer() && menu) menu.open = false;
             const map = {
                 players: ['leftPanelSection', 'playersListContainer', 'left'],
                 properties: ['leftPanelSection', 'ownedPropertiesList', 'left'],
@@ -6158,10 +6343,9 @@
                 button.setAttribute('aria-expanded', String(button.dataset.mobileView === view));
             });
             const panel = document.getElementById(target[0]);
-            const anchor = document.getElementById(target[1]);
             if (panel) {
                 const close = panel.querySelector('.royal-mobile-drawer-close');
-                panel.scrollTop = anchor ? Math.max(0, panel.scrollTop + anchor.getBoundingClientRect().top - panel.getBoundingClientRect().top - (close?.offsetHeight || 0) - 12) : 0;
+                panel.scrollTop = 0; // each compact drawer shows only its selected section
                 close?.focus({ preventScroll: true });
             }
         }
@@ -12201,6 +12385,12 @@
             if (context.dataset.renderedMarkup !== markup) {
                 context.innerHTML = markup;
                 context.dataset.renderedMarkup = markup;
+            }
+            const decision = document.getElementById('mobileDecisionLabel');
+            if (decision) {
+                decision.hidden = !markup;
+                const text = markup && space ? space.name : '';
+                if (decision.textContent !== text) decision.textContent = text;
             }
             const ownTurn = state.currentPlayerIndex === state.currentUserIndex;
             const ownDebt = state.phase === 'DEBT_SETTLEMENT' && state.pendingDebt?.playerId === state.currentUserIndex;
