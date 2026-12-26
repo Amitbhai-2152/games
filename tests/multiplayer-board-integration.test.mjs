@@ -1606,18 +1606,18 @@ test('manual meme send uses only ids 6-11 in multiplayer, with no local duplicat
   let online = true, active = true, time = 0;
   const sent = [], played = [];
   const request = createManualMemeSender({ isMultiplayer:()=>online, isActive:()=>active,
-    now:()=>time, send:async id=>{sent.push(id);return true;}, play:id=>{played.push(id);return true;} });
+    now:()=>time, send:async (id,previewed)=>{sent.push([id,previewed]);return true;}, play:id=>{played.push(id);return true;} });
   assert.equal(await request(-1), 'inactive');
   for (let i = 0; i < 6; i++) {
     assert.equal(await request(i), 'sent');
     assert.equal(await request(i), 'cooldown');
     time += 5000;
   }
-  assert.deepEqual(sent,[6,7,8,9,10,11]);
-  assert.deepEqual(played,[]);
+  assert.deepEqual(sent,[[6,true],[7,true],[8,true],[9,true],[10,true],[11,true]]);
+  assert.deepEqual(played,[0,1,2,3,4,5]);
   online = false;
   assert.equal(await request(5), 'played');
-  assert.deepEqual(played,[5]);
+  assert.deepEqual(played,[0,1,2,3,4,5,5]);
   time += 5000; active = false;
   assert.equal(await request(0), 'inactive');
 });
@@ -1664,4 +1664,34 @@ test('both manual meme launchers open the dialog, close controls dismiss it, and
   cinematic = true; top.fire('click'); assert.equal(panel.open,false);
   cinematic = false; top.fire('click'); closePanel(); assert.equal(panel.open,false);
   assert.equal(panel.closes,3);
+});
+
+test('manual meme starts locally before asynchronous server response and exposes the five second cooldown', async () => {
+  const { createManualMemeSender } = await import('../multiplayer/meme-audio.mjs');
+  let release, time=100;
+  const order=[];
+  const send=createManualMemeSender({isMultiplayer:()=>true,isActive:()=>true,now:()=>time,
+    play:id=>{order.push('play:'+id);return true;},
+    send:(id,previewed)=>{order.push('send:'+id+':'+previewed);return new Promise(resolve=>{release=resolve;});}});
+  const pending=send(2);
+  assert.deepEqual(order,['play:2','send:8:true']);
+  assert.deepEqual(send.state(),{pending:true,remainingMs:5000});
+  assert.equal(await send(3),'cooldown');
+  release(true);assert.equal(await pending,'sent');
+  time+=5000;assert.deepEqual(send.state(),{pending:false,remainingMs:0});
+});
+
+test('preloaded audio can be reused; obsolete play rejection cannot cancel a newer meme on the same element', async () => {
+  const {createMemePlayer}=await import('../multiplayer/meme-audio.mjs');
+  let rejectFirst, calls=0, pauses=0, errors=0;
+  const audio={currentTime:0,play(){calls++;return calls===1?new Promise((_,reject)=>{rejectFirst=reject;}):Promise.resolve();},pause(){pauses++;}};
+  const player=createMemePlayer({allowed:()=>true,makeAudio:()=>audio,onError:()=>errors++,schedule:()=>1,cancel:()=>{}});
+  assert.equal(player.play(0),true);
+  assert.equal(player.play(0),true);
+  rejectFirst(new Error('superseded'));await Promise.resolve();
+  assert.equal(pauses,1);assert.equal(errors,0);
+  player.stop();assert.equal(pauses,2);
+  const source=readFileSync(new URL('../multiplayer/meme-audio.mjs',import.meta.url),'utf8');
+  assert.match(source,/audio.preload = 'auto'/);
+  assert.doesNotMatch(source,/!document.hidden/);
 });

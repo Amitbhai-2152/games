@@ -3973,7 +3973,9 @@
         #memeAudioPanel button:hover { background: #69401b; }
         #memeAudioPanel .royal-meme-heading, #memeAudioPanel .royal-meme-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; }
         #memeAudioPanel h2 { font-size: 17px; font-weight: 900; color: #fde68a; margin: 0; }
-        #memeAudioStatus { font-size: 12px; }
+        #memeAudioStatus, #memeAudioCooldown, #memeAudioPlaybackStatus { font-size: 12px; }
+        #memeAudioPanel button:disabled { opacity: .5; cursor: wait; }
+        #memeAudioPlaybackStatus { color: #fca5a5; }
         @media (max-width: 767px), (max-width: 1023px) and (max-height: 500px) and (orientation: landscape) and (pointer: coarse) {
             .royal-meme-launch { min-height: 44px; padding-inline: .42rem; }
             #memeAudioPanel { padding: .75rem; }
@@ -6028,7 +6030,9 @@
                     </div>
         <div class="royal-meme-footer">
             <button id="memeAudioToggle" type="button" aria-pressed="true">मीम ध्वनि: चालू</button>
+            <span id="memeAudioCooldown" aria-live="off"></span>
             <span id="memeAudioStatus" role="status"></span>
+            <span id="memeAudioPlaybackStatus" role="status"></span>
         </div>
     </dialog>
 

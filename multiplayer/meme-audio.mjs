@@ -6,10 +6,11 @@ export const MEME_FILES = Object.freeze([
 ]);
 
 export function createMemePlayer({
-  allowed, makeAudio, schedule = setTimeout, cancel = clearTimeout
+  allowed, makeAudio, onError = () => {}, onStart = () => {}, schedule = setTimeout, cancel = clearTimeout
 }) {
-  let active = null, expiry = null;
+  let active = null, expiry = null, generation = 0;
   function stop() {
+    generation++;
     if (expiry !== null) cancel(expiry);
     expiry = null;
     const audio = active;
@@ -17,25 +18,30 @@ export function createMemePlayer({
     if (audio) {
       audio.onended = audio.onerror = null;
       audio.pause();
-      audio.removeAttribute('src');
-      audio.load();
+      // Retain the preloaded resource so a second manual play need not download it again.
+      try { audio.currentTime = 0; } catch {}
     }
   }
   function play(index) {
     if (!Number.isInteger(index) || index < 0 || index >= MEME_FILES.length || !allowed()) return false;
     stop();
+    const token = generation;
     try {
       const audio = makeAudio(MEME_FILES[index]);
       active = audio;
       audio.volume = 0.65;
-      audio.onended = audio.onerror = () => { if (active === audio) stop(); };
-      expiry = schedule(() => { if (active === audio) stop(); }, 8000);
-      // In solo play this happens directly inside a user gesture; a remote
-      // event can still be denied by the receiving browser's autoplay policy.
-      Promise.resolve(audio.play()).catch(() => { if (active === audio) stop(); });
+      try { audio.currentTime = 0; } catch {}
+      const isCurrent = () => active === audio && generation === token;
+      audio.onended = () => { if (isCurrent()) stop(); };
+      const fail = () => { if (isCurrent()) { stop(); onError(); } };
+      audio.onerror = fail;
+      expiry = schedule(() => { if (isCurrent()) stop(); }, 8000);
+      onStart();
+      Promise.resolve(audio.play()).catch(fail);
       return true;
     } catch {
       stop();
+      onError();
       return false;
     }
   }
@@ -44,22 +50,25 @@ export function createMemePlayer({
 
 export function createManualMemeSender({ isMultiplayer, isActive, send, play, now = Date.now }) {
   let pending = false, last = -Infinity;
-  return async index => {
+  const request = async index => {
     if (!Number.isInteger(index) || index < 0 || index >= MEME_FILES.length || !isActive()) return 'inactive';
     if (pending || now() - last < 5000) return 'cooldown';
     last = now();
-    if (!isMultiplayer()) return play(index) ? 'played' : 'muted';
+    // Start the local clip synchronously, within the actual tap gesture.
+    // The server still authorizes and distributes the event to other players.
+    const previewed = play(index);
+    if (!isMultiplayer()) return previewed ? 'played' : 'muted';
     pending = true;
     try {
-      // Server returns the committed signal; the existing receiver deduplicates
-      // the sender's response and Realtime echo, including when delivery races.
-      return await send(index + 6) ? 'sent' : 'failed';
+      return await send(index + 6, previewed) ? 'sent' : 'failed';
     } catch {
       return 'failed';
     } finally {
       pending = false;
     }
   };
+  request.state = () => ({ pending, remainingMs: Math.max(0, 5000 - (now() - last)) });
+  return request;
 }
 
 export function bindMemePanel({ panel, close, launchers, isCinematic = () => false }) {
@@ -89,9 +98,24 @@ export function bindMemePanel({ panel, close, launchers, isCinematic = () => fal
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   let enabled = true;
   try { enabled = localStorage.getItem('royal-meme-audio') !== 'off'; } catch {}
+  const playbackStatus = document.getElementById('memeAudioPlaybackStatus');
+  const pool = new Map();
+  function getAudio(file) {
+    if (!pool.has(file)) {
+      const audio = new Audio();
+      audio.preload = 'auto';
+      audio.src = new URL('../assets/memes/' + file, import.meta.url).href;
+      pool.set(file, audio);
+    }
+    return pool.get(file);
+  }
+  // Six small assets are preloaded without playing anything.
+  for (const file of MEME_FILES) { try { getAudio(file); } catch {} }
   const player = createMemePlayer({
-    allowed: () => enabled && !document.hidden && window.royalCanPlayMemeAudio?.() === true,
-    makeAudio: file => new Audio(new URL('../assets/memes/' + file, import.meta.url).href)
+    allowed: () => enabled && window.royalCanPlayMemeAudio?.() === true,
+    makeAudio: getAudio,
+    onStart: () => { if (playbackStatus) playbackStatus.textContent = ''; },
+    onError: () => { if (playbackStatus) playbackStatus.textContent = 'ध्वनि नहीं बज सकी। आवाज़ चालू रखें और फिर से दबाएँ।'; }
   });
   const closePanel = bindMemePanel({
     panel: document.getElementById('memeAudioPanel'),
@@ -115,22 +139,37 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   const sendMeme = createManualMemeSender({
     isActive: () => window.royalCanSendMemeAudio?.() === true,
     isMultiplayer: () => window.__royalMultiplayerActive === true,
-    send: id => window.royalSendManualDialogue?.(id),
+    send: (id, previewed) => window.royalSendManualDialogue?.(id, previewed),
     play: player.play
   });
   const statusText = {
     inactive: 'खेल शुरू होने के बाद मीम भेजें।', cooldown: 'अगले मीम के लिए थोड़ा रुकें।',
     played: 'मीम बज रहा है।', muted: 'मीम ध्वनि बंद है।',
-    sent: 'मीम सभी खिलाड़ियों को भेजा गया।', failed: 'मीम नहीं भेजा जा सका। फिर कोशिश करें।'
+    sent: 'मीम कमरे में भेजा गया।', failed: 'कमरे में मीम नहीं भेजा जा सका। फिर कोशिश करें।'
   };
-  for (const control of document.querySelectorAll('[data-royal-meme]')) {
+  const controls = [...document.querySelectorAll('[data-royal-meme]')];
+  const cooldown = document.getElementById('memeAudioCooldown');
+  let cooldownTimer = null;
+  function paintCooldown() {
+    if (cooldownTimer !== null) clearTimeout(cooldownTimer);
+    const { pending, remainingMs } = sendMeme.state();
+    for (const control of controls) control.disabled = pending || remainingMs > 0;
+    if (cooldown) cooldown.textContent = pending ? 'भेज रहे हैं…' : remainingMs > 0 ? `अगला मीम: ${Math.ceil(remainingMs / 1000)}s` : 'मीम भेजें';
+    if (remainingMs > 0) cooldownTimer = setTimeout(paintCooldown, Math.min(250, remainingMs));
+    else cooldownTimer = null;
+  }
+  for (const control of controls) {
     control.addEventListener('click', async () => {
-      const result = await sendMeme(Number(control.dataset.royalMeme));
+      if (status) status.textContent = '';
+      const request = sendMeme(Number(control.dataset.royalMeme));
+      paintCooldown();
+      const result = await request;
       if (status) status.textContent = statusText[result];
+      paintCooldown();
     });
   }
+  paintCooldown();
   paint();
   window.royalMemeAudio = { ...player, closePanel };
   window.addEventListener('pagehide', player.stop);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) player.stop(); });
 }
