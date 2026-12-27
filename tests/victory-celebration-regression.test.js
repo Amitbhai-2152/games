@@ -244,5 +244,36 @@ test('victory dialog includes mobile, keyboard-focus, and reduced-motion support
     assert.ok(html.includes('victory-taunt-pill'));
 });
 
-console.log('RESULT ' + passed + ' victory presentation regression tests passed');
 if (passed !== 8) process.exitCode = 1;
+
+test('cinematic startup failure never blocks final results or match recovery', () => {
+    const c = createHarness({phase:'GAME_OVER'});
+    c.console = {warn() {}};
+    c.window = {__royalMultiplayerActive:true, __royalAuthoritativeRoomId:'match-123',
+        royalPlayEnding() {
+            c.window.__royalCinematicActive=true;
+            c.getNode('victoryModal').classList.add('hidden');
+            throw new Error('Browser media unavailable');
+        }};
+    vm.runInContext(extractFunction('renderVictoryPresentation'),c);
+    assert.doesNotThrow(()=>c.renderVictoryPresentation(c.gameState.players[0]));
+    assert.equal(c.getNode('victoryModal').classList.contains('hidden'),false);
+    assert.equal(c.getNode('royalEnding').hidden,true);
+    assert.equal(c.window.__royalCinematicActive,false);
+});
+
+test('re-rendering the final match during the cinematic does not steal focus or restart it', () => {
+    const c=createHarness({phase:'GAME_OVER'});
+    let starts=0;
+    c.window={__royalMultiplayerActive:true, __royalAuthoritativeRoomId:'match-123',
+        royalPlayEnding(){starts++;c.window.__royalCinematicActive=true;c.getNode('victoryModal').classList.add('hidden');}};
+    vm.runInContext(extractFunction('renderVictoryPresentation'),c);
+    c.renderVictoryPresentation(c.gameState.players[0]);
+    const focus=c.getNode('victoryNewGameButton').focusCount;
+    c.renderVictoryPresentation(c.gameState.players[0]);
+    assert.equal(starts,1);
+    assert.equal(c.getNode('victoryModal').classList.contains('hidden'),true);
+    assert.equal(c.getNode('victoryNewGameButton').focusCount,focus);
+});
+
+console.log('RESULT ' + passed + ' victory presentation regression tests passed');
