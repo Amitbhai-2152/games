@@ -17,10 +17,11 @@ import {
   createMatchHistoryController,
   historyControlState,
   mapPlayerView,
-  powerCardPermission
+  powerCardPermission,
+  auctionClockEstimate, shouldRequestAuctionClose
 } from './board-state.mjs';
 import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, createAuctionRevealController, withTimeout } from './presentation-events.mjs';
-import { createRecoveryCode, stablePlayerId, copyRecoveryCode, selectRecoveryCode, recoveryRegistrationMessage } from './seat-recovery.mjs';
+import { createRecoveryCode, stablePlayerId, copyRecoveryCode, selectRecoveryCode, recoveryRegistrationMessage, createRecoveryRegistrationStore } from './seat-recovery.mjs';
 import { createManualDialogueReceiver, createMemeEchoGate } from './manual-dialogue.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
@@ -116,14 +117,14 @@ if (roomId) {
   let liveClockSample = null;
   let nextClockSync = 0;
   let clockRequestPending = false;
-  window.royalLiveAuctionNow = () => liveClockSample
-    ? liveClockSample.serverNow + (performance.now() - liveClockSample.receivedAt)
-    : Date.now();
+  let auctionObservedAt = 0;
+  window.royalLiveAuctionNow = () => auctionClockEstimate(liveClockSample, performance.now());
   const liveAuctionTimer = setInterval(() => {
     const a = currentView?.auction;
     if (currentView?.phase !== 'AUCTION' || a?.mode !== 'LIVE' || a.stage !== 'BIDDING') return;
     if (liveClockKey !== a.workflowId) {
       liveClockKey = a.workflowId;
+      auctionObservedAt = performance.now();
       liveClockSample = null;
       nextClockSync = 0;
       lastAuctionExpiryAttempt = 0;
@@ -142,7 +143,7 @@ if (roomId) {
         .finally(() => { clockRequestPending = false; });
     }
     window.royalUpdateLiveAuctionClock?.();
-    if (window.royalLiveAuctionNow() >= a.deadline && !busy && mono - lastAuctionExpiryAttempt >= 3000) {
+    if (shouldRequestAuctionClose(a, window.royalLiveAuctionNow(), mono - auctionObservedAt) && !busy && mono - lastAuctionExpiryAttempt >= 3000) {
       lastAuctionExpiryAttempt = mono;
       void dispatch('AUCTION_CLOSE', { workflowId: a.workflowId });
     }
@@ -984,16 +985,19 @@ if (roomId) {
   recoveryHeader.append(heading,closeRecoveryButton);
   const generateButton=makeButton('नया निजी कोड बनाएँ',async()=>{
     if(recoveryControlBusy||disposed||!currentView||currentView.phase==='GAME_OVER')return;
+    const pendingStore=createRecoveryRegistrationStore(roomId,userId);
+    recoveryCandidate ||= pendingStore.read();
     if(!recoveryCandidate&&!window.confirm('नया कोड बनाने पर पुराना रिकवरी कोड रद्द हो जाएगा। जारी रखें?'))return;
     recoveryControlBusy=true;generateButton.disabled=true;
     try{
       recoveryCandidate ||= createRecoveryCode(roomId);
       const code=recoveryCandidate;
+      pendingStore.write(code);
       showRecoveryCode();
       setRecoveryMessage('कोड की पुष्टि हो रही है…','pending');
       const result=await withTimeout(registerRecoveryCode(code),12000,'Registration not confirmed; retry with the same code');
       if(result?.registered!==true)throw new Error('Registration not confirmed');
-      confirmedRecoveryCode=code;recoveryCandidate=null;
+      confirmedRecoveryCode=code;recoveryCandidate=null;pendingStore.clear(code);
       showRecoveryCode();
       setRecoveryMessage('कोड तैयार है। इसे कॉपी करके सुरक्षित रखें।','success');
     }catch(e){
@@ -1066,7 +1070,17 @@ if (roomId) {
   recoverFromMenu.className='royal-recovery-return';
   recoveryMenu.append(recoveryHeader,recoveryHelp,generateButton,recoveryMessage,recoveryCard,rosterBox,recoverFromMenu);
   document.body.append(recoveryBackdrop,recoveryMenu);
-  recoveryMenuButton.addEventListener('click',()=>{recoveryMenu.hidden=false;recoveryBackdrop.hidden=false;showRecoveryCode();closeRecoveryButton.focus();void refreshRecoveryRoster();});
+  recoveryMenuButton.addEventListener('click',()=>{
+    recoveryMenu.hidden=false;recoveryBackdrop.hidden=false;
+    if(!recoveryCandidate&&userId){
+      recoveryCandidate=createRecoveryRegistrationStore(roomId,userId).read();
+      if(recoveryCandidate){
+        generateButton.textContent='पंजीकरण फिर से करें';
+        setRecoveryMessage('पिछले कोड की पुष्टि बाकी है। इसी कोड का पंजीकरण फिर करें।','pending');
+      }
+    }
+    showRecoveryCode();closeRecoveryButton.focus();void refreshRecoveryRoster();
+  });
   document.addEventListener('keydown',event=>{
     if(recoveryMenu.hidden)return;
     if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeRecoveryMenu();return;}
@@ -1084,6 +1098,7 @@ if (roomId) {
     clearTimeout(recoveryTimer);
     recoveryTimer = null;
     recoveryAttempts = 0;
+    liveClockSample = null; nextClockSync = 0;
     requireRecovery();
     cancelCosmeticRoll();
     window.royalCancelMultiplayerMovement?.();
@@ -1109,6 +1124,7 @@ if (roomId) {
       cancelCosmeticRoll();
       window.royalCancelMultiplayerMovement?.();
     } else {
+      liveClockSample = null; nextClockSync = 0;
       if (!realtimeHealthy) reconnect();
       else { requireRecovery(); void recover().catch(scheduleRecoveryFallback); }
     }

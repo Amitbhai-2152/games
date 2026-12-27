@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {createMatch,buildPlayerView,applyAction,getServerAiActor} from '../multiplayer/engine.mjs';
 import {mapPlayerView, canSubmitBoardAction, powerCardPermission} from '../multiplayer/board-state.mjs';
-import {createRecoveryCode,parseRecoveryCode,hashRecoverySecret,stablePlayerId,buildControllerViews,changeSeatControl,copyRecoveryCode,selectRecoveryCode,isReplacementRecoveryCode,recoveryRegistrationMessage} from '../multiplayer/seat-recovery.mjs';
+import {createRecoveryCode,parseRecoveryCode,hashRecoverySecret,stablePlayerId,buildControllerViews,changeSeatControl,copyRecoveryCode,selectRecoveryCode,isReplacementRecoveryCode,recoveryRegistrationMessage,createRecoveryRegistrationStore} from '../multiplayer/seat-recovery.mjs';
 const host='10000000-0000-4000-8000-000000000001';
 const original='10000000-0000-4000-8000-000000000002';
 const replacement='10000000-0000-4000-8000-000000000003';
@@ -41,6 +41,22 @@ test('compact and legacy codes work with safe replacement retries and registrati
  assert.match(recoveryRegistrationMessage({context:{status:429}}),/एक मिनट/);
  assert.match(recoveryRegistrationMessage(new Error('secret must not appear')), /इसी कोड/);
  assert(!recoveryRegistrationMessage(new Error('secret must not appear')).includes('secret'));
+});
+test('interrupted registration survives reload only for the same room and authenticated controller',()=>{
+ const entries=new Map();
+ const storage={getItem:key=>entries.get(key)??null,setItem:(key,value)=>entries.set(key,value),removeItem:key=>entries.delete(key)};
+ const candidate=createRecoveryCode(room);
+ const before=createRecoveryRegistrationStore(room,original,storage);
+ assert.equal(before.write(candidate),true);
+ const after=createRecoveryRegistrationStore(room,original,storage);
+ assert.equal(after.read(),candidate);
+ assert.equal(createRecoveryRegistrationStore(room,replacement,storage).read(),null);
+ assert.equal(createRecoveryRegistrationStore(host,original,storage).read(),null);
+ assert.equal(after.write(createRecoveryCode(host)),false);
+ after.clear(createRecoveryCode(room));assert.equal(after.read(),candidate);
+ after.clear(candidate);assert.equal(after.read(),null);
+ const blocked=createRecoveryRegistrationStore(room,original,{getItem(){throw Error('Blocked')},setItem(){throw Error('Blocked')}});
+ assert.equal(blocked.read(),null);assert.equal(blocked.write(candidate),false);assert.doesNotThrow(()=>blocked.clear(candidate));
 });
 test('recovered controller sees same seat, financial state, cards and private trade; former controller cannot use new view',()=>{
  const s=state();s.phase='PRE_ROLL';s.currentPlayerIndex=1;s.players[1].cash=4321;s.ownership[1]={ownerId:original,houses:0,mortgaged:false};

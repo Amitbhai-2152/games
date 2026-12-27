@@ -10,7 +10,7 @@ import {
   historyControlState,
   mapPlayerView,
   powerCardPermission,
-  turnStatus
+  turnStatus, auctionClockEstimate, shouldRequestAuctionClose
 } from '../multiplayer/board-state.mjs';
 import { validateReadyRoomRoster, validateRoomConfiguration, parseInvitationCode, enterLobbyRoom, verifyLobbyEntry } from '../multiplayer/room-config.mjs';
 import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, createAuctionRevealController, auctionWorkflowKey, authoritativeDice, withTimeout } from '../multiplayer/presentation-events.mjs';
@@ -534,6 +534,27 @@ test('maps completed RBI audit reports for the original report dialog', () => {
   assert.equal(state.rbiAudit.reportRows[0].playerId, 0);
 });
 
+test('live auction clock never treats an unsynchronized device wall clock as authoritative',()=>{
+ const auction={mode:'LIVE',stage:'BIDDING',deadline:50000};
+ assert(Number.isNaN(auctionClockEstimate(null,1000)));
+ assert(Number.isNaN(auctionClockEstimate({serverNow:30000,receivedAt:500},499)));
+ assert.equal(auctionClockEstimate({serverNow:30000,receivedAt:500},1500),31000);
+ assert.equal(shouldRequestAuctionClose(auction,49999,90000),false);
+ assert.equal(shouldRequestAuctionClose(auction,50000,0),true);
+ assert.equal(shouldRequestAuctionClose(auction,NaN,89999),false);
+ assert.equal(shouldRequestAuctionClose(auction,NaN,90000),true);
+ assert.equal(shouldRequestAuctionClose({...auction,stage:'REVEAL'},50000,90000),false);
+});
+test('a completed RBI report cannot block the match when the next player is AI or disconnected',()=>{
+ const report=view({phase:'RBI_AUDIT_REPORT',currentPlayerIndex:1,rbiAudit:{queue:['host-id','guest-id'],queueIdx:2,reportRows:[],liquidatedByPlayer:{}}});
+ const disconnected=mapPlayerView(report,'host-id');
+ assert.equal(canSubmitBoardAction('FINALIZE_RBI_AUDIT',disconnected,'host-id'),true);
+ assert.equal(canSubmitBoardAction('FINALIZE_RBI_AUDIT',disconnected,'guest-id'),false);
+ const ai={...report,players:report.players.map((p,i)=>({...p,isAI:i===1}))};
+ assert.equal(canSubmitBoardAction('FINALIZE_RBI_AUDIT',mapPlayerView(ai,'host-id'),'host-id'),true);
+ assert.equal(canSubmitBoardAction('ROLL_DICE',disconnected,'host-id'),false);
+ assert.equal(canSubmitBoardAction('FINALIZE_RBI_AUDIT',disconnected,'host-id',true),false);
+});
 test('only the authenticated active player can submit the phase-appropriate action', () => {
   const preRoll = mapPlayerView(view({ phase: 'PRE_ROLL', currentPlayerIndex: 0 }), 'host-id');
   assert.equal(canSubmitBoardAction('ROLL_DICE', preRoll, 'host-id'), true);

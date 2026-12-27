@@ -184,17 +184,10 @@ export function canSubmitBoardAction(actionType, view, userId, pending = false) 
     'PAY_RBI_LICENSE', 'DECLARE_RBI_INSOLVENCY'].includes(actionType) && view.phase === 'RBI_WORKOUT') {
     return view.rbiAudit?.queue?.[view.rbiAudit.queueIdx] === view.currentUserIndex;
   }
-  if (actionType === 'FINALIZE_RBI_AUDIT') {
-    let nextEligible;
-    for (let offset = 0; offset < view.players.length; offset += 1) {
-      const candidate = (view.currentPlayerIndex + offset) % view.players.length;
-      if (!view.players[candidate].bankrupt) {
-        nextEligible = view.players[candidate];
-        break;
-      }
-    }
-    return nextEligible?.serverId === userId;
-  }
+  // The server already permits every active player to acknowledge a completed
+  // report. Requiring the next turn's player (who may be AI or offline) can
+  // deadlock the whole room, although no player decision remains outstanding.
+  if (actionType === 'FINALIZE_RBI_AUDIT') return true;
   if (['USE_RENT_SHIELD', 'USE_IT_RAID', 'USE_MAGNET_TRAP', 'USE_VANDE_BHARAT'].includes(actionType)) {
     return ownsTurn;
   }
@@ -647,4 +640,19 @@ export function createMatchHistoryController({ loadPage, onPage = () => {}, onEr
   }
 
   return { setRoom, observeRevision, loadMore, snapshot };
+}
+
+// Device wall clocks can be minutes ahead/behind the server. Until a server
+// sample arrives, do not reject an otherwise legal bid or guess its deadline.
+export function auctionClockEstimate(sample, monotonicNow) {
+  if (!sample || !Number.isFinite(sample.serverNow) || !Number.isFinite(sample.receivedAt) ||
+      !Number.isFinite(monotonicNow) || monotonicNow < sample.receivedAt) return NaN;
+  return sample.serverNow + monotonicNow - sample.receivedAt;
+}
+export function shouldRequestAuctionClose(auction, estimatedNow, elapsedSinceObserved) {
+  if (auction?.mode !== 'LIVE' || auction.stage !== 'BIDDING') return false;
+  if (Number.isFinite(estimatedNow)) return estimatedNow >= auction.deadline;
+  // The authoritative auction has a 90s maximum lifetime. Its server action
+  // still checks the true deadline, so this is safe even without a clock reply.
+  return Number.isFinite(elapsedSinceObserved) && elapsedSinceObserved >= 90000;
 }

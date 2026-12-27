@@ -10219,11 +10219,12 @@
         }
 
         function liveAuctionMinimum(a) { return a.leaderId===null?a.minimumBid:a.highestBid+a.increment; }
-        function liveAuctionNow() { return window.royalLiveAuctionNow?.() ?? Date.now(); }
+        function liveAuctionNow() { return window.__royalMultiplayerActive ? (window.royalLiveAuctionNow?.() ?? NaN) : Date.now(); }
         function liveAuctionOwnId(a) { return window.__royalMultiplayerActive?gameState.multiplayerUserIndex:a.localBidder; }
         function liveAuctionCanAct(a) {
             const id=liveAuctionOwnId(a);
-            return a.stage==='BIDDING'&&a.activeBidders.includes(id)&&!a.withdrawn.includes(id)&&a.leaderId!==id&&!gameState.players[id]?.isAI&&liveAuctionNow()<a.deadline;
+            const now=liveAuctionNow();
+            return a.stage==='BIDDING'&&a.activeBidders.includes(id)&&!a.withdrawn.includes(id)&&a.leaderId!==id&&!gameState.players[id]?.isAI&&(!Number.isFinite(now)||now<a.deadline);
         }
         function setLiveAuctionBid(extra=0) {
             const a=gameState.auction;if(!a||a.mode!=='LIVE'||!liveAuctionCanAct(a))return;
@@ -10233,7 +10234,14 @@
         }
         window.royalUpdateLiveAuctionClock=function(){
             const a=gameState.auction;if(a?.mode!=='LIVE'||a.stage!=='BIDDING')return;
-            const remaining=Math.max(0,a.deadline-liveAuctionNow()), clock=document.getElementById('liveAuctionClock');
+            const now=liveAuctionNow(), clock=document.getElementById('liveAuctionClock');
+            if (!Number.isFinite(now)) {
+                clock.textContent='समय सिंक हो रहा है…';
+                clock.dataset.urgent='false';
+                document.getElementById('liveAuctionProgress').style.width='0%';
+                return;
+            }
+            const remaining=Math.max(0,a.deadline-now);
             clock.textContent=remaining?Math.ceil(remaining/1000)+' सेकंड':'नतीजा तैयार हो रहा है…';
             clock.dataset.urgent=String(remaining<=10000);
             document.getElementById('liveAuctionProgress').style.width=Math.min(100,remaining/450)+'%';

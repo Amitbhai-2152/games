@@ -33,6 +33,27 @@ export function isReplacementRecoveryCode(value, old) {
     return candidate.roomId === old.roomId && candidate.secret !== old.secret;
   } catch { return false; }
 }
+// Store only an unconfirmed registration in this tab, bound to both room and
+// controller. A reload after the server committed but before the response must
+// retry the same credential instead of silently rotating it a second time.
+export function createRecoveryRegistrationStore(roomId, userId, storage) {
+  if (!validRecoveryUuid(roomId) || !validRecoveryUuid(userId)) throw new Error('Invalid recovery registration scope');
+  const key = 'royal-pending-registration:' + roomId + ':' + userId;
+  const valid = code => { try { return parseRecoveryCode(code).roomId === roomId; } catch { return false; } };
+  const getStorage = () => storage ?? globalThis.sessionStorage;
+  return {
+    read() {
+      try { const code = getStorage()?.getItem(key); return valid(code) ? code : null; } catch { return null; }
+    },
+    write(code) {
+      if (!valid(code)) return false;
+      try { getStorage()?.setItem(key, code); return getStorage()?.getItem(key) === code; } catch { return false; }
+    },
+    clear(code) {
+      try { const tab = getStorage(); if (tab?.getItem(key) === code) tab.removeItem(key); } catch {}
+    }
+  };
+}
 export function recoveryRegistrationMessage(error) {
   switch (error?.context?.status) {
     case 400: case 404: case 503:
