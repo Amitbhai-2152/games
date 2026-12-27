@@ -264,7 +264,7 @@ test('skip restores device state, replay can re-enter, and results restore again
   assert.equal(harness.orientation.type, 'portrait-primary');
   assert.match(cinematicSource, /data-action="fullscreen"[\s\S]*?Watch in fullscreen/);
   assert.ok(cinematicSource.includes('void displayFor(root).restore();'));
-  assert.ok(cinematicSource.includes('await displayFor(root).restore();'));
+  assert.match(cinematicSource, /void displayFor\(root\)\.restore\(\)\.catch/);
   assert.ok(cinematicSource.includes("closeVideo(root, lifecycle, true)"), 'skip and media errors request restoration');
   assert.ok(cinematicSource.includes('playbacks.get(root)?.retry()'));
 });
@@ -554,4 +554,16 @@ test('pull requests build a downloadable preview, but only main may publish Page
   assert.match(pagesWorkflow, /Upload the game preview for review[\s\S]*?if: github.ref != 'refs\/heads\/main'[\s\S]*?name: game-preview/);
   assert.match(pagesWorkflow, /Upload the release site as the Pages artifact[\s\S]*?if: github.ref == 'refs\/heads\/main'/);
   assert.match(pagesWorkflow, /deploy:\s+if: github.ref == 'refs\/heads\/main'/);
+});
+
+
+test('main menu navigation never waits for a hung fullscreen restoration', async () => {
+  const vm = await import('node:vm');
+  const start=cinematicSource.indexOf(`root.querySelector('[data-action="menu"]').onclick =`);
+  const end=cinematicSource.indexOf('  window.royalMemeAudio',start);
+  const control={}, navigated=[];
+  const sandbox={root:{querySelector:()=>control},displayFor:()=>({restore:()=>new Promise(()=>{})}),window:{location:{assign:path=>navigated.push(path)}}};
+  vm.runInNewContext(cinematicSource.slice(start,end),sandbox);
+  control.onclick();
+  assert.deepEqual(navigated,['./index.html']);
 });
