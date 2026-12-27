@@ -12734,7 +12734,7 @@
             if (state.phase === 'RBI_WORKOUT' && gameState.rbiAuditContext?.currentHumanWorkoutPlayerId === state.currentUserIndex) {
                 const player = state.players[state.currentUserIndex];
                 const surcharge = player.rbiHearingPending ? 500 : 0;
-                renderRbiWorkoutModalContent(player, state.rbiAuditContext.licenseFee + surcharge, surcharge);
+                renderRbiWorkoutModalContent(player, gameState.rbiAuditContext.licenseFee + surcharge, surcharge);
                 document.getElementById('rbiWorkoutModal').classList.remove('hidden');
             } else {
                 document.getElementById('rbiWorkoutModal').classList.add('hidden');
