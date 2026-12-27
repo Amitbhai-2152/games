@@ -228,10 +228,23 @@ if (roomId) {
     padding: '8px 14px', borderRadius: '10px', background: '#143c4a',
     border: '1px solid #67e8f9', color: '#fff', font: 'bold 13px system-ui'
   });
-  document.body.append(reconnectButton);
+  // Keep recovery navigation beside Reconnect, even when the match cannot render.
+  const recoveryShortcut=document.createElement('a');
+  recoveryShortcut.id='royalRecoverWithCode';
+  recoveryShortcut.href=new URL('./multiplayer/index.html?recover=1',location.href).href;
+  recoveryShortcut.textContent='रिकवरी कोड से लौटें';
+  recoveryShortcut.hidden=true;
+  Object.assign(recoveryShortcut.style,{
+    position:'fixed',zIndex:'10001',top:'calc(max(12px, env(safe-area-inset-top)) + 50px)',
+    left:'max(12px, env(safe-area-inset-left))',minHeight:'44px',maxWidth:'calc(100vw - 24px)',
+    padding:'10px 14px',borderRadius:'10px',background:'#143c4a',border:'1px solid #67e8f9',
+    color:'#fff',font:'bold 13px system-ui',textDecoration:'none'
+  });
+  document.body.append(reconnectButton,recoveryShortcut);
   function requireRecovery() {
     recoveryRequired = true;
     reconnectButton.hidden = false;
+    recoveryShortcut.hidden = false;
     if (currentView) {
       try { updateControls(currentView); } catch (error) { console.warn('Could not refresh disabled controls', error); }
     }
@@ -240,6 +253,7 @@ if (roomId) {
     if (renderIncomplete || revision < minimumConfirmedRevision) return false;
     recoveryRequired = false;
     reconnectButton.hidden = realtimeHealthy;
+    recoveryShortcut.hidden = true;
     return true;
   }
   let statusNoticeTimer = null;
@@ -922,14 +936,14 @@ if (roomId) {
   const recoveryMenuButton=document.createElement('button');
   recoveryMenuButton.type='button';
   recoveryMenuButton.id='royalSeatRecoveryMenu';
-  recoveryMenuButton.className='px-2 py-1 rounded-lg bg-teal-950/90 border border-teal-400/60 text-teal-200 text-[11px] font-bold';
+  recoveryMenuButton.className='p-2.5 rounded-xl bg-teal-950/90 border border-teal-400/60 text-teal-200 text-[11px] font-bold';
   recoveryMenuButton.textContent='मैच रिकवरी';
-  document.querySelector('#toolbarMore .toolbar-more-panel')?.append(recoveryMenuButton);
+  (document.getElementById('mobileAdditionalControls') || document.querySelector('#toolbarMore .toolbar-more-panel') || document.body).append(recoveryMenuButton);
   const recoveryMenu=document.createElement('section');
   recoveryMenu.hidden=true;
   recoveryMenu.setAttribute('role','dialog');
   recoveryMenu.setAttribute('aria-label','मैच रिकवरी');
-  Object.assign(recoveryMenu.style,{position:'fixed',zIndex:'10002',top:'max(16px, env(safe-area-inset-top))',left:'50%',transform:'translateX(-50%)',width:'min(92vw,460px)',maxHeight:'80vh',overflowY:'auto',background:'#171c26',border:'1px solid #bba16a',borderRadius:'14px',padding:'16px',color:'#fff',boxShadow:'0 12px 45px #000a'});
+  Object.assign(recoveryMenu.style,{position:'fixed',zIndex:'10002',top:'max(16px, env(safe-area-inset-top))',left:'50%',transform:'translateX(-50%)',width:'min(92vw,460px)',maxHeight:'80vh',boxSizing:'border-box',overflowY:'auto',background:'#171c26',border:'1px solid #bba16a',borderRadius:'14px',padding:'16px',color:'#fff',boxShadow:'0 12px 45px #000a'});
   const makeButton=(label,fn)=>{
     const button=document.createElement('button');button.type='button';button.textContent=label;
     Object.assign(button.style,{padding:'9px 12px',minHeight:'44px',border:'1px solid #6b8790',borderRadius:'8px',margin:'4px',background:'#143c4a',color:'#fff'});
@@ -1003,7 +1017,11 @@ if (roomId) {
       }
     }catch(e){if(!recoveryMenu.hidden&&sequence===rosterRequest)rosterBox.textContent='खिलाड़ियों की स्थिति उपलब्ध नहीं है। फिर खोलकर प्रयास करें।';}
   }
-  recoveryMenu.append(heading,recoveryHelp,generateButton,copyRecoveryButton,recoveryCodeField,recoveryMessage,rosterBox,closeRecoveryButton);
+    const recoverFromMenu=document.createElement('a');
+  recoverFromMenu.href=recoveryShortcut.href;
+  recoverFromMenu.textContent='दूसरे डिवाइस / निजी कोड से वापस जुड़ें';
+  recoverFromMenu.style.cssText='display:block;color:#a5f3fc;padding:10px 4px;min-height:44px;text-decoration:underline;overflow-wrap:anywhere';
+  recoveryMenu.append(heading,recoveryHelp,generateButton,copyRecoveryButton,recoveryCodeField,recoveryMessage,rosterBox,recoverFromMenu,closeRecoveryButton);
   document.body.append(recoveryMenu);
   recoveryMenuButton.addEventListener('click',()=>{recoveryMenu.hidden=false;closeRecoveryButton.focus();void refreshRecoveryRoster();});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!recoveryMenu.hidden){event.preventDefault();closeRecoveryMenu();}},true);

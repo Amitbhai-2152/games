@@ -15,36 +15,41 @@
 }
 </style><main><small>♛ ROYAL MULTIPLAYER</small><h1>भारतीय व्यापारी</h1><p id="entryHelp">Create a private room or join the same room using your friend’s invitation.</p><section id="setup"><label for="name">Player name</label><input id="name" maxlength="40" autocomplete="nickname"><label for="code">Invitation code or link</label><input id="code" maxlength="2048" autocomplete="off" placeholder="Paste invitation"><button id="join">Join invited room</button><button class="secondary" id="create">Create private room</button><button class="secondary" id="clearInvite" hidden>Clear invitation / create a new room</button>
 <details id="seatRecoveryEntry" style="margin-top:18px;border-top:1px solid #786340;padding-top:14px"><summary style="cursor:pointer;color:#f4d48b;font-weight:bold;padding:8px 0">मैच में वापस जुड़ें / Recover my seat</summary>
-<label for="seatRecoveryCode">Private recovery code</label>
-<input id="seatRecoveryCode" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="101" placeholder="Paste the private code you saved">
-<button class="secondary" id="seatRecoverySubmit" type="button">Recover seat</button>
+<label for="seatRecoveryCode">निजी रिकवरी कोड / Private recovery code</label>
+<input id="seatRecoveryCode" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="150" placeholder="Paste the private code you saved">
+<button class="secondary" id="seatRecoverySubmit" type="button">सीट वापस लें / Recover seat</button>
 <p id="seatRecoveryMessage" role="status" aria-live="polite" style="overflow-wrap:anywhere"></p>
-<div id="seatRecoveryNext" hidden><label for="seatRecoveryNewCode">Your replacement recovery code (save privately)</label><textarea id="seatRecoveryNewCode" readonly rows="3" style="width:100%;box-sizing:border-box;overflow-wrap:anywhere;background:#17130e;color:#f4d48b;border:1px solid #786340;border-radius:8px;padding:10px;font:inherit" autocomplete="off"></textarea><button class="secondary" id="seatRecoveryCopy" type="button">Copy new code</button><button id="seatRecoveryOpen" type="button" hidden>Open recovered match</button></div>
+<div id="seatRecoveryNext" hidden><label for="seatRecoveryNewCode">नया रिकवरी कोड / Replacement code</label><textarea id="seatRecoveryNewCode" readonly rows="3" style="width:100%;box-sizing:border-box;overflow-wrap:anywhere;background:#17130e;color:#f4d48b;border:1px solid #786340;border-radius:8px;padding:10px;font:inherit" autocomplete="off"></textarea><button class="secondary" id="seatRecoveryCopy" type="button">नया कोड कॉपी करें / Copy new code</button><button id="seatRecoveryOpen" type="button" hidden>मैच खोलें / Open recovered match</button></div>
 </details></section><section id="room" hidden><h2>Royal chamber</h2><p id="inviteCode"></p><p id="myRole" aria-live="polite"></p><p id="identityWarning" role="status" hidden></p><button id="copy">Copy invitation link</button><h3>Players</h3><ul id="players"></ul><section id="hostConfig" hidden><h3>Host configuration</h3><label for="playerCount">Players</label><input id="playerCount" type="number" min="2" max="8" value="2"><label for="startingCash">Starting cash</label><select id="startingCash"><option value="15000">₹15,000</option><option value="25000">₹25,000</option><option value="40000">₹40,000</option></select><label for="jailRentAllowed">Jail rent rule</label><select id="jailRentAllowed"><option value="true">Rent is allowed</option><option value="false">Rent is disabled</option></select><label for="progressiveElimination">Progressive elimination</label><select id="progressiveElimination"><option value="true">Enabled</option><option value="false">Disabled</option></select><fieldset id="aiSeatsFieldset" style="border:1px solid #786340;border-radius:12px;padding:10px;margin:14px 0"><legend>AI seats</legend><div id="aiSeatChecks" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px"></div><small style="display:block;margin:6px 0 0;color:#c7c4bc;letter-spacing:normal">AI seats must be empty; human players keep their seats.</small></fieldset><button id="saveConfig" type="button">Save host configuration</button></section><button id="ready">Ready</button><button id="start" hidden>Start match</button><button class="secondary" id="back">Leave room</button></section><p id="status" role="status" aria-live="polite"></p><a href="../index.html">Return to original game</a></main><script type="module">
 import {createRoom,joinRoom,readRoom,setReady,setRoomConfig,leaveRoom,heartbeat,startMatch,subscribeToRoom,recoverPlayerSeat} from './client.js';
 import {parseRecoveryCode,createRecoveryCode} from './seat-recovery.mjs';
 import {withTimeout} from './presentation-events.mjs';
 import {enterLobbyRoom,parseInvitationCode,verifyLobbyEntry} from './room-config.mjs';
 const el=id=>document.getElementById(id);
+let recoveryPending=null,recoveredRoom=null,recoveryBusy=false;
 let current=null,timer=null,heartbeatTimer=null,busy=false,unsubscribe=null,selfReady=false,persistentError='',launchedRoom=null,configDirty=false,lastRoom=null;
 const invitationUrl=new URL(location.href);
 let invitationMode=invitationUrl.searchParams.has('room'),joinedWithInvitation=false,refreshSequence=0;
 const invite=invitationUrl.searchParams.get('room');if(invite)el('code').value=invite;
+if(invitationUrl.searchParams.get('recover')==='1'){
+ el('seatRecoveryEntry').open=true;
+ requestAnimationFrame(()=>el('seatRecoveryEntry').scrollIntoView({block:'start'}));
+}
 function syncEntryControls(){
  const raw=el('code').value.trim();
  if(raw)invitationMode=true;
  el('create').hidden=invitationMode;
- el('create').disabled=busy||invitationMode;
- el('join').disabled=busy||!parseInvitationCode(raw);
+ el('create').disabled=busy||recoveryBusy||Boolean(recoveredRoom)||invitationMode;
+ el('join').disabled=busy||recoveryBusy||Boolean(recoveredRoom)||!parseInvitationCode(raw);
  el('clearInvite').hidden=!invitationMode;
- el('clearInvite').disabled=busy;
+ el('clearInvite').disabled=busy||recoveryBusy||Boolean(recoveredRoom);
  el('entryHelp').textContent=invitationMode
   ? 'You have an invitation. Enter your name and join your friend’s room. Do not create another room.'
   : 'Create a private room, or paste your friend’s invitation to join theirs.';
 }
 el('code').addEventListener('input',syncEntryControls);
 el('clearInvite').onclick=()=>{
- if(busy)return;
+ if(busy||recoveryBusy||recoveredRoom)return;
  invitationMode=false;el('code').value='';
  const url=new URL(location.href);url.searchParams.delete('room');history.replaceState(null,'',url);
  syncEntryControls();status('Invitation cleared.');
@@ -64,9 +69,8 @@ function launchBoard(roomId){
 }
 // The replacement code is prepared before a claim; an interrupted response can
 // be retried with the same pair. Only store the pending replacement in this tab.
-let recoveryPending=null,recoveredRoom=null,recoveryBusy=false;
 el('seatRecoverySubmit').onclick=async()=>{
- if(recoveryBusy||busy||current)return;
+ if(recoveryBusy||busy||current||recoveredRoom)return;
  const message=el('seatRecoveryMessage');
  try{
   const old=parseRecoveryCode(el('seatRecoveryCode').value);
@@ -80,17 +84,20 @@ el('seatRecoverySubmit').onclick=async()=>{
   try{sessionStorage.setItem(slot,recoveryPending);}catch{}
   el('seatRecoveryNewCode').value=recoveryPending;
   el('seatRecoveryNext').hidden=false;
-  recoveryBusy=true;el('seatRecoverySubmit').disabled=true;el('seatRecoveryOpen').hidden=true;
-  message.textContent='Recovering your original seat. Save the replacement code privately; if interrupted, retry with the same code.';
+  recoveryBusy=true;el('seatRecoverySubmit').disabled=true;el('seatRecoveryOpen').hidden=true;syncEntryControls();
+  message.textContent='सीट वापस ली जा रही है… पुष्टि होने तक नया कोड इस्तेमाल न करें। / Recovering your original seat. If interrupted, retry with the same original code.';
   const result=await withTimeout(recoverPlayerSeat(el('seatRecoveryCode').value,recoveryPending),30000,'Recovery timed out; retry with the same code');
   if(result?.roomId!==old.roomId||!result.recovered)throw new Error('Recovery was not confirmed');
   recoveredRoom=old.roomId;
   el('seatRecoveryCode').value='';el('seatRecoveryCode').disabled=true;el('seatRecoverySubmit').hidden=true;
   el('seatRecoveryOpen').hidden=false;
-  message.textContent='Seat recovered. Your previous code is invalid. Save the replacement before opening the game.';
+  message.textContent='सीट मिल गई! नया कोड निजी रूप से कॉपी करके रखें, फिर मैच खोलें। / Seat recovered. The old code is invalid. Save your new code.';
  }catch(e){message.textContent='Recovery not confirmed. Check your private code or retry. '+(e.message||'');}
- finally{recoveryBusy=false;el('seatRecoverySubmit').disabled=false;}
+ finally{recoveryBusy=false;el('seatRecoverySubmit').disabled=false;syncEntryControls();}
 };
+el('seatRecoveryCode').addEventListener('keydown',event=>{
+ if(event.key==='Enter'){event.preventDefault();el('seatRecoverySubmit').click();}
+});
 el('seatRecoveryCopy').onclick=async()=>{try{await navigator.clipboard.writeText(el('seatRecoveryNewCode').value);el('seatRecoveryMessage').textContent='Replacement code copied. Keep it private.';}catch{el('seatRecoveryNewCode').select();el('seatRecoveryMessage').textContent='Select and copy the code manually.';}};
 el('seatRecoveryOpen').onclick=()=>{if(recoveredRoom){try{sessionStorage.removeItem('royal-pending-recovery:'+recoveredRoom);}catch{} launchBoard(recoveredRoom);}};
 function renderAiSeats(room, checked){
@@ -153,7 +160,7 @@ async function refresh(initialRoom=null){
  }catch(e){if(current===id&&sequence===refreshSequence)status('Connection interrupted: '+e.message,true);}
 }
 async function enter(join){
- if(busy||recoveryBusy||current)return;
+ if(busy||recoveryBusy||current||recoveredRoom)return;
  const name=el('name').value.trim();
  if(!name){status('Enter your player name.',true);return;}
  busy=true;syncEntryControls();status('Connecting…');

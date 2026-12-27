@@ -7,17 +7,53 @@ import { tmpdir } from 'node:os';
 import { join, resolve, extname, sep } from 'node:path';
 import { createMatch, buildPlayerView } from '../multiplayer/engine.mjs';
 import { mapPlayerView } from '../multiplayer/board-state.mjs';
+import { buildControllerViews } from '../multiplayer/seat-recovery.mjs';
 
 const executable = [process.env.CHROME_BIN, 'google-chrome', 'chromium', 'chromium-browser']
   .filter(Boolean).find(name => spawnSync(name, ['--version'], {stdio:'ignore'}).status === 0);
 assert(executable, 'Chrome/Chromium required for rendered mobile checks (set CHROME_BIN)');
 const root = resolve('release-site');
 const profile = await mkdtemp(join(tmpdir(), 'royal-mobile-'));
+let recoveryFixtureMode=false;
+const recoveryRoom='10000000-0000-4000-8000-000000000004';
+const original='10000000-0000-4000-8000-000000000002';
+const replacement='10000000-0000-4000-8000-000000000003';
+const recoveryHost='10000000-0000-4000-8000-000000000001';
+const recoveringState=createMatch({memberIds:[recoveryHost,original],hostId:recoveryHost,names:['Host','Recovered player'],rng:()=>.2});
+recoveringState.currentPlayerIndex=1;recoveringState.phase='PRE_ROLL';
+const recoveredView=buildControllerViews(recoveringState,[{user_id:recoveryHost},{user_id:replacement,seat_player_id:original}],buildPlayerView)[1].view;
+const recoveryMock=`
+const row=${JSON.stringify({revision:recoveringState.revision,view_state:recoveredView})};
+window.recoveryFixtureCalls=[];
+export async function recoverPlayerSeat(old,next){
+ window.recoveryFixtureCalls.push({old,next});
+ if(window.recoveryFixtureCalls.length===1)throw new Error('Simulated connection interruption');
+ return {roomId:old.trim().split('.')[0],recovered:true};
+}
+export async function registerRecoveryCode(code){window.recoveryFixtureCalls.push({code});return {registered:true};}
+export async function readSeatRoster(){return {hostId:'${recoveryHost}',status:'IN_MATCH',members:[{user_id:'${recoveryHost}',display_name:'Host',connected:true,last_seen_at:new Date().toISOString(),seat:0},{user_id:'${replacement}',seat_player_id:'${original}',display_name:'Guest',connected:true,last_seen_at:new Date().toISOString(),seat:1}]};}
+export async function getCurrentUserId(){if(location.search.includes('missingSession=1'))throw new Error('No stored session');return '${replacement}';}
+export async function readPlayerView(){return row;}
+export async function heartbeat(){}
+export async function subscribeToPlayerView(room,onChange,onStatus){onStatus('SUBSCRIBED');return ()=>{};}
+export async function advanceAiTurn(){}
+export async function readMatchHistoryPage(){return [];}
+export async function readAuctionClock(){return Date.now();}
+export async function requestTemporaryAi(){}
+export async function resumeHumanSeat(){}
+export async function sendManualDialogue(){}
+export async function submitMatchAction(){}
+export async function createRoom(){};export async function joinRoom(){};export async function readRoom(){};export async function setReady(){};export async function setRoomConfig(){};export async function leaveRoom(){};export async function startMatch(){};export function subscribeToRoom(){return ()=>{};}
+`;
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const pathname = decodeURIComponent(url.pathname);
-    if (pathname === '/multiplayer/board.js') {
+    if (pathname === '/multiplayer/client.js' && recoveryFixtureMode) {
+      res.writeHead(200, {'Content-Type':'text/javascript'});
+      return res.end(recoveryMock);
+    }
+    if (pathname === '/multiplayer/board.js' && !recoveryFixtureMode) {
       res.writeHead(200, {'Content-Type':'text/javascript'});
       return res.end('window.__royalMultiplayerActive = true;');
     }
@@ -117,6 +153,48 @@ try {
       assert(metrics.board.w>0,msg+' board hidden');
     }
     console.log('PASS rendered '+msg+' compact='+compact);
+    await fetch('http://127.0.0.1:'+port+'/json/close/'+target.id).catch(()=>{});
+  }
+  // Real lobby/board modules with a synthetic authenticated transport. Never
+  // connect CI to production or use actual recovery secrets.
+  recoveryFixtureMode=true;
+  for(const [width,height] of [[320,568],[390,844],[844,390],[1440,900]]) {
+    const target=await (await fetch('http://127.0.0.1:'+port+'/json/new?about:blank',{method:'PUT'})).json();
+    const call=await connect(target.webSocketDebuggerUrl);
+    await call('Network.enable');
+    await call('Network.setBlockedURLs',{urls:['https://*']});
+    await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<1024});
+    await call('Emulation.setTouchEmulationEnabled',{enabled:width<1024,maxTouchPoints:5});
+    const evaluate=async expression=>{
+      const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+      if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);
+      return r.result.value;
+    };
+    const boardUrl=url+'/bharatiya_vyapari_FINAL%20(2).html?multiplayerRoom='+recoveryRoom;
+    await call('Page.navigate',{url:boardUrl+'&missingSession=1'});
+    await eventually(()=>evaluate("document.getElementById('royalRecoverWithCode')?.hidden===false"),'Missing session has no recovery shortcut');
+    const link=await evaluate("document.getElementById('royalRecoverWithCode').href");
+    assert.equal(new URL(link).search,'?recover=1');
+    await evaluate("document.getElementById('royalRecoverWithCode').click();true");
+    await eventually(()=>evaluate("location.pathname.endsWith('/multiplayer/index.html') && document.getElementById('seatRecoveryEntry')?.open && typeof window.recoveryFixtureCalls!=='undefined'"),'Recovery shortcut did not open lobby');
+    await evaluate(`document.getElementById('seatRecoveryCode').value=${JSON.stringify(recoveryRoom+'.'+'a'.repeat(64))};document.getElementById('seatRecoverySubmit').click();true`);
+    await eventually(()=>evaluate("document.getElementById('seatRecoveryMessage').textContent.includes('Recovery not confirmed')"),'Interrupted claim did not report retry');
+    const pending=await evaluate("document.getElementById('seatRecoveryNewCode').value");
+    await evaluate("document.getElementById('seatRecoverySubmit').click();true");
+    await eventually(()=>evaluate("!document.getElementById('seatRecoveryOpen').hidden"),'Recovery retry did not succeed');
+    const result=await evaluate(`({calls:window.recoveryFixtureCalls,next:document.getElementById('seatRecoveryNewCode').value,createDisabled:document.getElementById('create').disabled,overflow:document.documentElement.scrollWidth>innerWidth+2})`);
+    assert.equal(result.calls.length,2);
+    assert.equal(result.calls[0].next,result.calls[1].next);
+    assert.equal(result.next,pending);assert(result.createDisabled);assert(!result.overflow);
+    await evaluate("document.getElementById('seatRecoveryOpen').click();true");
+    await eventually(()=>evaluate("location.search.includes('multiplayerRoom=') && !location.search.includes('missingSession') && document.getElementById('royalSeatRecoveryMenu') && document.getElementById('royalRecoverWithCode')?.hidden===true && document.body.classList.contains('royal-multiplayer-active') && !!document.getElementById('tile_39')"),'Recovered board did not open');
+    // Use the actual mobile drawer navigation (or the desktop toolbar).
+    await evaluate("if(typeof royalMobileNavigate==='function' && isRoyalCompactMultiplayer())royalMobileNavigate('more');true");
+    await eventually(()=>evaluate("document.getElementById('royalSeatRecoveryMenu').getBoundingClientRect().width>0"),'Recovery menu unavailable');
+    await evaluate("document.getElementById('royalSeatRecoveryMenu').click();true");
+    const geometry=await evaluate(`(()=>{const e=[...document.querySelectorAll('[role=dialog]')].find(x=>x.getAttribute('aria-label')==='मैच रिकवरी');const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,hidden:e.hidden}})()`);
+    assert(!geometry.hidden && geometry.left>=-1 && geometry.right<=width+1 && geometry.top>=-1 && geometry.bottom<=height+1,'Recovery dialog outside viewport '+JSON.stringify(geometry));
+    console.log('PASS recovery shortcut, interrupted claim retry, recovered board and dialog '+width+'×'+height);
     await fetch('http://127.0.0.1:'+port+'/json/close/'+target.id).catch(()=>{});
   }
 } finally {
