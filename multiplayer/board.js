@@ -20,7 +20,7 @@ import {
   powerCardPermission
 } from './board-state.mjs';
 import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, createAuctionRevealController, withTimeout } from './presentation-events.mjs';
-import { createRecoveryCode, stablePlayerId } from './seat-recovery.mjs';
+import { createRecoveryCode, stablePlayerId, copyRecoveryCode, selectRecoveryCode } from './seat-recovery.mjs';
 import { createManualDialogueReceiver, createMemeEchoGate } from './manual-dialogue.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
@@ -892,7 +892,11 @@ if (roomId) {
 
   document.addEventListener('keydown', event => {
     const target = event.target;
-    if (!recoveryMenu.hidden || target?.closest?.('input, select, textarea, button, a, [role="button"], [contenteditable="true"]')) return;
+    if (!recoveryMenu.hidden) {
+      if (!recoveryMenu.contains(target) && event.key!=='Escape') { event.stopImmediatePropagation(); event.preventDefault(); }
+      return;
+    }
+    if (target?.closest?.('input, select, textarea, button, a, [role="button"], [contenteditable="true"]')) return;
     if ([
       'setupModal', 'deedModal', 'auctionModal', 'tradeModal', 'tradeResponseModal',
       'luckFortuneModal', 'rulesModal', 'debtModal', 'fairnessModal', 'ledgerModal',
@@ -939,26 +943,45 @@ if (roomId) {
   recoveryMenuButton.className='p-2.5 rounded-xl bg-teal-950/90 border border-teal-400/60 text-teal-200 text-[11px] font-bold';
   recoveryMenuButton.textContent='मैच रिकवरी';
   (document.getElementById('mobileAdditionalControls') || document.querySelector('#toolbarMore .toolbar-more-panel') || document.body).append(recoveryMenuButton);
+  const recoveryStyles=document.createElement('link');
+  recoveryStyles.rel='stylesheet';recoveryStyles.href=new URL('./recovery.css',import.meta.url).href;
+  document.head.append(recoveryStyles);
+  const recoveryBackdrop=document.createElement('div');recoveryBackdrop.className='royal-recovery-backdrop';recoveryBackdrop.hidden=true;
   const recoveryMenu=document.createElement('section');
-  recoveryMenu.hidden=true;
-  recoveryMenu.setAttribute('role','dialog');
+  recoveryMenu.id='royalRecoveryDialog';recoveryMenu.className='royal-recovery-dialog';recoveryMenu.hidden=true;
+  recoveryMenu.setAttribute('role','dialog');recoveryMenu.setAttribute('aria-modal','true');
   recoveryMenu.setAttribute('aria-label','मैच रिकवरी');
-  Object.assign(recoveryMenu.style,{position:'fixed',zIndex:'10002',top:'max(16px, env(safe-area-inset-top))',left:'50%',transform:'translateX(-50%)',width:'min(92vw,460px)',maxHeight:'80vh',boxSizing:'border-box',overflowY:'auto',background:'#171c26',border:'1px solid #bba16a',borderRadius:'14px',padding:'16px',color:'#fff',boxShadow:'0 12px 45px #000a'});
-  const makeButton=(label,fn)=>{
-    const button=document.createElement('button');button.type='button';button.textContent=label;
-    Object.assign(button.style,{padding:'9px 12px',minHeight:'44px',border:'1px solid #6b8790',borderRadius:'8px',margin:'4px',background:'#143c4a',color:'#fff'});
+  const makeButton=(label,fn,className='')=>{
+    const button=document.createElement('button');button.type='button';button.textContent=label;button.className=className;
     button.addEventListener('click',fn);return button;
   };
   const heading=document.createElement('h2');heading.textContent='मैच रिकवरी';
-  const recoveryHelp=document.createElement('p');recoveryHelp.textContent='अपनी निजी रिकवरी कुंजी सुरक्षित रखें। नया कोड बनाने पर पुराना कोड रद्द हो जाएगा। इसे किसी अन्य खिलाड़ी से साझा न करें।';
-  const recoveryMessage=document.createElement('p');recoveryMessage.setAttribute('role','status');recoveryMessage.style.overflowWrap='anywhere';
-  const recoveryCodeField=document.createElement('textarea');recoveryCodeField.readOnly=true;recoveryCodeField.rows=3;recoveryCodeField.hidden=true;
-  recoveryCodeField.autocomplete='off';recoveryCodeField.setAttribute('aria-label','Private recovery code');
-  Object.assign(recoveryCodeField.style,{width:'100%',background:'#10151b',color:'#f5e2a4',border:'1px solid #bd9a50',borderRadius:'8px',padding:'8px',overflowWrap:'anywhere'});
-  const rosterBox=document.createElement('div');
-  let recoveryCandidate=null, recoveryControlBusy=false, rosterRequest=0;
-  const closeRecoveryMenu=()=>{recoveryMenu.hidden=true;rosterRequest++;recoveryCodeField.value='';recoveryCodeField.hidden=true;recoveryMenuButton.focus();};
-  const closeRecoveryButton=makeButton('बंद करें',closeRecoveryMenu);
+  const recoveryHeader=document.createElement('div');recoveryHeader.className='royal-recovery-heading';
+  const recoveryHelp=document.createElement('p');recoveryHelp.className='royal-recovery-help';
+  recoveryHelp.textContent='अपनी निजी कुंजी सुरक्षित रखें। यह कोड किसी दूसरे खिलाड़ी से साझा न करें। नया कोड बनाने पर पुराना कोड रद्द होगा।';
+  const recoveryMessage=document.createElement('p');recoveryMessage.className='royal-recovery-status';recoveryMessage.setAttribute('role','status');
+  const recoveryCard=document.createElement('div');recoveryCard.className='royal-recovery-card';recoveryCard.hidden=true;
+  const recoveryCodeLabel=document.createElement('label');recoveryCodeLabel.htmlFor='royalRecoveryCode';recoveryCodeLabel.textContent='आपका निजी रिकवरी कोड';
+  const recoveryCodeField=document.createElement('textarea');recoveryCodeField.id='royalRecoveryCode';recoveryCodeField.readOnly=true;recoveryCodeField.rows=3;
+  recoveryCodeField.autocomplete='off';recoveryCodeField.spellcheck=false;recoveryCodeField.wrap='soft';recoveryCodeField.setAttribute('aria-label','Private recovery code');
+  const copyStatus=document.createElement('p');copyStatus.className='royal-recovery-status';copyStatus.setAttribute('role','status');
+  const recoveryActions=document.createElement('div');recoveryActions.className='royal-recovery-actions';
+  const rosterBox=document.createElement('div');rosterBox.className='royal-recovery-roster';
+  let recoveryCandidate=null, confirmedRecoveryCode=null, recoveryControlBusy=false, rosterRequest=0;
+  const setRecoveryMessage=(message,state='')=>{recoveryMessage.textContent=message;recoveryMessage.dataset.state=state;};
+  const resetCopyFeedback=()=>{copyStatus.textContent='';copyStatus.dataset.state='';copyRecoveryButton.textContent='कोड कॉपी करें';delete copyRecoveryButton.dataset.copied;};
+  const showRecoveryCode=()=>{
+    const code=recoveryCandidate||confirmedRecoveryCode;
+    recoveryCard.hidden=!code||recoveryMenu.hidden;
+    recoveryCodeField.value=recoveryCard.hidden?'':code;
+    recoveryCodeLabel.textContent=recoveryCandidate?'निजी कोड — पुष्टि बाकी':'आपका निजी रिकवरी कोड';
+    resetCopyFeedback();
+  };
+  const closeRecoveryMenu=()=>{
+    recoveryMenu.hidden=true;recoveryBackdrop.hidden=true;rosterRequest++;recoveryCodeField.value='';recoveryCard.hidden=true;resetCopyFeedback();recoveryMenuButton.focus();
+  };
+  const closeRecoveryButton=makeButton('बंद करें',closeRecoveryMenu,'royal-recovery-close');
+  recoveryHeader.append(heading,closeRecoveryButton);
   const generateButton=makeButton('नया निजी कोड बनाएँ',async()=>{
     if(recoveryControlBusy||disposed||!currentView||currentView.phase==='GAME_OVER')return;
     if(!recoveryCandidate&&!window.confirm('नया कोड बनाने पर पुराना रिकवरी कोड रद्द हो जाएगा। जारी रखें?'))return;
@@ -966,20 +989,40 @@ if (roomId) {
     try{
       recoveryCandidate ||= createRecoveryCode(roomId);
       const code=recoveryCandidate;
-      recoveryCodeField.value=code;recoveryCodeField.hidden=false;
-      recoveryMessage.textContent='कोड रजिस्टर हो रहा है… पुष्टि के बाद इसे निजी रूप से सुरक्षित रखें।';
+      showRecoveryCode();
+      setRecoveryMessage('कोड की पुष्टि हो रही है…','pending');
       const result=await withTimeout(registerRecoveryCode(code),12000,'Registration not confirmed; retry with the same code');
       if(result?.registered!==true)throw new Error('Registration not confirmed');
-      recoveryMessage.textContent='रिकवरी कोड तैयार है। इसे कॉपी करके सुरक्षित रखें।';
-      recoveryCandidate=null;
-    }catch(e){recoveryMessage.textContent='कोड की पुष्टि नहीं हुई। फिर प्रयास करें: '+e.message;}
-    finally{recoveryControlBusy=false;generateButton.disabled=false;}
-  });
+      confirmedRecoveryCode=code;recoveryCandidate=null;
+      showRecoveryCode();
+      setRecoveryMessage('कोड तैयार है। इसे कॉपी करके सुरक्षित रखें।','success');
+    }catch(e){
+      setRecoveryMessage('कोड अभी पंजीकृत नहीं हुआ। वही कोड दोबारा रजिस्टर करने के लिए फिर प्रयास करें।','error');
+    }
+    finally{recoveryControlBusy=false;generateButton.disabled=false;generateButton.textContent=recoveryCandidate?'पंजीकरण फिर से करें':'नया निजी कोड बनाएँ';}
+  },'royal-recovery-generate');
   const copyRecoveryButton=makeButton('कोड कॉपी करें',async()=>{
-    if(!recoveryCodeField.value)return;
-    try{await navigator.clipboard.writeText(recoveryCodeField.value);recoveryMessage.textContent='कोड कॉपी हुआ। इसे निजी रखें।';}
-    catch{recoveryCodeField.select();recoveryMessage.textContent='कोड को चुनकर कॉपी करें।';}
-  });
+    if(!recoveryCodeField.value||recoveryCard.hidden||copyRecoveryButton.disabled)return;
+    const code=recoveryCodeField.value;
+    copyRecoveryButton.disabled=true;
+    try{
+      const outcome=await copyRecoveryCode(recoveryCodeField);
+      if(recoveryMenu.hidden||recoveryCodeField.value!==code)return;
+      if(outcome==='copied'){
+        copyRecoveryButton.textContent='✓ कॉपी हो गया';copyRecoveryButton.dataset.copied='true';
+        copyStatus.textContent=recoveryCandidate?'कोड कॉपी हुआ, लेकिन पंजीकरण की पुष्टि अभी बाकी है।':'कोड कॉपी हो गया। इसे निजी रखें।';
+        copyStatus.dataset.state=recoveryCandidate?'pending':'success';
+      }else{
+        copyStatus.textContent=outcome==='selected'?'स्वचालित कॉपी उपलब्ध नहीं है। कोड चुन लिया गया है — दबाकर Copy करें या Ctrl+C दबाएँ।':'स्वचालित कॉपी उपलब्ध नहीं है। कोड को दबाकर चुनें और Copy करें।';copyStatus.dataset.state='pending';
+      }
+    }finally{copyRecoveryButton.disabled=false;}
+  },'royal-recovery-copy');
+  const selectRecoveryButton=makeButton('पूरा कोड चुनें',()=>{
+    if(selectRecoveryCode(recoveryCodeField)){copyStatus.textContent='अब Copy या Ctrl+C दबाएँ।';copyStatus.dataset.state='pending';}
+  },'royal-recovery-select');
+  recoveryActions.append(copyRecoveryButton,selectRecoveryButton);
+  recoveryCard.append(recoveryCodeLabel,recoveryCodeField,recoveryActions,copyStatus);
+  recoveryBackdrop.addEventListener('click',closeRecoveryMenu);
   async function changeControl(kind,playerId){
     if(recoveryControlBusy||busy||recoveryRequired||disposed||!currentView)return;
     if(kind==='takeover'&&!window.confirm('इस खिलाड़ी की अनुपस्थिति में AI उसकी ओर से खेल निर्णय ले सकता है। क्या आप सहमत हैं?'))return;
@@ -1017,14 +1060,24 @@ if (roomId) {
       }
     }catch(e){if(!recoveryMenu.hidden&&sequence===rosterRequest)rosterBox.textContent='खिलाड़ियों की स्थिति उपलब्ध नहीं है। फिर खोलकर प्रयास करें।';}
   }
-    const recoverFromMenu=document.createElement('a');
+  const recoverFromMenu=document.createElement('a');
   recoverFromMenu.href=recoveryShortcut.href;
   recoverFromMenu.textContent='दूसरे डिवाइस / निजी कोड से वापस जुड़ें';
-  recoverFromMenu.style.cssText='display:block;color:#a5f3fc;padding:10px 4px;min-height:44px;text-decoration:underline;overflow-wrap:anywhere';
-  recoveryMenu.append(heading,recoveryHelp,generateButton,copyRecoveryButton,recoveryCodeField,recoveryMessage,rosterBox,recoverFromMenu,closeRecoveryButton);
-  document.body.append(recoveryMenu);
-  recoveryMenuButton.addEventListener('click',()=>{recoveryMenu.hidden=false;closeRecoveryButton.focus();void refreshRecoveryRoster();});
-  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!recoveryMenu.hidden){event.preventDefault();closeRecoveryMenu();}},true);
+  recoverFromMenu.className='royal-recovery-return';
+  recoveryMenu.append(recoveryHeader,recoveryHelp,generateButton,recoveryMessage,recoveryCard,rosterBox,recoverFromMenu);
+  document.body.append(recoveryBackdrop,recoveryMenu);
+  recoveryMenuButton.addEventListener('click',()=>{recoveryMenu.hidden=false;recoveryBackdrop.hidden=false;showRecoveryCode();closeRecoveryButton.focus();void refreshRecoveryRoster();});
+  document.addEventListener('keydown',event=>{
+    if(recoveryMenu.hidden)return;
+    if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();closeRecoveryMenu();return;}
+    if(event.key==='Tab'){
+      const controls=[...recoveryMenu.querySelectorAll('button:not(:disabled),a[href],textarea')].filter(el=>el.getClientRects().length);
+      if(!controls.length)return;
+      const first=controls[0],last=controls[controls.length-1];
+      if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
+      else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
+    }
+  },true);
 
   function reconnect() {
     if (disposed) return;

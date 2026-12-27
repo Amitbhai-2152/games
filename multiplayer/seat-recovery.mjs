@@ -45,3 +45,28 @@ export function changeSeatControl(state, playerId, useAI) {
   next.revision += 1;
   return next;
 }
+
+// Keep the complete credential in the visible readonly field. Clipboard access
+// varies across embedded browsers, permissions, and secure-context settings.
+// Never call a network service or report success unless a copy API succeeds.
+export function selectRecoveryCode(field) {
+  if (!field || typeof field.value !== 'string' || !field.value) return false;
+  try { field.focus({preventScroll:true}); } catch { try { field.focus(); } catch {} }
+  try { field.select(); field.setSelectionRange(0,field.value.length); return true; } catch { return false; }
+}
+export async function copyRecoveryCode(field, options = {}) {
+  if (!field || typeof field.value !== 'string' || !field.value) return 'empty';
+  const value = field.value;
+  try { parseRecoveryCode(value); } catch { return 'empty'; }
+  const nav = options.navigator ?? globalThis.navigator;
+  const doc = options.document ?? globalThis.document;
+  try {
+    if (typeof nav?.clipboard?.writeText === 'function') {
+      await nav.clipboard.writeText(value);
+      return 'copied';
+    }
+  } catch {}
+  if (field.value!==value || !selectRecoveryCode(field)) return 'manual';
+  try { if (doc?.execCommand?.('copy') === true) return 'copied'; } catch {}
+  return 'selected';
+}

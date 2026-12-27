@@ -30,7 +30,7 @@ export async function recoverPlayerSeat(old,next){
  if(window.recoveryFixtureCalls.length===1)throw new Error('Simulated connection interruption');
  return {roomId:old.trim().split('.')[0],recovered:true};
 }
-export async function registerRecoveryCode(code){window.recoveryFixtureCalls.push({code});return {registered:true};}
+export async function registerRecoveryCode(code){window.recoveryFixtureCalls.push({code});if(window.recoveryFixtureCalls.filter(c=>c.code).length===1)throw new Error('Simulated registration interruption');return {registered:true};}
 export async function readSeatRoster(){return {hostId:'${recoveryHost}',status:'IN_MATCH',members:[{user_id:'${recoveryHost}',display_name:'Host',connected:true,last_seen_at:new Date().toISOString(),seat:0},{user_id:'${replacement}',seat_player_id:'${original}',display_name:'Guest',connected:true,last_seen_at:new Date().toISOString(),seat:1}]};}
 export async function getCurrentUserId(){if(location.search.includes('missingSession=1'))throw new Error('No stored session');return '${replacement}';}
 export async function readPlayerView(){return row;}
@@ -186,6 +186,9 @@ try {
     assert.equal(result.calls.length,2);
     assert.equal(result.calls[0].next,result.calls[1].next);
     assert.equal(result.next,pending);assert(result.createDisabled);assert(!result.overflow);
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.fixtureCopied=text}}});document.getElementById('seatRecoveryCopy').click();true");
+    await eventually(()=>evaluate("document.getElementById('seatRecoveryCopy').dataset.copied==='true'"),'Lobby copy not confirmed');
+    assert.equal(await evaluate("window.fixtureCopied"),pending);
     await evaluate("document.getElementById('seatRecoveryOpen').click();true");
     await eventually(()=>evaluate("location.search.includes('multiplayerRoom=') && !location.search.includes('missingSession') && document.getElementById('royalSeatRecoveryMenu') && document.getElementById('royalRecoverWithCode')?.hidden===true && document.body.classList.contains('royal-multiplayer-active') && !!document.getElementById('tile_39')"),'Recovered board did not open');
     // Use the actual mobile drawer navigation (or the desktop toolbar).
@@ -194,6 +197,23 @@ try {
     await evaluate("document.getElementById('royalSeatRecoveryMenu').click();true");
     const geometry=await evaluate(`(()=>{const e=[...document.querySelectorAll('[role=dialog]')].find(x=>x.getAttribute('aria-label')==='मैच रिकवरी');const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,hidden:e.hidden}})()`);
     assert(!geometry.hidden && geometry.left>=-1 && geometry.right<=width+1 && geometry.top>=-1 && geometry.bottom<=height+1,'Recovery dialog outside viewport '+JSON.stringify(geometry));
+    await evaluate("window.confirm=()=>true;document.querySelector('.royal-recovery-generate').click();true");
+    await eventually(()=>evaluate("document.querySelector('.royal-recovery-generate').textContent.includes('पंजीकरण फिर')"),'Registration failure did not offer retry');
+    const registrationCandidate=await evaluate("document.getElementById('royalRecoveryCode').value");
+    assert(registrationCandidate.length===101);
+    assert((await evaluate("document.querySelector('label[for=royalRecoveryCode]').textContent")).includes('पुष्टि बाकी'));
+    await evaluate("document.querySelector('.royal-recovery-generate').click();true");
+    await eventually(()=>evaluate("document.querySelector('#royalRecoveryDialog > .royal-recovery-status').dataset.state==='success'"),'Registration retry did not confirm');
+    assert.equal(await evaluate("document.getElementById('royalRecoveryCode').value"),registrationCandidate);
+    assert.equal(await evaluate("window.recoveryFixtureCalls.filter(c=>c.code).length"),2);
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('Denied')}}});document.execCommand=command=>{const f=document.getElementById('royalRecoveryCode');window.fixtureCopied=f.value.substring(f.selectionStart,f.selectionEnd);return command==='copy'};document.querySelector('#royalRecoveryDialog .royal-recovery-copy').click();true");
+    await eventually(()=>evaluate("document.querySelector('#royalRecoveryDialog .royal-recovery-copy').dataset.copied==='true'"),'Clipboard fallback not confirmed');
+    assert.equal(await evaluate("window.fixtureCopied"),registrationCandidate);
+    const codeLayout=await evaluate(`(()=>{const e=document.getElementById('royalRecoveryDialog'),f=document.getElementById('royalRecoveryCode'),b=e.querySelector('.royal-recovery-copy');const r=e.getBoundingClientRect();return {left:r.left,right:r.right,bottom:r.bottom,overflow:e.scrollWidth>e.clientWidth+2,field:f.getBoundingClientRect().width,copyHeight:b.getBoundingClientRect().height}})()`);
+    assert(!codeLayout.overflow && codeLayout.left>=-1 && codeLayout.right<=width+1 && codeLayout.bottom<=height+1 && codeLayout.field>100 && codeLayout.copyHeight>=44,'Code card overflow '+JSON.stringify(codeLayout));
+    await evaluate("document.querySelector('#royalRecoveryDialog .royal-recovery-close').click();document.getElementById('royalSeatRecoveryMenu').click();true");
+    assert.equal(await evaluate("document.getElementById('royalRecoveryCode').value"),registrationCandidate);
+    console.log('PASS recovery clipboard fallback, code registration retry and panel geometry '+width+'×'+height);
     console.log('PASS recovery shortcut, interrupted claim retry, recovered board and dialog '+width+'×'+height);
     await fetch('http://127.0.0.1:'+port+'/json/close/'+target.id).catch(()=>{});
   }

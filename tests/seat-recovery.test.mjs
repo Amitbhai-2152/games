@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {createMatch,buildPlayerView,applyAction,getServerAiActor} from '../multiplayer/engine.mjs';
 import {mapPlayerView, canSubmitBoardAction, powerCardPermission} from '../multiplayer/board-state.mjs';
-import {createRecoveryCode,parseRecoveryCode,hashRecoverySecret,stablePlayerId,buildControllerViews,changeSeatControl} from '../multiplayer/seat-recovery.mjs';
+import {createRecoveryCode,parseRecoveryCode,hashRecoverySecret,stablePlayerId,buildControllerViews,changeSeatControl,copyRecoveryCode,selectRecoveryCode} from '../multiplayer/seat-recovery.mjs';
 const host='10000000-0000-4000-8000-000000000001';
 const original='10000000-0000-4000-8000-000000000002';
 const replacement='10000000-0000-4000-8000-000000000003';
@@ -85,4 +85,15 @@ test('recovery migration mirrors, privilege restrictions, controller CAS, and pr
  assert.match(edge,/target\.user_id !== user\.id/);
  const client=readFileSync(new URL('../multiplayer/client.js',import.meta.url),'utf8');
  assert.match(client,/operation:'recovery-claim',roomId:old\.roomId,secret:old\.secret,nextSecret:next\.secret/);
+});
+
+test('recovery clipboard writes the entire key and falls back to selected text and native copy',async()=>{
+ const code=createRecoveryCode(room);let copied='',focusCount=0,selection=[];
+ const field={value:code,focus(){focusCount++},select(){selection=[0,code.length]},setSelectionRange(a,b){selection=[a,b]}};
+ assert.equal(await copyRecoveryCode(field,{navigator:{clipboard:{writeText:async value=>{copied=value}}},document:{}}),'copied');
+ assert.equal(copied,code);assert.equal(focusCount,0);
+ assert.equal(await copyRecoveryCode(field,{navigator:{clipboard:{writeText:async()=>{throw Error('Clipboard blocked')}}},document:{execCommand(command){assert.equal(command,'copy');assert.deepEqual(selection,[0,code.length]);return true}}}),'copied');
+ assert.equal(await copyRecoveryCode(field,{navigator:{},document:{execCommand:()=>false}}),'selected');
+ assert.deepEqual(selection,[0,code.length]);assert.equal(selectRecoveryCode(field),true);
+ assert.equal(await copyRecoveryCode({...field,value:''},{navigator:{},document:{}}),'empty');
 });
