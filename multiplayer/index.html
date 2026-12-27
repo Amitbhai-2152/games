@@ -30,7 +30,7 @@
 </div>
 </details></section><section id="room" hidden><h2>Royal chamber</h2><p id="inviteCode"></p><p id="myRole" aria-live="polite"></p><p id="identityWarning" role="status" hidden></p><button id="copy">Copy invitation link</button><h3>Players</h3><ul id="players"></ul><section id="hostConfig" hidden><h3>Host configuration</h3><label for="playerCount">Players</label><input id="playerCount" type="number" min="2" max="8" value="2"><label for="startingCash">Starting cash</label><select id="startingCash"><option value="15000">₹15,000</option><option value="25000">₹25,000</option><option value="40000">₹40,000</option></select><label for="jailRentAllowed">Jail rent rule</label><select id="jailRentAllowed"><option value="true">Rent is allowed</option><option value="false">Rent is disabled</option></select><label for="progressiveElimination">Progressive elimination</label><select id="progressiveElimination"><option value="true">Enabled</option><option value="false">Disabled</option></select><fieldset id="aiSeatsFieldset" style="border:1px solid #786340;border-radius:12px;padding:10px;margin:14px 0"><legend>AI seats</legend><div id="aiSeatChecks" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px"></div><small style="display:block;margin:6px 0 0;color:#c7c4bc;letter-spacing:normal">AI seats must be empty; human players keep their seats.</small></fieldset><button id="saveConfig" type="button">Save host configuration</button></section><button id="ready">Ready</button><button id="start" hidden>Start match</button><button class="secondary" id="back">Leave room</button></section><p id="status" role="status" aria-live="polite"></p><a href="../index.html">Return to original game</a></main><script type="module">
 import {createRoom,joinRoom,readRoom,setReady,setRoomConfig,leaveRoom,heartbeat,startMatch,subscribeToRoom,recoverPlayerSeat} from './client.js';
-import {parseRecoveryCode,createRecoveryCode,copyRecoveryCode,selectRecoveryCode} from './seat-recovery.mjs';
+import {parseRecoveryCode,createRecoveryCode,copyRecoveryCode,selectRecoveryCode, isReplacementRecoveryCode } from './seat-recovery.mjs';
 import {withTimeout} from './presentation-events.mjs';
 import {enterLobbyRoom,parseInvitationCode,verifyLobbyEntry} from './room-config.mjs';
 const el=id=>document.getElementById(id);
@@ -85,9 +85,8 @@ el('seatRecoverySubmit').onclick=async()=>{
   const slot='royal-pending-recovery:'+old.roomId;
   let saved=null;
   try{saved=sessionStorage.getItem(slot);}catch{}
-  const original=old.roomId+'.'+old.secret;
-  if(!recoveryPending||recoveryPending===original||parseRecoveryCode(recoveryPending).roomId!==old.roomId){
-   recoveryPending=saved&&saved!==original&&parseRecoveryCode(saved).roomId===old.roomId?saved:createRecoveryCode(old.roomId);
+  if(!isReplacementRecoveryCode(recoveryPending,old)){
+   recoveryPending=isReplacementRecoveryCode(saved,old)?saved:createRecoveryCode(old.roomId);
   }
   try{sessionStorage.setItem(slot,recoveryPending);}catch{}
   el('seatRecoveryNewCode').value=recoveryPending;

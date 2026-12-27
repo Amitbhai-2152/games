@@ -3,21 +3,44 @@ import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import {createMatch,buildPlayerView,applyAction,getServerAiActor} from '../multiplayer/engine.mjs';
 import {mapPlayerView, canSubmitBoardAction, powerCardPermission} from '../multiplayer/board-state.mjs';
-import {createRecoveryCode,parseRecoveryCode,hashRecoverySecret,stablePlayerId,buildControllerViews,changeSeatControl,copyRecoveryCode,selectRecoveryCode} from '../multiplayer/seat-recovery.mjs';
+import {createRecoveryCode,parseRecoveryCode,hashRecoverySecret,stablePlayerId,buildControllerViews,changeSeatControl,copyRecoveryCode,selectRecoveryCode,isReplacementRecoveryCode,recoveryRegistrationMessage} from '../multiplayer/seat-recovery.mjs';
 const host='10000000-0000-4000-8000-000000000001';
 const original='10000000-0000-4000-8000-000000000002';
 const replacement='10000000-0000-4000-8000-000000000003';
 const room='10000000-0000-4000-8000-000000000004';
 const members=[{user_id:host},{user_id:replacement,seat_player_id:original}];
 const state=()=>createMatch({memberIds:[host,original],hostId:host,rng:()=>.2});
-test('random recovery credentials have 256 bit entropy input, parse strictly, and are hashed before storage',async()=>{
+test('random recovery credentials have 128-bit random compact secrets, parse strictly, and are hashed before storage',async()=>{
  const codes=Array.from({length:200},()=>createRecoveryCode(room));
  assert.equal(new Set(codes).size,200);
  const parsed=parseRecoveryCode(codes[0]);
- assert.equal(parsed.roomId,room);assert.match(parsed.secret,/^[0-9a-f]{64}$/);
+ assert.equal(parsed.roomId,room);assert.match(parsed.secret,/^[0-9a-f]{32}$/);
+ assert.match(codes[0],/^R1-[A-Za-z0-9_-]{43}$/);assert.equal(codes[0].length,46);
  assert.match(await hashRecoverySecret(parsed.secret),/^[0-9a-f]{64}$/);
  assert.notEqual(await hashRecoverySecret(parsed.secret),parsed.secret);
  for(const bad of ['short',room+'.'+ 'x'.repeat(64),codes[0]+'x',codes[0]+'?secret=1']) assert.throws(()=>parseRecoveryCode(bad));
+});
+test('compact and legacy codes work with safe replacement retries and registration feedback',async()=>{
+ const legacy=room+'.'+'a'.repeat(64), old=parseRecoveryCode(legacy), newer=createRecoveryCode(room);
+ assert.equal(old.secret.length,64);
+ assert.deepEqual(parseRecoveryCode(legacy.toUpperCase()),old);
+ assert.equal(await hashRecoverySecret(old.secret),Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(old.secret))).toString('hex'));
+ assert.equal(isReplacementRecoveryCode(newer,old),true);
+ assert.equal(isReplacementRecoveryCode(legacy,old),false);
+ assert.equal(isReplacementRecoveryCode(newer,parseRecoveryCode(newer)),false);
+ assert.equal(isReplacementRecoveryCode('invalid',old),false);
+ assert.equal(isReplacementRecoveryCode(createRecoveryCode(host),old),false);
+ assert.throws(()=>parseRecoveryCode(room+'.'+'a'.repeat(32)));
+ assert.throws(()=>parseRecoveryCode(newer+'='));
+ // Last base64 character must have zero padding bits.
+ const set='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+ const last=set.indexOf(newer.at(-1));
+ assert.equal(last%4,0);
+ assert.throws(()=>parseRecoveryCode(newer.slice(0,-1)+set[last+1]));
+ assert.match(recoveryRegistrationMessage({context:{status:503}}),/सर्वर अपडेट/);
+ assert.match(recoveryRegistrationMessage({context:{status:429}}),/एक मिनट/);
+ assert.match(recoveryRegistrationMessage(new Error('secret must not appear')), /इसी कोड/);
+ assert(!recoveryRegistrationMessage(new Error('secret must not appear')).includes('secret'));
 });
 test('recovered controller sees same seat, financial state, cards and private trade; former controller cannot use new view',()=>{
  const s=state();s.phase='PRE_ROLL';s.currentPlayerIndex=1;s.players[1].cash=4321;s.ownership[1]={ownerId:original,houses:0,mortgaged:false};

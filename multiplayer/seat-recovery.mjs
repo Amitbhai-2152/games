@@ -1,18 +1,49 @@
 // Stable game identity is independent from the authenticated controller.
-// The recovery code is a 256-bit bearer secret; never place it in a URL or log.
+// A compact code contains the room UUID and a 128-bit random bearer secret.
+// Legacy 256-bit secrets remain valid. Never place either format in URLs or logs.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const SECRET = /^[0-9a-f]{64}$/;
+const SECRET = /^(?:[0-9a-f]{32}|[0-9a-f]{64})$/;
+const hex = bytes => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+const encodeCompact = bytes => 'R1-' + btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 export const validRecoveryUuid = value => typeof value === 'string' && UUID.test(value);
 export const validRecoverySecret = value => typeof value === 'string' && SECRET.test(value);
 export function parseRecoveryCode(value) {
-  const parts = String(value ?? '').trim().toLowerCase().split('.');
-  if (parts.length !== 2 || !validRecoveryUuid(parts[0]) || !validRecoverySecret(parts[1])) throw new Error('Invalid recovery code');
+  const code = String(value ?? '').trim();
+  if (/^R1-[A-Za-z0-9_-]{43}$/.test(code)) {
+    const bytes = Uint8Array.from(atob(code.slice(3).replace(/-/g,'+').replace(/_/g,'/')+'='), c => c.charCodeAt(0));
+    if (bytes.length !== 32 || encodeCompact(bytes) !== code) throw new Error('Invalid recovery code');
+    const room = hex(bytes.slice(0,16));
+    const roomId = [room.slice(0,8),room.slice(8,12),room.slice(12,16),room.slice(16,20),room.slice(20)].join('-');
+    return {roomId, secret:hex(bytes.slice(16))};
+  }
+  const parts = code.toLowerCase().split('.');
+  if (parts.length !== 2 || !validRecoveryUuid(parts[0]) || !/^[0-9a-f]{64}$/.test(parts[1])) throw new Error('Invalid recovery code');
   return { roomId: parts[0], secret: parts[1] };
 }
 export function createRecoveryCode(roomId) {
   if (!validRecoveryUuid(roomId)) throw new Error('Invalid match');
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return roomId + '.' + Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  const bytes = new Uint8Array(32);
+  bytes.set(Uint8Array.from(roomId.replace(/-/g,'').match(/../g), pair => parseInt(pair,16)));
+  bytes.set(crypto.getRandomValues(new Uint8Array(16)),16);
+  return encodeCompact(bytes);
+}
+export function isReplacementRecoveryCode(value, old) {
+  try {
+    const candidate = parseRecoveryCode(value);
+    return candidate.roomId === old.roomId && candidate.secret !== old.secret;
+  } catch { return false; }
+}
+export function recoveryRegistrationMessage(error) {
+  switch (error?.context?.status) {
+    case 400: case 404: case 503:
+      return 'रिकवरी सेवा अभी उपलब्ध नहीं है या अनुरोध अस्वीकार हुआ। सर्वर अपडेट जाँचें। यह कोड अभी मान्य नहीं है।';
+    case 401: case 403:
+      return 'रिकवरी कोड की पुष्टि नहीं हुई। अपना कनेक्शन और मूल खिलाड़ी सेशन जाँचकर फिर प्रयास करें।';
+    case 429:
+      return 'बहुत अधिक प्रयास हुए हैं। एक मिनट बाद इसी कोड का पंजीकरण फिर करें।';
+    default:
+      return 'कोड की पुष्टि बाकी है। कनेक्शन जाँचकर इसी कोड का पंजीकरण फिर करें।';
+  }
 }
 export async function hashRecoverySecret(secret) {
   if (!validRecoverySecret(secret)) throw new Error('Invalid recovery key');

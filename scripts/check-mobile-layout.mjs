@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, extname, sep } from 'node:path';
 import { createMatch, buildPlayerView } from '../multiplayer/engine.mjs';
 import { mapPlayerView } from '../multiplayer/board-state.mjs';
-import { buildControllerViews } from '../multiplayer/seat-recovery.mjs';
+import { buildControllerViews, createRecoveryCode } from '../multiplayer/seat-recovery.mjs';
 
 const executable = [process.env.CHROME_BIN, 'google-chrome', 'chromium', 'chromium-browser']
   .filter(Boolean).find(name => spawnSync(name, ['--version'], {stdio:'ignore'}).status === 0);
@@ -23,12 +23,13 @@ const recoveringState=createMatch({memberIds:[recoveryHost,original],hostId:reco
 recoveringState.currentPlayerIndex=1;recoveringState.phase='PRE_ROLL';
 const recoveredView=buildControllerViews(recoveringState,[{user_id:recoveryHost},{user_id:replacement,seat_player_id:original}],buildPlayerView)[1].view;
 const recoveryMock=`
+import {parseRecoveryCode} from './seat-recovery.mjs';
 const row=${JSON.stringify({revision:recoveringState.revision,view_state:recoveredView})};
 window.recoveryFixtureCalls=[];
 export async function recoverPlayerSeat(old,next){
  window.recoveryFixtureCalls.push({old,next});
  if(window.recoveryFixtureCalls.length===1)throw new Error('Simulated connection interruption');
- return {roomId:old.trim().split('.')[0],recovered:true};
+ return {roomId:parseRecoveryCode(old).roomId,recovered:true};
 }
 export async function registerRecoveryCode(code){window.recoveryFixtureCalls.push({code});if(window.recoveryFixtureCalls.filter(c=>c.code).length===1)throw new Error('Simulated registration interruption');return {registered:true};}
 export async function readSeatRoster(){return {hostId:'${recoveryHost}',status:'IN_MATCH',members:[{user_id:'${recoveryHost}',display_name:'Host',connected:true,last_seen_at:new Date().toISOString(),seat:0},{user_id:'${replacement}',seat_player_id:'${original}',display_name:'Guest',connected:true,last_seen_at:new Date().toISOString(),seat:1}]};}
@@ -177,7 +178,7 @@ try {
     assert.equal(new URL(link).search,'?recover=1');
     await evaluate("document.getElementById('royalRecoverWithCode').click();true");
     await eventually(()=>evaluate("location.pathname.endsWith('/multiplayer/index.html') && document.getElementById('seatRecoveryEntry')?.open && typeof window.recoveryFixtureCalls!=='undefined'"),'Recovery shortcut did not open lobby');
-    await evaluate(`document.getElementById('seatRecoveryCode').value=${JSON.stringify(recoveryRoom+'.'+'a'.repeat(64))};document.getElementById('seatRecoverySubmit').click();true`);
+    await evaluate(`document.getElementById('seatRecoveryCode').value=${JSON.stringify(width<400?createRecoveryCode(recoveryRoom):recoveryRoom+'.'+'a'.repeat(64))};document.getElementById('seatRecoverySubmit').click();true`);
     await eventually(()=>evaluate("document.getElementById('seatRecoveryMessage').textContent.includes('Recovery not confirmed')"),'Interrupted claim did not report retry');
     const pending=await evaluate("document.getElementById('seatRecoveryNewCode').value");
     await evaluate("document.getElementById('seatRecoverySubmit').click();true");
@@ -200,7 +201,7 @@ try {
     await evaluate("window.confirm=()=>true;document.querySelector('.royal-recovery-generate').click();true");
     await eventually(()=>evaluate("document.querySelector('.royal-recovery-generate').textContent.includes('पंजीकरण फिर')"),'Registration failure did not offer retry');
     const registrationCandidate=await evaluate("document.getElementById('royalRecoveryCode').value");
-    assert(registrationCandidate.length===101);
+    assert(registrationCandidate.length===46);
     assert((await evaluate("document.querySelector('label[for=royalRecoveryCode]').textContent")).includes('पुष्टि बाकी'));
     await evaluate("document.querySelector('.royal-recovery-generate').click();true");
     await eventually(()=>evaluate("document.querySelector('#royalRecoveryDialog > .royal-recovery-status').dataset.state==='success'"),'Registration retry did not confirm');

@@ -20,7 +20,7 @@ import {
   powerCardPermission
 } from './board-state.mjs';
 import { collectPresentationEvents, collectPresentationSnapshot, createConfirmedRollPresenter, createMultiplayerBroadcastHistory, createPresentationEventGate, createWorkflowDismissalTracker, createAuctionRevealController, withTimeout } from './presentation-events.mjs';
-import { createRecoveryCode, stablePlayerId, copyRecoveryCode, selectRecoveryCode } from './seat-recovery.mjs';
+import { createRecoveryCode, stablePlayerId, copyRecoveryCode, selectRecoveryCode, recoveryRegistrationMessage } from './seat-recovery.mjs';
 import { createManualDialogueReceiver, createMemeEchoGate } from './manual-dialogue.mjs';
 
 const roomId = new URL(location.href).searchParams.get('multiplayerRoom');
@@ -997,7 +997,7 @@ if (roomId) {
       showRecoveryCode();
       setRecoveryMessage('कोड तैयार है। इसे कॉपी करके सुरक्षित रखें।','success');
     }catch(e){
-      setRecoveryMessage('कोड अभी पंजीकृत नहीं हुआ। वही कोड दोबारा रजिस्टर करने के लिए फिर प्रयास करें।','error');
+      setRecoveryMessage(recoveryRegistrationMessage(e),'error');
     }
     finally{recoveryControlBusy=false;generateButton.disabled=false;generateButton.textContent=recoveryCandidate?'पंजीकरण फिर से करें':'नया निजी कोड बनाएँ';}
   },'royal-recovery-generate');

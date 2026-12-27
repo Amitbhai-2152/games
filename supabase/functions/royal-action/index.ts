@@ -125,6 +125,7 @@ Deno.serve(async request => {
       const { error } = await admin.rpc('royal_register_seat_recovery', {
         p_room_id: roomId, p_actor_id: user.id, p_key_hash: hash
       });
+      if (error && ['PGRST202','42883'].includes(error.code)) return respond({ error: 'Recovery service is not installed' }, 503);
       return error ? respond({ error: 'Recovery unavailable' }, 409) : respond({ roomId, registered: true });
     }
     const { data: members, error: membersError } = await admin.from('royal_members')
