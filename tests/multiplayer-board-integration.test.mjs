@@ -1988,3 +1988,80 @@ test('foreground watchdog coalesces heartbeats and reads even when realtime repo
   sandbox.currentView.phase='GAME_OVER';sandbox.heartbeatAndRecover();
   assert.equal(beats,2);
 });
+
+test('RBI workout renders real server views through mortgage, insolvency, reconnect and match continuation', async () => {
+  const { createMatch, applyAction, buildPlayerView, BOARD_SPACES, mortgagePrincipal } = await import('../multiplayer/engine.mjs');
+  const ids = Array.from({length:3}, (_,i) => `10000000-0000-4000-8000-00000000000${i+1}`);
+  const extract = (start, end) => originalGameHtml.slice(originalGameHtml.indexOf(start), originalGameHtml.indexOf(end, originalGameHtml.indexOf(start)));
+  const renderer = extract('window.royalStartMultiplayerBoard = function (state)', 'window.royalAppendMultiplayerHistory = function');
+  const workout = extract('function renderRbiWorkoutModalContent(', 'function updateRbiWorkoutModalUI(');
+  const report = extract('window.royalRenderMultiplayerRbiReport = function', 'window.royalBeginMultiplayerRoll = function');
+  function browserHarness() {
+    const nodes = new Map(), won = [];
+    function element() {
+      const classes = new Set(['hidden']);
+      return { textContent:'', innerHTML:'', value:'', disabled:false, children:[],
+        classList:{add: (...names)=>names.forEach(n=>classes.add(n)),remove:(...names)=>names.forEach(n=>classes.delete(n)),contains:n=>classes.has(n),toggle(n,v){if(v)classes.add(n);else classes.delete(n);}},
+        append(...items){this.children.push(...items);},replaceChildren(){this.children=[];} };
+    }
+    const get = id => { if (!nodes.has(id)) nodes.set(id,element());return nodes.get(id); };
+    const context = {
+      window:{},document:{body:element(),getElementById:get,createElement:element},navigator:{},
+      ensureInitialBoardShell(){},syncMobileMultiplayerShell(){},multiplayerMovementCleanup:null,
+      royalMultiplayerBoardInitialized:false,setupConfig:{slots:[]},gameState:{},
+      WORLD_EVENTS_POOL:[],restoreMultiplayerBroadcastHistory(){},
+      multiplayerArchivedHistory:{ledger:[],dice:[]},renderMultiplayerRevision(){},syncMobileContextActions(){},
+      renderVictoryPresentation(player){won.push(player?.serverId??null);},
+      formatRupee: value => `₹${value}`,BOARD_SPACES,
+      canMortgageSpace:()=>true,canSellEvenlyOnSpace:()=>({allowed:true}),
+      getPlayerRecoveryPotential(player){
+        const assets=Object.entries(context.gameState.ownership).filter(([,p])=>p.ownerId===player.id&&!p.mortgaged);
+        return {maxPossibleCash:player.cash+assets.reduce((sum,[id])=>sum+mortgagePrincipal(BOARD_SPACES[id]),0)+(player.rescueUsed?0:2000)};
+      }
+    };
+    vm.createContext(context);
+    vm.runInContext(workout+report+renderer, context);
+    return {get,won,render(state,id){context.window.royalStartMultiplayerBoard(mapPlayerView(buildPlayerView(state,id),id));}};
+  }
+  for (const seats of [2,3]) {
+    let state=createMatch({memberIds:ids.slice(0,seats),hostId:ids[0],progressiveElimination:true});
+    state.round=4;state.currentPlayerIndex=seats-1;state.phase='POST_ROLL';
+    state.players[0].cash=0;state.players[0].rescueUsed=true;state.players[0].rbiHearingPending=true;
+    state.ownership={1:{ownerId:ids[0],houses:0,buildCosts:[],mortgaged:false}};
+    const act=(actorId,actionType,payload={})=>{state=applyAction(state,{actionId:crypto.randomUUID(),actorId,actionType,payload:{expectedRevision:state.revision,...payload}}).state;};
+    act(ids[seats-1],'END_TURN');
+    assert.equal(state.phase,'RBI_WORKOUT');
+    const affected=browserHarness(), observer=browserHarness();
+    affected.render(state,ids[0]);
+    assert.equal(affected.get('rbiWorkoutModal').classList.contains('hidden'),false);
+    assert.equal(affected.get('rbiWorkoutDueAmount').textContent,'₹1500');
+    assert.equal(affected.get('rbiWorkoutPayFeeBtn').disabled,true);
+    assert.match(affected.get('rbiWorkoutAssetsList').innerHTML,/handleRbiWorkoutMortgage/);
+    observer.render(state,ids[1]);
+    assert.equal(observer.get('rbiWorkoutModal').classList.contains('hidden'),true);
+    act(ids[0],'TOGGLE_MORTGAGE',{spaceId:1});
+    affected.render(state,ids[0]);
+    assert.equal(affected.get('rbiWorkoutCurrentCash').textContent,`₹${state.players[0].cash}`);
+    const reconnected=browserHarness();
+    reconnected.render(state,ids[0]);
+    assert.equal(reconnected.get('rbiWorkoutDueAmount').textContent,'₹1500');
+    assert.equal(reconnected.get('rbiWorkoutInsolvencyBtn').disabled,false);
+    act(ids[0],'DECLARE_RBI_INSOLVENCY');
+    assert.equal(state.players[0].bankrupt,true);
+    assert.equal(state.ownership[1],undefined);
+    affected.render(state,ids[0]);observer.render(state,ids[1]);
+    assert.equal(affected.get('rbiWorkoutModal').classList.contains('hidden'),true);
+    assert.equal(observer.get('rbiWorkoutModal').classList.contains('hidden'),true);
+    if (seats===2) {
+      assert.equal(state.phase,'GAME_OVER');
+      assert.deepEqual(observer.won,[ids[1]]);
+    } else {
+      assert.equal(state.phase,'RBI_AUDIT_REPORT');
+      assert.equal(observer.get('rbiAuditModal').classList.contains('hidden'),false);
+      act(ids[1],'FINALIZE_RBI_AUDIT');
+      observer.render(state,ids[1]);
+      assert.equal(state.phase,'PRE_ROLL');
+      assert.equal(observer.get('rbiAuditModal').classList.contains('hidden'),true);
+    }
+  }
+});
