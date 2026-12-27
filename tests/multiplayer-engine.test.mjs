@@ -2384,4 +2384,45 @@ test('live auction mixed AI never exceeds cash, has bounded AI progress, and res
   }
 });
 
+test('final normal bankruptcy ends immediately without an extra round, RBI charge or AI turn', () => {
+  for (const aiWinner of [false,true]) {
+    const ids=['10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002'];
+    const state=createMatch({memberIds:ids,hostId:ids[0],progressiveElimination:true});
+    state.round=4;state.currentPlayerIndex=1;state.phase='DEBT_SETTLEMENT';
+    state.players[0].isAI=aiWinner;state.players[1].cash=0;state.players[1].rescueUsed=true;
+    state.pendingDebt={playerId:ids[1],creditorId:null,amount:5000,reason:'Bank debt'};
+    const request={actionId:crypto.randomUUID(),actorId:ids[1],actionType:'CONFIRM_BANKRUPTCY',payload:{expectedRevision:0,confirm:true},autoRunAI:true,rng:()=>0.5};
+    const result=applyAction(state,request), final=result.state;
+    assert.equal(final.phase,'GAME_OVER');assert.equal(final.status,'FINISHED');
+    assert.equal(final.round,4,'no new round after final bankruptcy');
+    assert.equal(final.players[0].cash,state.players[0].cash,'no extra fee or AI purchase after victory');
+    assert.equal(final.rollAuditLog.length,state.rollAuditLog.length);
+    assert.equal(final.rbiAudit,state.rbiAudit);
+    assert.equal(final.actionLog.length,1);
+    assert.equal(JSON.stringify(applyAction(final,request).state),JSON.stringify(final));
+    assert.throws(()=>applyAction(final,{actionId:crypto.randomUUID(),actorId:ids[0],actionType:'ROLL_DICE',payload:{expectedRevision:final.revision}}),/not active/i);
+  }
+});
+
+test('an already-started RBI audit must resolve the last outstanding player before victory or draw', () => {
+  const ids=['10000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002'];
+  for(const lastCanRescue of [false,true]){
+    let state=createMatch({memberIds:ids,hostId:ids[0],progressiveElimination:true});
+    state.round=4;state.currentPlayerIndex=1;state.phase='POST_ROLL';
+    state.players.forEach(p=>{p.cash=0;p.rescueUsed=true;});
+    state.players[1].rescueUsed=!lastCanRescue;
+    const act=(actorId,actionType,payload={})=>{state=applyAction(state,{actionId:crypto.randomUUID(),actorId,actionType,payload:{expectedRevision:state.revision,...payload}}).state;};
+    act(ids[1],'END_TURN');assert.equal(state.phase,'RBI_WORKOUT');
+    act(ids[0],'DECLARE_RBI_INSOLVENCY');
+    assert.equal(state.phase,'RBI_WORKOUT','do not crown a player with an unresolved audit decision');
+    assert.equal(state.status,'IN_MATCH');assert.equal(state.rbiAudit.queue[state.rbiAudit.queueIdx],ids[1]);
+    assert.equal(buildPlayerView(state,ids[1]).rbiAudit.licenseFee,1000);
+    if(lastCanRescue){act(ids[1],'USE_RESCUE_LOAN');act(ids[1],'PAY_RBI_LICENSE');}
+    else act(ids[1],'DECLARE_RBI_INSOLVENCY');
+    assert.equal(state.status,'FINISHED');assert.equal(state.phase,'GAME_OVER');
+    assert.equal(state.players.filter(p=>!p.bankrupt).length,lastCanRescue?1:0);
+    assert.equal(state.rbiAudit.reportRows.length,2);
+  }
+});
+
 console.log(`RESULT ${passed} multiplayer engine security tests passed`);

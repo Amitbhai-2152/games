@@ -11585,17 +11585,34 @@
                 document.getElementById('victoryFooterNote').textContent = 'एक बाज़ार। अनेक व्यापारी। एक सम्राट।';
             }
 
+            // Recovery can render a finished match more than once. Leave
+            // the result underneath an already-running cinematic.
+            if (typeof window !== 'undefined' && window.__royalCinematicActive) {
+                modal.classList.add('hidden');
+                return;
+            }
             modal.classList.remove('hidden');
             const primaryAction = document.getElementById('victoryNewGameButton');
             if (primaryAction && typeof primaryAction.focus === 'function') primaryAction.focus();
             if (typeof window !== 'undefined' && typeof window.royalPlayEnding === 'function') {
                 const multiplayer = window.__royalMultiplayerActive === true;
-                window.royalPlayEnding({
-                    phase: gameState.phase,
-                    multiplayer,
-                    authoritative: multiplayer && gameState.phase === 'GAME_OVER',
-                    key: multiplayer ? window.__royalAuthoritativeRoomId : gameState.cinematicId
-                });
+                try {
+                    window.royalPlayEnding({
+                        phase: gameState.phase,
+                        multiplayer,
+                        authoritative: multiplayer && gameState.phase === 'GAME_OVER',
+                        key: multiplayer ? window.__royalAuthoritativeRoomId : gameState.cinematicId
+                    });
+                } catch (error) {
+                    // A presentation or browser-media failure is not a failed
+                    // match recovery. Keep the authoritative final results usable.
+                    window.__royalCinematicActive = false;
+                    const ending = document.getElementById('royalEnding');
+                    if (ending) ending.hidden = true;
+                    modal.classList.remove('hidden');
+                    if (primaryAction && typeof primaryAction.focus === 'function') primaryAction.focus();
+                    console.warn('Ending cinematic unavailable; final results remain accessible.', error);
+                }
             }
         }
 
@@ -12718,7 +12735,7 @@
                 renderAuctionModal();
                 if (sameBiddingAuction && currentBidInput && !currentBidInput.disabled) currentBidInput.value = draftBid;
                 document.getElementById('auctionModal').classList.remove('hidden');
-            } else if (gameState.auction?.stage !== 'REVEAL') {
+            } else if (state.phase === 'GAME_OVER' || gameState.auction?.stage !== 'REVEAL') {
                 document.getElementById('auctionModal').classList.add('hidden');
             }
             if (state.phase === 'TRADE_RESPONSE' && gameState.pendingTradeOffer?.recipientId === state.currentUserIndex) {
@@ -12734,7 +12751,7 @@
             if (state.phase === 'RBI_WORKOUT' && gameState.rbiAuditContext?.currentHumanWorkoutPlayerId === state.currentUserIndex) {
                 const player = state.players[state.currentUserIndex];
                 const surcharge = player.rbiHearingPending ? 500 : 0;
-                renderRbiWorkoutModalContent(player, state.rbiAuditContext.licenseFee + surcharge, surcharge);
+                renderRbiWorkoutModalContent(player, gameState.rbiAuditContext.licenseFee + surcharge, surcharge);
                 document.getElementById('rbiWorkoutModal').classList.remove('hidden');
             } else {
                 document.getElementById('rbiWorkoutModal').classList.add('hidden');

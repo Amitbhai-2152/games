@@ -740,7 +740,7 @@ if (roomId) {
     currentView = mapped;
     try {
       window.royalStartMultiplayerBoard(mapped);
-      auctionReveal.update(mapped.auction);
+      auctionReveal.update(mapped.phase === 'GAME_OVER' ? null : mapped.auction);
       updateControls(mapped);
     } catch (error) {
       renderIncomplete = true;
@@ -755,7 +755,17 @@ if (roomId) {
     try { window.royalPlayMultiplayerPresentation?.(presentationEvents.filter(acceptPresentationEvent)); }
     catch (error) { console.warn('Optional presentation failed', error); }
 
-    if (transition) {
+    if (mapped.phase === 'GAME_OVER') {
+      // No delayed dice or movement callback may alter final results or
+      // compete with the ending cinematic after authoritative completion.
+      visualGeneration += 1;
+      rollingStartedAt = 0;
+      visualBusy = false;
+      visualActivity = '';
+      confirmedRollPresenter.cancel();
+      window.royalCancelMultiplayerMovement?.();
+      confirmedRollPresenter.settle(mapped.lastDice, mapped.revision);
+    } else if (transition) {
       // Preserve the local tumble awaiting its first confirmation, but cancel
       // an older confirmed presentation when a newer roll supersedes it.
       if (visualActivity === 'rolling' && !rollingStartedAt) confirmedRollPresenter.cancel();

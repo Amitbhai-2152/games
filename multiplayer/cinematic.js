@@ -178,8 +178,10 @@ window.royalPlayEnding = ({ phase, multiplayer = false, authoritative = false, k
     void displayFor(root).requestFromGesture();
     runIntro(root, lifecycle);
   };
-  root.querySelector('[data-action="menu"]').onclick = async () => {
-    await displayFor(root).restore();
+  root.querySelector('[data-action="menu"]').onclick = () => {
+    // A mobile fullscreen/orientation request may never settle. Navigation
+    // must not wait for a browser API; page exit also releases fullscreen.
+    void displayFor(root).restore().catch(() => {});
     window.location.assign('./index.html');
   };
   window.royalMemeAudio?.closePanel?.();

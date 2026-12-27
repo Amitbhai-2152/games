@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve, extname, sep } from 'node:path';
-import { createMatch, buildPlayerView } from '../multiplayer/engine.mjs';
+import { createMatch, applyAction, buildPlayerView } from '../multiplayer/engine.mjs';
 import { mapPlayerView } from '../multiplayer/board-state.mjs';
 import { buildControllerViews, createRecoveryCode } from '../multiplayer/seat-recovery.mjs';
 
@@ -154,6 +154,41 @@ try {
       assert(metrics.board.w>0,msg+' board hidden');
     }
     console.log('PASS rendered '+msg+' compact='+compact);
+    if (width===390 || width===1440) {
+      // Exercise the actual browser DOM and cinematic, not a stubbed victory
+      // renderer. On mobile both players default; on desktop one survives.
+      let endState=createMatch({memberIds:ids,hostId:ids[0],progressiveElimination:true,rng:()=>.5});
+      endState.round=4;endState.currentPlayerIndex=1;endState.phase='POST_ROLL';
+      endState.players.forEach((p,i)=>{p.bankrupt=i>1;p.cash=0;p.rescueUsed=true;});
+      endState.players[1].rescueUsed=width===1440?false:true;
+      const act=(actorId,actionType)=>{endState=applyAction(endState,{actionId:crypto.randomUUID(),actorId,actionType,payload:{expectedRevision:endState.revision}}).state;};
+      act(ids[1],'END_TURN');
+      act(ids[0],'DECLARE_RBI_INSOLVENCY');
+      assert.equal(endState.phase,'RBI_WORKOUT',msg+' last audit still unresolved');
+      const render=async()=>evaluate(`window.__royalAuthoritativeRoomId='ending-fixture-${width}';window.royalStartMultiplayerBoard(${JSON.stringify(mapPlayerView(buildPlayerView(endState,ids[1]),ids[1]))});true`);
+      await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+      await evaluate("window.royalMemeAudio?.closePanel?.();true");
+      await eventually(()=>evaluate("typeof window.royalPlayEnding==='function'"),'Cinematic module did not load');
+      await render();
+      assert.equal(await evaluate("!document.getElementById('rbiWorkoutModal').classList.contains('hidden')"),true,msg+' last audit modal missing');
+      assert.equal(await evaluate("window.__royalCinematicActive===true"),false,msg+' premature ending');
+      if(width===1440){act(ids[1],'USE_RESCUE_LOAN');await render();act(ids[1],'PAY_RBI_LICENSE');}
+      else act(ids[1],'DECLARE_RBI_INSOLVENCY');
+      assert.equal(endState.phase,'GAME_OVER');
+      await render();
+      await eventually(()=>evaluate("window.__royalCinematicActive===true && document.getElementById('royalEnding')?.dataset.stage==='video'"),'Final cinematic did not reach video');
+      // This fixture server deliberately does not serve MP4 media. The
+      // explicit skip path must remain usable even when media is unavailable.
+      await evaluate("document.querySelector('#royalEnding [data-action=skip]').click();true");
+      await eventually(()=>evaluate("document.getElementById('royalEnding')?.dataset.stage==='closing'"),'Closing screen not available');
+      assert.equal(await evaluate("document.querySelector('#royalEnding [data-scene=closing] h1').textContent"),'THE END');
+      await evaluate("document.querySelector('#royalEnding [data-action=results]').click();true");
+      const result=await evaluate("({result:document.getElementById('victoryModal').dataset.result,hidden:document.getElementById('victoryModal').classList.contains('hidden'),workout:document.getElementById('rbiWorkoutModal').classList.contains('hidden'),active:window.__royalCinematicActive})");
+      assert.deepEqual(result,{result:width===390?'draw':'champion',hidden:false,workout:true,active:false});
+      await render();
+      assert.equal(await evaluate("window.__royalCinematicActive===true"),false,msg+' replay on repeated final view');
+      console.log('PASS rendered terminal audit, cinematic fallback and final results '+msg);
+    }
     await fetch('http://127.0.0.1:'+port+'/json/close/'+target.id).catch(()=>{});
   }
   // Real lobby/board modules with a synthetic authenticated transport. Never
