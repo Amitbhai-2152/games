@@ -731,6 +731,10 @@ function resolveBankruptcy(state, player, rng) {
   player.bankrupt = true;
   state.pendingDebt = null;
   recordLedger(state, player.id, 'दिवालियापन घोषित', -before, before, 0, creditor?.name || 'भारतीय रिज़र्व बैंक');
+  // Ordinary bankruptcy ends the match immediately when there is no rival.
+  // Do not advance a round, charge an unrelated RBI fee, or resume a gift
+  // continuation after the final opponent has already been eliminated.
+  if (state.players.filter(item => !item.bankrupt).length <= 1) return;
   if (debt.continuation?.kind === 'GIFT') {
     continueGiftSequence(state, debt.continuation);
   } else if (debt.continuation?.kind === 'RETURN_PHASE') {
@@ -1546,6 +1550,18 @@ function runAiAutomation(state, rng, actionEntries, historyEntries, now = Date.n
   if (getAiActorForPhase(state, now) === initialActorId) throw new Error('AI action limit exceeded');
 }
 
+function finishIfTerminal(state) {
+  if (state.players.filter(item => !item.bankrupt).length > 1) return false;
+  // Unlike a normal debt, an RBI audit charges every queued participant.
+  // An unresolved last participant may still pay or become insolvent, so
+  // declaring a champion before the existing audit concludes is incorrect.
+  if (state.phase === 'RBI_WORKOUT' && state.rbiAudit?.queue?.[state.rbiAudit.queueIdx] &&
+      state.players.some(player => player.id === state.rbiAudit.queue[state.rbiAudit.queueIdx] && !player.bankrupt)) return false;
+  state.status = 'FINISHED';
+  state.phase = 'GAME_OVER';
+  return true;
+}
+
 export function applyAction(current, {
   actionId,
   actorId,
@@ -2208,14 +2224,9 @@ export function applyAction(current, {
   const historyBeforeAutomation = generatedHistoryEntries;
   const aiActionEntries = [];
   const aiHistoryEntries = [];
-  if (actionType === 'RUN_AI_TURN' || autoRunAI) runAiAutomation(state, rng, aiActionEntries, aiHistoryEntries, now);
-  const alive = state.players.filter(item => !item.bankrupt);
-  if (alive.length === 1) {
-    state.status = 'FINISHED';
-    state.phase = 'GAME_OVER';
-  } else if (alive.length === 0) {
-    state.status = 'FINISHED';
-    state.phase = 'GAME_OVER';
+  if (!finishIfTerminal(state) && (actionType === 'RUN_AI_TURN' || autoRunAI)) {
+    runAiAutomation(state, rng, aiActionEntries, aiHistoryEntries, now);
+    finishIfTerminal(state);
   }
   const historyEntries = (actionType === 'RUN_AI_TURN' || autoRunAI)
     ? [...historyBeforeAutomation, ...aiHistoryEntries]
