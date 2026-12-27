@@ -1500,6 +1500,128 @@ test('deterministic multi-turn simulation preserves state and economic invariant
   assert.ok(actionNumber >= 100, `simulation ended too early (${actionNumber} actions)`);
 });
 
+test('eight-human long live-auction match survives deadline reconnects and preserves capacity and economics', () => {
+  const ids=Array.from({length:8},(_,i)=>'10000000-0000-4000-8000-'+String(i+1).padStart(12,'0'));
+  let clock=100000, auctions=0;
+  let seed = 73;
+  let state = createMatch({
+    memberIds: ids, hostId: ids[0], startingCash: 40000,
+    progressiveElimination: true, auctionMode: 'LIVE'
+  });
+  let actionNumber = 0;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const act = (actorId, actionType, payload = {}) => {
+    actionNumber += 1;
+    const actionId = `00000000-0000-4000-8000-${String(actionNumber).padStart(12, '0')}`;
+    state = applyAction(state, {
+      actionId, actorId, actionType,
+      payload: { ...payload, expectedRevision: state.revision }, rng, now: clock
+    }).state;
+  };
+  const verify = () => {
+    assert.equal(state.actionLog.length, Math.min(state.revision, 128));
+    assert.equal(new Set(state.actionLog.map(entry => entry.actionId)).size, state.actionLog.length);
+    for (const player of state.players) {
+      assert.ok(Number.isSafeInteger(player.cash) && player.cash >= 0);
+    }
+    for (const [spaceId, property] of Object.entries(state.ownership)) {
+      assert.ok(BOARD_SPACES[Number(spaceId)]);
+      assert.ok(['city', 'utility'].includes(BOARD_SPACES[Number(spaceId)].type));
+      assert.ok(state.players.some(player => player.id === property.ownerId && !player.bankrupt));
+      assert.ok(Number.isInteger(property.houses) && property.houses >= 0 && property.houses <= 4);
+    }
+    if (state.status === 'IN_MATCH') {
+      assert.ok(!state.players[state.currentPlayerIndex].bankrupt);
+    } else {
+      assert.equal(state.phase, 'GAME_OVER');
+    }
+  };
+
+  for (let step = 0; step < 600 && state.status === 'IN_MATCH'; step++) {
+    const player = state.players[state.currentPlayerIndex];
+    if (state.phase === 'PRE_ROLL') {
+      act(player.id, 'ROLL_DICE');
+    } else if (state.phase === 'ACTION_DECISION') {
+      const space = BOARD_SPACES[player.position];
+      if (actionNumber % 3 !== 0 && player.cash >= space.price + 10000) act(player.id, 'BUY_PROPERTY');
+      else act(player.id, 'PASS_PROPERTY');
+    } else if (state.phase === 'AUCTION') {
+      const a=state.auction;
+      // A bidder submits once, then everyone except an observer stops sending
+      // actions. Reconnecting after the authoritative deadline settles once.
+      const bidder=a.activeBidders.find(id=>state.players.find(p=>p.id===id).cash>=a.minimumBid);
+      if (a.leaderId===null && bidder) act(bidder,'AUCTION_BID',{workflowId:a.workflowId,bid:a.minimumBid});
+      else {
+        clock=state.auction.deadline+1;
+        act(ids.find(id=>!state.players.find(p=>p.id===id).bankrupt),'AUCTION_CLOSE',{workflowId:a.workflowId});
+        auctions++;
+      }
+    } else if (state.phase === 'POST_ROLL') {
+      act(player.id, 'END_TURN');
+    } else if (state.phase === 'DEBT_SETTLEMENT') {
+      const debtor = state.players.find(item => item.id === state.pendingDebt.playerId);
+      if (debtor.cash < state.pendingDebt.amount && !debtor.rescueUsed) {
+        act(debtor.id, 'USE_RESCUE_LOAN');
+      } else if (debtor.cash >= state.pendingDebt.amount) {
+        act(debtor.id, 'COMPLETE_DEBT_PAYMENT');
+      } else {
+        const ownedIds = Object.keys(state.ownership)
+          .filter(id => state.ownership[id].ownerId === debtor.id);
+        let liquidated = false;
+        for (const propertyId of ownedIds) {
+          if (state.ownership[propertyId].houses > 0) {
+            try {
+              act(debtor.id, 'SELL_STRUCTURE', { spaceId: Number(propertyId) });
+              liquidated = true;
+              break;
+            } catch { /* Try the next eligible asset. */ }
+          }
+        }
+        if (!liquidated) {
+          for (const propertyId of ownedIds) {
+            if (state.ownership[propertyId].mortgaged) continue;
+            try {
+              act(debtor.id, 'TOGGLE_MORTGAGE', { spaceId: Number(propertyId) });
+              liquidated = true;
+              break;
+            } catch { /* Try the next eligible asset. */ }
+          }
+        }
+        if (!liquidated) act(debtor.id, 'CONFIRM_BANKRUPTCY', { confirm: true });
+      }
+    } else if (state.phase === 'RBI_AUDIT_REPORT') {
+      act(ids.find(id=>!state.players.find(p=>p.id===id).bankrupt),'FINALIZE_RBI_AUDIT');
+    } else if (state.phase === 'RBI_WORKOUT') {
+      const p=state.players.find(p=>p.id===state.rbiAudit.queue[state.rbiAudit.queueIdx]);
+      const fee=state.rbiAudit.licenseFee+(p.rbiHearingPending?500:0);
+      if(p.cash>=fee)act(p.id,'PAY_RBI_LICENSE');
+      else {
+        let completed=false;
+        if(!p.rescueUsed){try{act(p.id,'USE_RESCUE_LOAN');completed=true;}catch{}}
+        if(!completed)for(const [id,asset] of Object.entries(state.ownership)){
+          if(asset.ownerId!==p.id||asset.mortgaged)continue;
+          try{act(p.id,asset.houses?'SELL_STRUCTURE':'TOGGLE_MORTGAGE',{spaceId:Number(id)});completed=true;break;}catch{}
+        }
+        if(!completed)act(p.id,'DECLARE_RBI_INSOLVENCY');
+      }
+    } else {
+      assert.fail(`Unexpected simulation phase: ${state.phase}`);
+    }
+    verify();
+    if(step%20===0){
+      assert.ok(jsonbTextBytes(state)<=262144);
+      assert.ok(jsonbTextBytes(ids.map(id=>({userId:id,view:buildPlayerView(state,id)})))<=262144);
+    }
+    clock+=100;
+  }
+  assert.ok(actionNumber >= 500, `simulation ended too early (${actionNumber} actions)`);
+  assert.ok(auctions>=5, `Only ${auctions} auctions completed`);
+  console.log('AUDIT eight-human live',JSON.stringify({actions:state.revision,auctions,round:state.round,players:state.players.length}));
+});
+
 test('duplicate action with modified payload is a conflict', () => {
   const ids = ['10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002'];
   let state = createMatch({ memberIds: ids, hostId: ids[0] });

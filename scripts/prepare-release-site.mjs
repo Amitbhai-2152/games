@@ -21,6 +21,8 @@ const allowlistedFiles = [
   'multiplayer/cinematic-state.mjs',
   'multiplayer/cinematic.css',
   'multiplayer/meme-audio.mjs',
+  'multiplayer/seat-recovery.mjs',
+  'multiplayer/recovery.css',
   ...MEME_FILES.map(file => 'assets/memes/' + file)
 ];
 const endingVideo = join(root, 'game-ending.mp4');
