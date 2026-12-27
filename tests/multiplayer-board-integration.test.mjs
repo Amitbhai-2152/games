@@ -864,7 +864,7 @@ test('auction popup workflow IDs survive later revisions and identify a genuinel
   };
   assert.notEqual(collectPresentationSnapshot(nextAuction).find(event => event.type === 'auction-result').id, firstResult.id,
     'a later auction for the same property and round gets a distinct workflow identity');
-  assert.match(boardClientSource, /auctionReveal\.update\(mapped\.auction\)/);
+  assert.match(boardClientSource, /auctionReveal\.update\(mapped\.phase === 'GAME_OVER' \? null : mapped\.auction\)/);
   assert.doesNotMatch(boardClientSource, /const rollId = mapped\.rollAuditLog\[0\]/);
 });
 
@@ -1996,22 +1996,26 @@ test('RBI workout renders real server views through mortgage, insolvency, reconn
   const renderer = extract('window.royalStartMultiplayerBoard = function (state)', 'window.royalAppendMultiplayerHistory = function');
   const workout = extract('function renderRbiWorkoutModalContent(', 'function updateRbiWorkoutModalUI(');
   const report = extract('window.royalRenderMultiplayerRbiReport = function', 'window.royalBeginMultiplayerRoll = function');
+  const victory = extract('function getNetWorthBreakdown(', 'function launchVictoryConfetti(');
   function browserHarness() {
     const nodes = new Map(), won = [];
     function element() {
       const classes = new Set(['hidden']);
-      return { textContent:'', innerHTML:'', value:'', disabled:false, children:[],
+      return { textContent:'', innerHTML:'', value:'', disabled:false, children:[], dataset:{}, style:{setProperty(){}},focus(){},
         classList:{add: (...names)=>names.forEach(n=>classes.add(n)),remove:(...names)=>names.forEach(n=>classes.delete(n)),contains:n=>classes.has(n),toggle(n,v){if(v)classes.add(n);else classes.delete(n);}},
         append(...items){this.children.push(...items);},replaceChildren(){this.children=[];} };
     }
     const get = id => { if (!nodes.has(id)) nodes.set(id,element());return nodes.get(id); };
     const context = {
-      window:{},document:{body:element(),getElementById:get,createElement:element},navigator:{},
+      window:{__royalMultiplayerActive:true,__royalAuthoritativeRoomId:'final-match',royalPlayEnding(options){
+        assert.equal(options.authoritative,true);assert.equal(options.phase,'GAME_OVER');
+        const survivors=context.gameState.players.filter(p=>!p.bankrupt);
+        won.push(survivors.length===1?survivors[0].serverId:null);
+      }},document:{body:element(),getElementById:get,createElement:element},navigator:{},console,
       ensureInitialBoardShell(){},syncMobileMultiplayerShell(){},multiplayerMovementCleanup:null,
       royalMultiplayerBoardInitialized:false,setupConfig:{slots:[]},gameState:{},
       WORLD_EVENTS_POOL:[],restoreMultiplayerBroadcastHistory(){},
       multiplayerArchivedHistory:{ledger:[],dice:[]},renderMultiplayerRevision(){},syncMobileContextActions(){},
-      renderVictoryPresentation(player){won.push(player?.serverId??null);},
       formatRupee: value => `₹${value}`,BOARD_SPACES,
       canMortgageSpace:()=>true,canSellEvenlyOnSpace:()=>({allowed:true}),
       getPlayerRecoveryPotential(player){
@@ -2020,7 +2024,7 @@ test('RBI workout renders real server views through mortgage, insolvency, reconn
       }
     };
     vm.createContext(context);
-    vm.runInContext(workout+report+renderer, context);
+    vm.runInContext(workout+report+victory+renderer, context);
     return {get,won,render(state,id){context.window.royalStartMultiplayerBoard(mapPlayerView(buildPlayerView(state,id),id));}};
   }
   for (const seats of [2,3]) {
@@ -2055,6 +2059,10 @@ test('RBI workout renders real server views through mortgage, insolvency, reconn
     if (seats===2) {
       assert.equal(state.phase,'GAME_OVER');
       assert.deepEqual(observer.won,[ids[1]]);
+      assert.equal(observer.get('victoryModal').dataset.result,'champion');
+      assert.match(observer.get('winnerNameHeading').textContent,/शाही विजय/);
+      assert.equal(observer.get('victoryCashValue').textContent,`₹${state.players[1].cash}`);
+      assert.equal(observer.get('auctionModal').classList.contains('hidden'),true);
     } else {
       assert.equal(state.phase,'RBI_AUDIT_REPORT');
       assert.equal(observer.get('rbiAuditModal').classList.contains('hidden'),false);
@@ -2064,4 +2072,49 @@ test('RBI workout renders real server views through mortgage, insolvency, reconn
       assert.equal(observer.get('rbiAuditModal').classList.contains('hidden'),true);
     }
   }
+  // Both players default in the same audit. The second player's recovery
+  // screen must stay available until the last authoritative decision.
+  let draw=createMatch({memberIds:ids.slice(0,2),hostId:ids[0],progressiveElimination:true});
+  draw.round=4;draw.phase='POST_ROLL';draw.currentPlayerIndex=1;
+  draw.players.forEach(p=>{p.cash=0;p.rescueUsed=true;});
+  const act=(actorId,actionType)=>{draw=applyAction(draw,{actionId:crypto.randomUUID(),actorId,actionType,payload:{expectedRevision:draw.revision}}).state;};
+  act(ids[1],'END_TURN');act(ids[0],'DECLARE_RBI_INSOLVENCY');
+  const last=browserHarness();
+  last.render(draw,ids[1]);
+  assert.equal(last.get('rbiWorkoutModal').classList.contains('hidden'),false);
+  assert.equal(last.won.length,0,'no cinematic before final audit decision');
+  act(ids[1],'DECLARE_RBI_INSOLVENCY');
+  last.render(draw,ids[1]);
+  assert.equal(last.get('victoryModal').dataset.result,'draw');
+  assert.deepEqual(last.won,[null]);
+  assert.equal(last.get('victoryStats').classList.contains('hidden'),true);
+  assert.equal(last.get('rbiWorkoutModal').classList.contains('hidden'),true);
+
+});
+
+test('finished authoritative view cancels pending dice and suppresses stale auction reveal on recovery', () => {
+  const calls=[];
+  const sandbox={
+    userId:'host-id',revision:3,currentView:mapPlayerView(view({revision:3,phase:'PRE_ROLL'}),'host-id'),
+    stickyError:'',disposed:false,renderIncomplete:false,recoveryRequired:false,
+    rollingStartedAt:100,visualGeneration:3,visualActivity:'rolling',visualBusy:true,
+    mapPlayerView,confirmedRollTransition,collectPresentationEvents,collectPresentationSnapshot,
+    acceptPresentationEvent:createPresentationEventGate(),
+    confirmedRollPresenter:{cancel(){calls.push('cancel');},settle(dice,revision){calls.push(['settle',...dice,revision]);}},
+    historyController:{observeRevision(){}},auctionReveal:{update(a){calls.push(['auction',a]);}},
+    window:{royalStartMultiplayerBoard(){calls.push('render');},royalCancelMultiplayerMovement(){calls.push('stop movement');}},
+    confirmedRecovery:()=>true,updateControls(){},renderStatus(){},requestAiAdvance(){},console,
+    animateConfirmedRoll(){calls.push('animate');return Promise.resolve();}
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(boardClientSource.slice(boardClientSource.indexOf('  function applyView('),boardClientSource.indexOf('  function recover(')),sandbox);
+  const final=view({revision:4,phase:'GAME_OVER',status:'FINISHED',lastDice:[2,3],
+    auction:{mode:'LIVE',stage:'REVEAL',workflowId:'old-auction',activeBidders:['host-id','guest-id'],bids:{'host-id':300},winnerId:'host-id'},
+    rollAuditLog:[{id:1,playerId:'host-id',round:2,d1:2,d2:3,sum:5}]});
+  sandbox.applyView({revision:4,view_state:final});
+  assert.equal(sandbox.revision,4);assert.equal(sandbox.visualBusy,false);assert.equal(sandbox.rollingStartedAt,0);
+  assert.ok(calls.includes('cancel'));assert.ok(calls.includes('stop movement'));
+  assert.equal(calls.find(row=>Array.isArray(row)&&row[0]==='auction')[1],null);
+  assert.ok(!calls.includes('animate'));
+  const before=calls.length;sandbox.applyView({revision:4,view_state:final});assert.equal(calls.length,before);
 });
