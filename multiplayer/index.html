@@ -15,7 +15,16 @@
 }
 </style><link rel="stylesheet" href="./recovery.css"><main><small>♛ ROYAL MULTIPLAYER</small><h1>भारतीय व्यापारी</h1><p id="entryHelp">Create a private room or join the same room using your friend’s invitation.</p><section id="setup"><section id="publicMatchEntry" style="margin:12px 0 20px;padding:14px;border:1px solid #b99049;border-radius:14px;background:#271d12">
 <h2 style="font-size:20px;margin:0 0 8px;color:#f6d88f">⚔️ Find a Match / नया प्रतिद्वंद्वी</h2>
-<p style="margin:0 0 12px;font-size:14px">Play one-on-one with another online player. A neutral player name is assigned automatically.</p>
+<p style="margin:0 0 12px;font-size:14px">Play with 2–8 online players. Confirm when the group is ready and the server starts the game.</p>
+<label for="publicName">आपका गेम नाम / Nickname (optional)</label>
+<input id="publicName" maxlength="20" autocomplete="nickname" placeholder="Trader name">
+<div id="matchProgress" hidden style="margin:12px 0;padding:12px;background:#151923;border:1px solid #786340;border-radius:12px">
+<div id="matchPlayerCount" style="font-weight:700;color:#f6d88f"></div>
+<div id="matchSeats" aria-hidden="true" style="display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin:10px 0"></div>
+<div id="matchCountdown" aria-hidden="true" style="font-variant-numeric:tabular-nums;font-size:24px;font-weight:bold;color:#f6d88f"></div>
+<small id="matchReadyCount" style="letter-spacing:normal"></small>
+</div>
+<button id="confirmPublicReady" type="button" hidden>मैं तैयार हूँ / I'm ready</button>
 <button id="findMatch" type="button">Find a Match</button>
 <button id="cancelMatch" class="secondary" type="button" hidden>Cancel search</button>
 <p id="matchSearchStatus" role="status" aria-live="polite" style="min-height:1.4em;font-size:14px;overflow-wrap:anywhere"></p>
@@ -39,13 +48,40 @@
 import {createRoom,joinRoom,readRoom,setReady,setRoomConfig,leaveRoom,heartbeat,startMatch,subscribeToRoom,recoverPlayerSeat,searchPublicMatch} from './client.js';
 import {parseRecoveryCode,createRecoveryCode,copyRecoveryCode,selectRecoveryCode, isReplacementRecoveryCode } from './seat-recovery.mjs';
 import {withTimeout} from './presentation-events.mjs';
-import {enterLobbyRoom,parseInvitationCode,verifyLobbyEntry,createPublicMatchSearch} from './room-config.mjs';
+import {enterLobbyRoom,parseInvitationCode,verifyLobbyEntry,createPublicMatchSearch,normalizePublicName} from './room-config.mjs';
 const el=id=>document.getElementById(id);
 let recoveryPending=null,recoveredRoom=null,recoveryBusy=false;
 let current=null,timer=null,heartbeatTimer=null,busy=false,unsubscribe=null,selfReady=false,persistentError='',launchedRoom=null,configDirty=false,lastRoom=null;
 const invitationUrl=new URL(location.href);
 let invitationMode=invitationUrl.searchParams.has('room'),joinedWithInvitation=false,refreshSequence=0;
-const publicTicketKey='royal-public-match-ticket';
+const publicTicketKey='royal-smart-match-ticket';
+const publicNameKey='royal-smart-match-name';
+let publicName='',matchPhase='',countdownTimer=null,readyPending=false;
+try{publicName=sessionStorage.getItem(publicNameKey)||'';el('publicName').value=publicName;}catch{}
+for(let i=0;i<8;i++){
+ const dot=document.createElement('span');
+ dot.style.cssText='height:8px;background:#42321f;border-radius:8px;transition:background .2s';
+ el('matchSeats').append(dot);
+}
+function renderMatchProgress(state){
+ clearInterval(countdownTimer);countdownTimer=null;
+ const progress=['waiting','collecting','confirming','starting'].includes(state.status);
+ el('matchProgress').hidden=!progress;
+ const count=Number.isInteger(state.players)?Math.min(8,Math.max(0,state.players)):0;
+ el('matchPlayerCount').textContent=state.status==='starting'?'Preparing your board…':count+' / 8 players';
+ [...el('matchSeats').children].forEach((dot,i)=>dot.style.background=i<count?'#e5c07c':'#42321f');
+ el('matchReadyCount').textContent=state.status==='confirming'?String(state.ready||0)+' / '+count+' ready':'';
+ el('matchCountdown').textContent='';
+ if(progress&&Number.isFinite(state.remainingMs)){
+  const until=performance.now()+Math.max(0,state.remainingMs);
+  const tick=()=>{
+   const seconds=Math.max(0,Math.ceil((until-performance.now())/1000));
+   const label=seconds?'00:'+String(seconds).padStart(2,'0'):'Checking…';
+   if(el('matchCountdown').textContent!==label)el('matchCountdown').textContent=label;
+  };
+  tick();countdownTimer=setInterval(tick,250);
+ }
+}
 let pendingPublicTicket=null;
 try{const saved=sessionStorage.getItem(publicTicketKey);if(/^[0-9a-f-]{36}$/i.test(saved||''))pendingPublicTicket=saved;}catch{}
 function rememberPublicTicket(value){
@@ -53,7 +89,8 @@ function rememberPublicTicket(value){
  try{if(value)sessionStorage.setItem(publicTicketKey,value);else sessionStorage.removeItem(publicTicketKey);}catch{}
 }
 const publicSearch=createPublicMatchSearch({
- request:(ticket,mode)=>withTimeout(searchPublicMatch(ticket,mode),18000,'Matchmaking request timed out; retry or cancel'),
+ request:(ticket,mode)=>withTimeout(searchPublicMatch(ticket,mode,publicName),18000,'Matchmaking request timed out; retry or cancel'),
+ pollMs:5000,maxPolls:33,
  onMatched:async id=>{
   const entered=verifyLobbyEntry(await readRoom(id),id);
   if(entered.public_match!==true)throw Error('Public room could not be verified');
@@ -67,11 +104,20 @@ const publicSearch=createPublicMatchSearch({
  onState:state=>{
   const messages={
    searching:'Finding an online opponent…',waiting:state.elapsed>=30000?'No opponent yet. Keep waiting, or cancel and play with AI.':'Waiting for another player…',
+   collecting:'Finding more players. You can leave before confirming.',
+   confirming:state.accepted?'You are ready. Waiting for the other players.':'Confirm before the timer ends to join the game.',
+   starting:'Everyone is ready. Starting automatically…',
    cancelling:'Cancelling safely…',cancelled:'Search cancelled. You can start again or play with AI.',
-   expired:'Search expired. You can try again or play with AI.',busy:'Another tab is already searching. Cancel there or wait for it to expire.',
+   expired:'Not enough ready players, or the queue expired. Try again or play with AI.',busy:'Another tab is already searching. Cancel there or wait for it to expire.',
    capacity:'Public matchmaking is busy. Try again later or play with AI.',disabled:'Public matchmaking is not enabled yet. Play with friends or AI.',
    matched:'Match found!',error:'Connection interrupted. Resume or cancel the same search.'
   };
+  matchPhase=state.status;
+  if(state.status!=='confirming'||state.accepted)readyPending=false;
+  el('confirmPublicReady').hidden=state.status!=='confirming';
+  el('confirmPublicReady').disabled=state.accepted||readyPending;
+  el('confirmPublicReady').textContent=state.accepted?'✓ Ready — waiting':readyPending?'Confirming…':"मैं तैयार हूँ / I'm ready";
+  renderMatchProgress(state);
   rememberPublicTicket(state.ticket);
   el('matchSearchStatus').textContent=messages[state.status]||'';
   syncEntryControls();
@@ -79,8 +125,20 @@ const publicSearch=createPublicMatchSearch({
 });
 el('findMatch').onclick=()=>{
  if(busy||recoveryBusy||current||recoveredRoom||invitationMode||publicSearch.active)return;
+ if(!pendingPublicTicket){
+  try{
+   publicName=normalizePublicName(el('publicName').value);
+   el('publicName').value=publicName;
+   try{sessionStorage.setItem(publicNameKey,publicName);}catch{}
+  }catch(error){el('matchSearchStatus').textContent=error.message;el('publicName').focus();return;}
+ }
  const ticket=pendingPublicTicket||crypto.randomUUID();
  rememberPublicTicket(ticket);publicSearch.begin(ticket);
+};
+el('confirmPublicReady').onclick=()=>{
+ if(matchPhase!=='confirming'||el('confirmPublicReady').disabled)return;
+ readyPending=true;el('confirmPublicReady').disabled=true;el('confirmPublicReady').textContent='Confirming…';
+ if(!publicSearch.ready()){readyPending=false;el('confirmPublicReady').disabled=false;}
 };
 el('cancelMatch').onclick=()=>{
  if(!pendingPublicTicket)return;
@@ -100,7 +158,8 @@ function syncEntryControls(){
  el('publicMatchEntry').hidden=invitationMode&&!publicPending;
  el('findMatch').disabled=busy||recoveryBusy||Boolean(recoveredRoom)||Boolean(current)||invitationMode||publicSearch.active;
  el('findMatch').textContent=pendingPublicTicket?'Resume search':'Find a Match';
- el('cancelMatch').hidden=!publicPending;
+ el('cancelMatch').hidden=!publicPending||matchPhase==='starting';
+ el('publicName').disabled=publicPending;
  el('matchPlaySolo').hidden=publicPending;
  el('seatRecoverySubmit').disabled=publicPending||recoveryBusy;
  el('name').disabled=publicPending;el('code').disabled=publicPending;
@@ -209,7 +268,7 @@ async function refresh(initialRoom=null){
   const r=verifyLobbyEntry(initialRoom||await readRoom(id),id,lastRoom?.code?.toUpperCase());
   if(current!==id||sequence!==refreshSequence)return;lastRoom=r;
   if(r.status==='IN_MATCH'||r.status==='FINISHED'){launchBoard(id);return;}
-  el('inviteCode').textContent=r.public_match?'Public match · Two human players':r.code;
+  el('inviteCode').textContent=r.public_match?'Public match · '+r.config.playerCount+' human players':r.code;
   el('copy').hidden=r.public_match===true;
   const host=r.host_id===r.currentUserId;
   const ownMember=r.members.find(m=>m.user_id===r.currentUserId);
@@ -278,7 +337,7 @@ el('saveConfig').onclick=async()=>{if(!current||lastRoom?.public_match)return;co
 el('start').onclick=async()=>{if(!current||el('start').disabled)return;el('start').disabled=true;status('Starting match…');try{await startMatch(current);launchBoard(current);}catch(e){status(e.message||'Match start failed',true);}};
 el('back').onclick=async()=>{clearInterval(timer);clearInterval(heartbeatTimer);if(unsubscribe)unsubscribe();let leaveFailed=false;if(current)try{await leaveRoom(current);}catch(e){status(e.message||'Leave failed',true);leaveFailed=true;}current=null;lastRoom=null;joinedWithInvitation=false;refreshSequence++;el('room').hidden=true;el('setup').hidden=false;syncEntryControls();if(!leaveFailed)status('Returned to lobby.');};
 window.addEventListener('pageshow',event=>{if(event.persisted)location.reload();});
-window.addEventListener('pagehide',()=>{clearInterval(timer);clearInterval(heartbeatTimer);if(unsubscribe)unsubscribe();},{once:true});
+window.addEventListener('pagehide',()=>{clearInterval(countdownTimer);clearInterval(timer);clearInterval(heartbeatTimer);if(unsubscribe)unsubscribe();},{once:true});
 el('copy').onclick=async()=>{if(lastRoom?.public_match)return;try{const url=new URL(location.href);url.searchParams.set('room',el('inviteCode').textContent);await navigator.clipboard.writeText(url.href);status('Invitation copied.');}catch{status('Copy the invitation code manually.',true);}};
 </script></html>
-<script>window.ROYAL_TURNSTILE_SITE_KEY = '0x4AAAAAAHBJXJuf7Q_9KhQ0';</script>
+<script>window.ROYAL_TURNSTILE_SITE_KEY = '0x4AAAAAAHFDWvJYefLP-DOV';</script>

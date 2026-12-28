@@ -8,7 +8,7 @@ import {
   getServerAiActor
 } from '../../../multiplayer/engine.mjs';
 import { validRecoveryUuid, validRecoverySecret, hashRecoverySecret, stablePlayerId, buildControllerViews, changeSeatControl } from '../../../multiplayer/seat-recovery.mjs';
-import { validateReadyRoomRoster } from '../../../multiplayer/room-config.mjs';
+import { validateReadyRoomRoster, normalizePublicName } from '../../../multiplayer/room-config.mjs';
 
 const MAX_REQUEST_BYTES = 32 * 1024;
 const MAX_ACTION_PAYLOAD_BYTES = 2 * 1024;
@@ -188,11 +188,57 @@ Deno.serve(async request => {
     } catch { return respond({error:'Seat control unavailable'},409); }
   }
 
+  if (body.operation === 'smart-matchmaking') {
+    if (!validRecoveryUuid(body.ticketId) || !['search','ready','cancel'].includes(String(body.mode)) ||
+        Object.keys(body).some(key => !['operation','ticketId','mode','displayName'].includes(key))) {
+      return respond({error:'Invalid matchmaking request'},400);
+    }
+    if (body.mode !== 'cancel' && Deno.env.get('ROYAL_SMART_MATCHMAKING_ENABLED') !== 'true') return respond({status:'disabled'});
+    let name;
+    try { name=normalizePublicName(body.displayName ?? ''); }
+    catch { return respond({error:'Choose a name with 1–20 letters, numbers or spaces'},400); }
+    const {error:limitError}=await admin.rpc('royal_check_rate_limit',{
+      p_user:user.id,p_scope:'smart-matchmaking',p_limit:20,p_window:'1 minute'
+    });
+    if(limitError)return respond({error:'Too many matchmaking requests; retry later'},429);
+    const {data,error}=await admin.rpc('royal_find_smart_match',{
+      p_actor_id:user.id,p_ticket_id:body.ticketId,p_mode:body.mode,p_name:name
+    });
+    if(error)return respond({error:'Matchmaking temporarily unavailable; retry or cancel'},409);
+    if(data?.status!=='matched'||data.autoStart!==true)return respond(data);
+    // Only a server-finalized cohort can request automatic initialization.
+    // Initiating player may be any confirmed member; host is derived from DB.
+    const roomId=data.roomId;
+    const {data:room}=await admin.from('royal_rooms').select('id,host_id,status,config,public_match').eq('id',roomId).maybeSingle();
+    if(!room?.public_match)return respond({error:'Public room unavailable'},409);
+    const {data:members}=await admin.from('royal_members').select('user_id,display_name,seat,ready').eq('room_id',roomId).order('seat');
+    if(!members?.some(member=>member.user_id===user.id))return respond({error:'Public room unavailable'},403);
+    if(room.status==='IN_MATCH'||room.status==='FINISHED')return respond({status:'matched',roomId});
+    if(room.status!=='LOBBY')return respond({status:'starting'});
+    try {
+      const config=validateReadyRoomRoster(room.config,members,room.host_id);
+      if(config.aiSeats.length!==0)throw Error('Invalid public roster');
+      const state=createMatch({memberIds:members.map(m=>m.user_id),hostId:room.host_id,
+        names:members.map(m=>m.display_name),playerCount:config.playerCount,aiSeats:[],
+        startingCash:config.startingCash,jailRentAllowed:config.jailRentAllowed,
+        progressiveElimination:config.progressiveElimination,auctionMode:'LIVE'});
+      const views=members.map(member=>({userId:member.user_id,view:buildPlayerView(state,member.user_id)}));
+      const {error:startError}=await admin.rpc('royal_start_authoritative_match',{
+        p_room_id:room.id,p_host_id:room.host_id,p_private_state:state,p_player_views:views
+      });
+      if(!startError)return respond({status:'matched',roomId});
+      // A simultaneous poll may have committed initialization first.
+      const {data:latest}=await admin.from('royal_rooms').select('status').eq('id',roomId).maybeSingle();
+      return respond(latest?.status==='IN_MATCH'||latest?.status==='FINISHED'?{status:'matched',roomId}:{status:'starting'});
+    } catch { return respond({status:'starting'}); }
+  }
+
   if (body.operation === 'public-matchmaking') {
     if (!validRecoveryUuid(body.ticketId) || (body.mode !== 'search' && body.mode !== 'cancel') ||
         Object.keys(body).some(key => !['operation','ticketId','mode'].includes(key))) {
       return respond({error:'Invalid matchmaking request'},400);
     }
+    if (body.mode === 'search' && Deno.env.get('ROYAL_SMART_MATCHMAKING_ENABLED') === 'true') return respond({status:'disabled'});
     // Default-off pilot switch. Disabling admissions never blocks cancellation
     // or ordinary private rooms and existing game/recovery actions.
     if (body.mode === 'search' && Deno.env.get('ROYAL_PUBLIC_MATCHMAKING_ENABLED') !== 'true') {

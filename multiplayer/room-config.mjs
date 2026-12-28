@@ -77,6 +77,18 @@ export async function enterLobbyRoom({ join, invitationMode, input, name, create
   return room;
 }
 
+// Public names are display labels, not identities. Allow Hindi/English letters,
+ // marks, digits and spaces only; this is a basic filter, not complete moderation.
+export function normalizePublicName(value) {
+  if(typeof value!=='string')throw Error('Invalid name');
+  const name=value.normalize('NFKC').trim().replace(/ +/g,' ');
+  if(!name)return '';
+  if([...name].length>20||!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ]*$/u.test(name))throw Error('Use 1–20 letters, numbers or spaces');
+  const blocked=new Set(['fuck','fucker','shit','bitch','asshole','chutiya','madarchod','bhenchod','बहनचोद','मादरचोद','चूतिया']);
+  if(name.toLowerCase().split(' ').some(word=>blocked.has(word)))throw Error('Choose a respectful player name');
+  return name;
+}
+
 // One in-flight request and one timer per lobby. The server ticket is reused
 // after a timeout or reload; cancellation is also an idempotent server action.
 export function createPublicMatchSearch({
@@ -85,18 +97,20 @@ export function createPublicMatchSearch({
   pollMs = 6000, maxPolls = 15
 }) {
   let ticket = null, timer = null, inFlight = false, running = false;
-  let cancelRequested = false, attempts = 0, startedAt = 0;
+  let cancelRequested = false, readyRequested = false, lastStatus = '', attempts = 0, startedAt = 0;
   const clearTimer = () => { if (timer !== null) cancelSchedule(timer); timer = null; };
   const publish = (status, extra = {}) => onState({status,ticket,running,inFlight,elapsed:Math.max(0,now()-startedAt),...extra});
   async function step() {
     if (!ticket || !running || inFlight) return;
     clearTimer();
-    const mode = cancelRequested || attempts >= maxPolls ? 'cancel' : 'search';
-    if (mode === 'search') attempts++;
-    inFlight = true; publish(mode === 'cancel' ? 'cancelling' : 'searching');
+    const mode = cancelRequested || attempts >= maxPolls ? 'cancel' : readyRequested ? 'ready' : 'search';
+    if (mode !== 'cancel') attempts++;
+    readyRequested = false;
+    inFlight = true;
+    if(mode==='cancel'||!lastStatus)publish(mode==='cancel'?'cancelling':'searching');
     try {
       const result = await request(ticket, mode);
-      if (!result || !['waiting','matched','cancelled','expired','busy','capacity','disabled'].includes(result.status)) throw Error('Invalid matchmaking response');
+      if (!result || !['waiting','collecting','confirming','starting','matched','cancelled','expired','busy','capacity','disabled'].includes(result.status)) throw Error('Invalid matchmaking response');
       if (result.status === 'matched') {
         if (typeof result.roomId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.roomId)) throw Error('Invalid room');
         // Even if Cancel was clicked during the request, a committed match
@@ -104,12 +118,18 @@ export function createPublicMatchSearch({
         await onMatched(result.roomId);
         running = false; ticket = null; inFlight = false; publish('matched'); return;
       }
-      if (result.status !== 'waiting') {
+      if (!['waiting','collecting','confirming','starting'].includes(result.status)) {
         running = false; ticket = null; inFlight = false; publish(result.status); return;
       }
-      if (mode === 'cancel') throw Error('Cancellation was not confirmed');
-      inFlight = false; publish('waiting');
-      if (cancelRequested || attempts >= maxPolls) void step();
+      if (mode === 'cancel' && result.status!=='starting') throw Error('Cancellation was not confirmed');
+      // A finalized room may be initializing even if Cancel raced the commit.
+      if(result.status==='starting'){
+        cancelRequested=false;
+        if(attempts>=maxPolls){inFlight=false;running=false;publish('error',{message:'Match is starting. Resume to check again.'});return;}
+      }
+      inFlight = false; lastStatus=result.status; publish(result.status,{players:result.players,ready:result.ready,
+        accepted:result.accepted===true,remainingMs:result.remainingMs});
+      if (cancelRequested || readyRequested || attempts >= maxPolls) void step();
       else timer = schedule(() => { timer = null; void step(); }, pollMs);
     } catch (error) {
       inFlight = false; running = false; clearTimer();
@@ -120,7 +140,7 @@ export function createPublicMatchSearch({
   function begin(id, mode = 'search') {
     if (inFlight || running || typeof id !== 'string' ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return false;
-    ticket = id; cancelRequested = mode === 'cancel'; attempts=0; startedAt=now();running=true;
+    ticket = id; cancelRequested = mode === 'cancel'; readyRequested=false;lastStatus='';attempts=0; startedAt=now();running=true;
     void step(); return true;
   }
   function cancel() {
@@ -130,5 +150,9 @@ export function createPublicMatchSearch({
     if (!inFlight) void step();
     return true;
   }
-  return {begin,cancel,get active(){return running;},get pendingTicket(){return ticket;}};
+  function ready() {
+    if(!ticket||!running||lastStatus!=='confirming'||cancelRequested)return false;
+    readyRequested=true;clearTimer();if(!inFlight)void step();return true;
+  }
+  return {begin,cancel,ready,get active(){return running;},get pendingTicket(){return ticket;}};
 }

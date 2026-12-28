@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = resolve(process.argv[2] || join(root, 'publisher-preview'));
 if (existsSync(out)) throw new Error('Choose a new output directory; existing directories are never replaced.');
-const src = file => readFileSync(join(root, file), 'utf8');
+const src = file => readFileSync(join(root, file), 'utf8').replace(/\r\n/g, '\n');
 const replaceOnce = (source, target, replacement, description) => {
   const matches = typeof target === 'string'
     ? source.split(target).length - 1

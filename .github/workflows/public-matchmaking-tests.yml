@@ -1,12 +1,13 @@
 name: Public matchmaking checks
 on:
   push:
-    branches: [feat/public-matchmaking]
+    branches: [feat/public-matchmaking, feat/smart-matchmaking]
     paths:
       - '.github/workflows/public-matchmaking-tests.yml'
       - 'multiplayer/**'
       - 'supabase/**'
       - 'tests/public-matchmaking*'
+      - 'tests/smart-matchmaking*'
   pull_request:
     branches: [main]
     paths:
@@ -14,6 +15,7 @@ on:
       - 'multiplayer/**'
       - 'supabase/**'
       - 'tests/public-matchmaking*'
+      - 'tests/smart-matchmaking*'
 permissions:
   contents: read
 concurrency:
@@ -39,7 +41,7 @@ jobs:
         with:
           node-version: 22
       - name: Verify queue controller and publishing preview
-        run: node --test tests/public-matchmaking.test.mjs tests/publisher-preview.test.mjs
+        run: node --test tests/public-matchmaking.test.mjs tests/smart-matchmaking.test.mjs tests/publisher-preview.test.mjs
       - name: Apply migrations to disposable database
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -53,7 +55,15 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < tests/public-matchmaking-db.test.sql
+      - name: Verify flexible matchmaking and readiness deadlines
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < tests/smart-matchmaking-db.test.sql
       - name: Verify four simultaneous requests cannot double-assign seats
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash tests/public-matchmaking-concurrency.sh
+      - name: Verify eight simultaneous searches and confirmations
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash tests/smart-matchmaking-concurrency.sh

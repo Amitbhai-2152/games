@@ -2,7 +2,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { isFreshManualDialogueEvent } from './manual-dialogue.mjs';
 import { withTimeout } from './presentation-events.mjs';
 import { parseRecoveryCode } from './seat-recovery.mjs';
-const client = createClient('https://rbpplsyftqzojpvloezz.supabase.co','sb_publishable__Jbh2PPbxQCh5756gJsmRg_gXtUlbmM',{
+const client = createClient('https://qpqxydyveqrbdppuezrl.supabase.co','sb_publishable_yeunnFaorFkwCq9kR5bMHg_SN9sIM6K',{
  auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false}
 });
 let authPending;
@@ -72,8 +72,8 @@ export async function joinRoom(code,name){
  if(typeof result?.roomId!=='string')throw new Error('Room join response is invalid');
  return result.roomId;
 }
-export async function searchPublicMatch(ticketId,mode='search'){
- return invokeAction({operation:'public-matchmaking',ticketId,mode},mode==='search');
+export async function searchPublicMatch(ticketId,mode='search',displayName=''){
+ return invokeAction({operation:'smart-matchmaking',ticketId,mode,displayName},mode==='search');
 }
 export async function readRoom(id){
  await authenticate(false);
