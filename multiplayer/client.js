@@ -106,11 +106,11 @@ export async function recoverPlayerSeat(oldCode,nextCode) {
 }
 export async function readSeatRoster(roomId) {
  await authenticate(false);
- const {data:room,error:roomError}=await client.from('royal_rooms').select('host_id,status').eq('id',roomId).single();
+ const {data:room,error:roomError}=await client.from('royal_rooms').select('host_id,status,public_match').eq('id',roomId).single();
  if(roomError)throw roomError;
- const {data:members,error}=await client.from('royal_members').select('user_id,seat_player_id,display_name,seat,connected,last_seen_at').eq('room_id',roomId).order('seat');
+ const {data:members,error}=await client.from('royal_members').select('user_id,seat_player_id,display_name,seat,connected,last_seen_at,public_ai_consent').eq('room_id',roomId).order('seat');
  if(error)throw error;
- return {hostId:room.host_id,status:room.status,members};
+ return {hostId:room.host_id,status:room.status,publicMatch:room.public_match===true,members};
 }
 export async function requestTemporaryAi(roomId,playerId,expectedRevision) {
  return await invokeAction({operation:'seat-takeover',roomId,playerId,expectedRevision},false);

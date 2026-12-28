@@ -94,7 +94,7 @@ export function normalizePublicName(value) {
 export function createPublicMatchSearch({
   request, onState = () => {}, onMatched = async () => {},
   schedule = setTimeout, cancelSchedule = clearTimeout, now = Date.now,
-  pollMs = 6000, maxPolls = 15
+  pollMs = 6000, maxPolls = 15, readyMode = 'ready'
 }) {
   let ticket = null, timer = null, inFlight = false, running = false;
   let cancelRequested = false, readyRequested = false, lastStatus = '', attempts = 0, startedAt = 0;
@@ -103,7 +103,7 @@ export function createPublicMatchSearch({
   async function step() {
     if (!ticket || !running || inFlight) return;
     clearTimer();
-    const mode = cancelRequested || attempts >= maxPolls ? 'cancel' : readyRequested ? 'ready' : 'search';
+    const mode = cancelRequested || attempts >= maxPolls ? 'cancel' : readyRequested ? (readyMode==='ready-ai'?'ready-ai':'ready') : 'search';
     if (mode !== 'cancel') attempts++;
     readyRequested = false;
     inFlight = true;

@@ -29,3 +29,10 @@ test('network failure after Ready retains ticket for authoritative recovery',asy
  assert.equal(search.pendingTicket,ticket);assert.equal(states.at(-1).status,'error');
  search.begin(ticket);await flush();assert.equal(search.pendingTicket,null);
 });
+
+test('explicit public AI consent only sent by a Ready interaction, never a poll',async()=>{
+ const modes=[];
+ const search=createPublicMatchSearch({readyMode:'ready-ai',request:async(id,mode)=>{modes.push(mode);return{status:'confirming',players:2,accepted:mode==='ready-ai'};},schedule:()=>1,cancelSchedule:()=>{}});
+ search.begin(ticket);await flush();assert.deepEqual(modes,['search']);
+ search.ready();await flush();assert.deepEqual(modes,['search','ready-ai']);
+});

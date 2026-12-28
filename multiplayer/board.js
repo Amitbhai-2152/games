@@ -1058,6 +1058,8 @@ if (roomId) {
       if(disposed||recoveryMenu.hidden||sequence!==rosterRequest)return;
       rosterBox.replaceChildren();
       const title=document.createElement('h3');title.textContent='खिलाड़ियों की स्थिति';rosterBox.append(title);
+      const own=result.members.find(member=>member.user_id===userId);
+      const viewerFresh=own?.connected===true&&Date.now()-Date.parse(own.last_seen_at)<45000;
       for(const member of result.members){
         const playerId=stablePlayerId(member),player=currentView?.players.find(p=>p.serverId===playerId);
         const elapsed=Date.now()-Date.parse(member.last_seen_at);
@@ -1065,8 +1067,12 @@ if (roomId) {
         line.style.cssText='display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #3b4654;overflow-wrap:anywhere';
         const name=document.createElement('span');name.textContent=member.display_name+' — '+(player?.isAI?'अस्थायी AI':member.connected&&elapsed<45000?'ऑनलाइन':'डिस्कनेक्ट');
         line.append(name);
+        if(result.publicMatch&&member.user_id!==userId&&player&&!player.isAI&&!player.bankrupt&&elapsed>=45000&&elapsed<120000&&currentView?.players[currentView.currentPlayerIndex]?.serverId===playerId){
+          const grace=document.createElement('small');grace.textContent='वापसी का समय / Reconnect grace: '+Math.max(0,Math.ceil((120000-elapsed)/1000))+'s';line.append(grace);
+        }
         if(result.status==='IN_MATCH'&&member.user_id===userId&&player?.isAI)line.append(makeButton('अपनी सीट वापस लें',()=>void changeControl('resume',playerId)));
-        if(result.status==='IN_MATCH'&&result.hostId===userId&&member.user_id!==userId&&elapsed>=120000&&player&&!player.isAI&&!player.bankrupt&&
+        const mayRequest=result.publicMatch ? viewerFresh&&member.public_ai_consent===true : result.hostId===userId;
+        if(result.status==='IN_MATCH'&&mayRequest&&member.user_id!==userId&&elapsed>=120000&&player&&!player.isAI&&!player.bankrupt&&
           currentView?.players[currentView.currentPlayerIndex]?.serverId===playerId&&['PRE_ROLL','POST_ROLL','ACTION_DECISION'].includes(currentView.phase)) {
           line.append(makeButton('अस्थायी AI',()=>void changeControl('takeover',playerId)));
         }

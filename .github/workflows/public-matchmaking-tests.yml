@@ -1,13 +1,14 @@
 name: Public matchmaking checks
 on:
   push:
-    branches: [feat/public-matchmaking, feat/smart-matchmaking]
+    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability]
     paths:
       - '.github/workflows/public-matchmaking-tests.yml'
       - 'multiplayer/**'
       - 'supabase/**'
       - 'tests/public-matchmaking*'
       - 'tests/smart-matchmaking*'
+      - 'tests/public-g1*'
   pull_request:
     branches: [main]
     paths:
@@ -16,6 +17,7 @@ on:
       - 'supabase/**'
       - 'tests/public-matchmaking*'
       - 'tests/smart-matchmaking*'
+      - 'tests/public-g1*'
 permissions:
   contents: read
 concurrency:
@@ -42,6 +44,10 @@ jobs:
           node-version: 22
       - name: Verify queue controller and publishing preview
         run: node --test tests/public-matchmaking.test.mjs tests/smart-matchmaking.test.mjs tests/publisher-preview.test.mjs
+      - name: Prepare approved release files for regression checks
+        run: node scripts/prepare-release-site.mjs
+      - name: Run complete game regression suite
+        run: node --test tests/*.test.js tests/*.test.mjs
       - name: Apply migrations to disposable database
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -59,6 +65,12 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < tests/smart-matchmaking-db.test.sql
+      - name: Verify G1 public recovery and existing private recovery
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < tests/seat-recovery-db.test.sql
+          docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < tests/public-g1-recovery-db.test.sql
       - name: Verify four simultaneous requests cannot double-assign seats
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

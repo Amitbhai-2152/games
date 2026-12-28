@@ -24,6 +24,7 @@
 <div id="matchCountdown" aria-hidden="true" style="font-variant-numeric:tabular-nums;font-size:24px;font-weight:bold;color:#f6d88f"></div>
 <small id="matchReadyCount" style="letter-spacing:normal"></small>
 </div>
+<p id="publicReadyRule" hidden style="font-size:13px;color:#f6d88f;line-height:1.5">Ready means you agree that after 2 minutes disconnected, another player may request temporary AI control during an eligible turn. AI may make game decisions. You can reclaim your seat when you return. / तैयार होने पर अस्थायी AI नियम स्वीकार होंगे।</p>
 <button id="confirmPublicReady" type="button" hidden>मैं तैयार हूँ / I'm ready</button>
 <button id="findMatch" type="button">Find a Match</button>
 <button id="cancelMatch" class="secondary" type="button" hidden>Cancel search</button>
@@ -90,7 +91,7 @@ function rememberPublicTicket(value){
 }
 const publicSearch=createPublicMatchSearch({
  request:(ticket,mode)=>withTimeout(searchPublicMatch(ticket,mode,publicName),18000,'Matchmaking request timed out; retry or cancel'),
- pollMs:5000,maxPolls:33,
+ pollMs:5000,maxPolls:46,readyMode:'ready-ai',
  onMatched:async id=>{
   const entered=verifyLobbyEntry(await readRoom(id),id);
   if(entered.public_match!==true)throw Error('Public room could not be verified');
@@ -104,7 +105,7 @@ const publicSearch=createPublicMatchSearch({
  onState:state=>{
   const messages={
    searching:'Finding an online opponent…',waiting:state.elapsed>=30000?'No opponent yet. Keep waiting, or cancel and play with AI.':'Waiting for another player…',
-   collecting:'Finding more players. You can leave before confirming.',
+   collecting:'Finding more players (up to 45 seconds). You can leave before confirming.',
    confirming:state.accepted?'You are ready. Waiting for the other players.':'Confirm before the timer ends to join the game.',
    starting:'Everyone is ready. Starting automatically…',
    cancelling:'Cancelling safely…',cancelled:'Search cancelled. You can start again or play with AI.',
@@ -115,6 +116,7 @@ const publicSearch=createPublicMatchSearch({
   matchPhase=state.status;
   if(state.status!=='confirming'||state.accepted)readyPending=false;
   el('confirmPublicReady').hidden=state.status!=='confirming';
+  el('publicReadyRule').hidden=state.status!=='confirming'||state.accepted;
   el('confirmPublicReady').disabled=state.accepted||readyPending;
   el('confirmPublicReady').textContent=state.accepted?'✓ Ready — waiting':readyPending?'Confirming…':"मैं तैयार हूँ / I'm ready";
   renderMatchProgress(state);

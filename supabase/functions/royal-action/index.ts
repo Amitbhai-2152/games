@@ -159,9 +159,9 @@ Deno.serve(async request => {
     } else if (kind === 'takeover') {
       if (!validRecoveryUuid(body.playerId)) return respond({ error: 'Seat control unavailable' }, 400);
       targetId = body.playerId;
-      // The database rechecks host, heartbeat, phase and membership under locks.
-      const { data: room } = await admin.from('royal_rooms').select('host_id').eq('id',roomId).maybeSingle();
-      if (room?.host_id !== user.id) return respond({ error: 'Seat control unavailable' }, 403);
+      // The database rechecks private host or public consent, freshness, phase and membership under locks.
+      const { data: room } = await admin.from('royal_rooms').select('host_id,public_match').eq('id',roomId).maybeSingle();
+      if (!room || !members.some(member=>member.user_id===user.id) || (!room.public_match && room.host_id !== user.id)) return respond({ error: 'Seat control unavailable' }, 403);
     } else {
       const member = members.find(row => row.user_id === user.id);
       if (!member) return respond({ error: 'Seat control unavailable' }, 403);
@@ -189,7 +189,7 @@ Deno.serve(async request => {
   }
 
   if (body.operation === 'smart-matchmaking') {
-    if (!validRecoveryUuid(body.ticketId) || !['search','ready','cancel'].includes(String(body.mode)) ||
+    if (!validRecoveryUuid(body.ticketId) || !['search','ready','ready-ai','cancel'].includes(String(body.mode)) ||
         Object.keys(body).some(key => !['operation','ticketId','mode','displayName'].includes(key))) {
       return respond({error:'Invalid matchmaking request'},400);
     }
