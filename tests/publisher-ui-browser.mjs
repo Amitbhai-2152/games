@@ -24,7 +24,7 @@ const server=createServer((req,res)=>{
 });
 server.listen(0,'127.0.0.1');await once(server,'listening');
 const url='http://127.0.0.1:'+server.address().port+'/';
-const child=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--remote-debugging-port=0','--user-data-dir='+join(temp,'chrome'),'about:blank'],{stdio:['ignore','ignore','pipe']});
+const child=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-usage','--disable-background-networking','--no-first-run','--remote-debugging-port=0','--user-data-dir='+join(temp,'chrome'),'about:blank'],{stdio:['ignore','ignore','pipe'],detached:process.platform!=='win32'});
 let ws;
 try{
  const endpoint=await new Promise((resolve,reject)=>{
@@ -72,7 +72,23 @@ try{
  assert.match(await evaluate('document.querySelector("[data-route=recover]").href'),/recover=1/);
  console.log('PASS language persistence, guide interaction and real game navigation paths');
 }finally{
- ws?.close();child.kill();server.close();
- await Promise.race([once(child,'exit').catch(()=>{}),delay(1500)]);
- rmSync(temp,{recursive:true,force:true,maxRetries:12,retryDelay:150});
+ // Ask Chrome itself to exit, not just the shell launcher. Chrome helper
+ // processes can still write the temporary profile during shutdown.
+ if(ws?.readyState===WebSocket.OPEN){
+   const closed=once(ws,'close').catch(()=>{});
+   ws.send(JSON.stringify({id:999999,method:'Browser.close'}));
+   await Promise.race([closed,delay(1000)]);
+   ws.close();
+ }
+ if(process.platform!=='win32'&&child.pid){
+   try{process.kill(-child.pid,'SIGTERM');}catch(error){if(error.code!=='ESRCH')console.warn('Browser shutdown:',error.message);}
+ }else child.kill();
+ server.close();
+ if(child.exitCode===null)await Promise.race([once(child,'exit').catch(()=>{}),delay(1500)]);
+ // A late Chrome helper may prevent removing its profile; CI runners are
+ // disposable. Do not confuse a cleanup race with a failed rendering test.
+ try{rmSync(temp,{recursive:true,force:true,maxRetries:3,retryDelay:150});}
+ catch(error){if(!['ENOTEMPTY','EBUSY','EPERM'].includes(error.code))throw error;console.warn('Temporary Chrome profile left for runner cleanup:',error.code);}
+ child.stderr?.destroy();
+ child.unref();
 }
