@@ -1,0 +1,59 @@
+name: Public matchmaking checks
+on:
+  push:
+    branches: [feat/public-matchmaking]
+    paths:
+      - '.github/workflows/public-matchmaking-tests.yml'
+      - 'multiplayer/**'
+      - 'supabase/**'
+      - 'tests/public-matchmaking*'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/public-matchmaking-tests.yml'
+      - 'multiplayer/**'
+      - 'supabase/**'
+      - 'tests/public-matchmaking*'
+permissions:
+  contents: read
+concurrency:
+  group: public-matchmaking-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test-only
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify queue controller and publishing preview
+        run: node --test tests/public-matchmaking.test.mjs tests/publisher-preview.test.mjs
+      - name: Apply migrations to disposable database
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < tests/seat-recovery-db-setup.sql
+          for migration in supabase/migrations/*.sql; do
+            docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < "$migration"
+          done
+      - name: Verify queue privacy, pairing, stale tickets, cancellation, capacity
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < tests/public-matchmaking-db.test.sql
+      - name: Verify four simultaneous requests cannot double-assign seats
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: bash tests/public-matchmaking-concurrency.sh

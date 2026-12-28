@@ -188,6 +188,28 @@ Deno.serve(async request => {
     } catch { return respond({error:'Seat control unavailable'},409); }
   }
 
+  if (body.operation === 'public-matchmaking') {
+    if (!validRecoveryUuid(body.ticketId) || (body.mode !== 'search' && body.mode !== 'cancel') ||
+        Object.keys(body).some(key => !['operation','ticketId','mode'].includes(key))) {
+      return respond({error:'Invalid matchmaking request'},400);
+    }
+    // Default-off pilot switch. Disabling admissions never blocks cancellation
+    // or ordinary private rooms and existing game/recovery actions.
+    if (body.mode === 'search' && Deno.env.get('ROYAL_PUBLIC_MATCHMAKING_ENABLED') !== 'true') {
+      return respond({status:'disabled'});
+    }
+    // Separate rate-limit transaction applies even when the queue call fails.
+    const {error: limitError} = await admin.rpc('royal_check_rate_limit', {
+      p_user:user.id,p_scope:'public-matchmaking',p_limit:20,p_window:'1 minute'
+    });
+    if (limitError) return respond({error:'Too many matchmaking requests; retry later'},429);
+    const {data,error} = await admin.rpc('royal_find_public_match', {
+      p_actor_id:user.id,p_ticket_id:body.ticketId,p_mode:body.mode
+    });
+    if (error && ['PGRST202','42883'].includes(error.code)) return respond({error:'Public matchmaking is not installed'},503);
+    return error ? respond({error:'Matchmaking temporarily unavailable; retry or cancel'},409) : respond(data);
+  }
+
   if (body.operation === 'room-create') {
     if (typeof body.displayName !== 'string') return respond({ error: 'Invalid player name' }, 400);
     const { data, error } = await admin.rpc('royal_create_room_from_edge', {

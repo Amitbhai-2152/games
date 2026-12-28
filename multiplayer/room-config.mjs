@@ -76,3 +76,59 @@ export async function enterLobbyRoom({ join, invitationMode, input, name, create
   if (!join && room.currentUserId !== room.host_id) throw new Error('The created room did not identify you as its host.');
   return room;
 }
+
+// One in-flight request and one timer per lobby. The server ticket is reused
+// after a timeout or reload; cancellation is also an idempotent server action.
+export function createPublicMatchSearch({
+  request, onState = () => {}, onMatched = async () => {},
+  schedule = setTimeout, cancelSchedule = clearTimeout, now = Date.now,
+  pollMs = 6000, maxPolls = 15
+}) {
+  let ticket = null, timer = null, inFlight = false, running = false;
+  let cancelRequested = false, attempts = 0, startedAt = 0;
+  const clearTimer = () => { if (timer !== null) cancelSchedule(timer); timer = null; };
+  const publish = (status, extra = {}) => onState({status,ticket,running,inFlight,elapsed:Math.max(0,now()-startedAt),...extra});
+  async function step() {
+    if (!ticket || !running || inFlight) return;
+    clearTimer();
+    const mode = cancelRequested || attempts >= maxPolls ? 'cancel' : 'search';
+    if (mode === 'search') attempts++;
+    inFlight = true; publish(mode === 'cancel' ? 'cancelling' : 'searching');
+    try {
+      const result = await request(ticket, mode);
+      if (!result || !['waiting','matched','cancelled','expired','busy','capacity','disabled'].includes(result.status)) throw Error('Invalid matchmaking response');
+      if (result.status === 'matched') {
+        if (typeof result.roomId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(result.roomId)) throw Error('Invalid room');
+        // Even if Cancel was clicked during the request, a committed match
+        // must be opened so the existing Leave Room action can release it.
+        await onMatched(result.roomId);
+        running = false; ticket = null; inFlight = false; publish('matched'); return;
+      }
+      if (result.status !== 'waiting') {
+        running = false; ticket = null; inFlight = false; publish(result.status); return;
+      }
+      if (mode === 'cancel') throw Error('Cancellation was not confirmed');
+      inFlight = false; publish('waiting');
+      if (cancelRequested || attempts >= maxPolls) void step();
+      else timer = schedule(() => { timer = null; void step(); }, pollMs);
+    } catch (error) {
+      inFlight = false; running = false; clearTimer();
+      // Preserve the ticket, including a lost successful match or cancel.
+      publish('error',{message:error?.message || 'Connection interrupted'});
+    }
+  }
+  function begin(id, mode = 'search') {
+    if (inFlight || running || typeof id !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return false;
+    ticket = id; cancelRequested = mode === 'cancel'; attempts=0; startedAt=now();running=true;
+    void step(); return true;
+  }
+  function cancel() {
+    if (!ticket) return false;
+    cancelRequested = true; clearTimer();
+    if (!running) { running=true; startedAt=now(); }
+    if (!inFlight) void step();
+    return true;
+  }
+  return {begin,cancel,get active(){return running;},get pendingTicket(){return ticket;}};
+}

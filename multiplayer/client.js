@@ -72,9 +72,16 @@ export async function joinRoom(code,name){
  if(typeof result?.roomId!=='string')throw new Error('Room join response is invalid');
  return result.roomId;
 }
+export async function searchPublicMatch(ticketId,mode='search'){
+ return invokeAction({operation:'public-matchmaking',ticketId,mode},mode==='search');
+}
 export async function readRoom(id){
  await authenticate(false);
- const room=await client.from('royal_rooms').select('id,code,host_id,status,config,revision').eq('id',id).single();
+ let room=await client.from('royal_rooms').select('id,code,host_id,status,config,revision,public_match').eq('id',id).single();
+ // Compatibility while the additive public-match column is not deployed.
+ if(room.error && ['42703','PGRST204'].includes(room.error.code)){
+  room=await client.from('royal_rooms').select('id,code,host_id,status,config,revision').eq('id',id).single();
+ }
  if(room.error)throw room.error;
  const members=await client.from('royal_members').select('user_id,display_name,joined_at,ready,seat,connected,last_seen_at').eq('room_id',id).order('joined_at');
  if(members.error)throw members.error;
