@@ -15,8 +15,21 @@ test('publisher preview contains both modes but no unverified clips or server fi
   const originalHtml = readFileSync(join(root, boardName), 'utf8');
   try {
     execFileSync(process.execPath, [join(root, 'scripts/prepare-publisher-preview.mjs'), out]);
-    assert.deepEqual(readdirSync(out).sort(), [boardName, 'index.html', 'multiplayer'].sort());
+    assert.deepEqual(readdirSync(out).sort(), [boardName, 'index.html', 'multiplayer', 'publisher'].sort());
     assert.equal(readdirSync(join(out, 'multiplayer')).length, 13);
+    assert.deepEqual(readdirSync(join(out, 'publisher')).sort(), ['menu.css','menu.mjs']);
+    const menu=read('index.html'), lobby=read('multiplayer/index.html');
+    assert.doesNotMatch(menu, /http-equiv="refresh"/);
+    assert.match(menu,/href="\.\/multiplayer\/index\.html\?mode=public#publicMatchEntry"/);
+    assert.match(menu,/href="\.\/multiplayer\/index\.html\?mode=friends#privateRoomEntry"/);
+    assert.match(menu,/href="\.\/bharatiya_vyapari_FINAL%20\(2\)\.html"/);
+    assert.match(menu,/href="\.\/multiplayer\/index\.html\?recover=1"/);
+    assert.match(lobby,/id="privateRoomEntry"/);
+    assert.match(lobby,/invitationMode\?'privateRoomEntry':pendingPublicTicket\?'publicMatchEntry'/);
+    assert.match(lobby,/id="matchPlaySolo" href="\.\.\/bharatiya_vyapari_FINAL%20\(2\)\.html"/);
+    assert.match(lobby,/navigator\.onLine!==false/);
+    assert.doesNotMatch(readFileSync(join(root,'index.html'),'utf8'),/id="openGuide"/);
+    execFileSync(process.execPath,['--check',join(out,'publisher/menu.mjs')]);
     const html = read(boardName);
     assert.match(html, /id="multiplayerEntryBtn"/);
     assert.match(html, /import\('\.\/multiplayer\/board\.js'\)/);
@@ -88,4 +101,28 @@ test('publisher preview contains both modes but no unverified clips or server fi
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
+});
+
+
+test('beginner tutorial explains both choices without touching match state', async () => {
+  const {guideState,supportedLanguage,routes}=await import('../publisher/menu.mjs');
+  assert.equal(supportedLanguage('es'),'hi');
+  for(const lang of ['hi','en']){
+    assert.equal(guideState(-5,null,lang).index,0);
+    assert.equal(guideState(900,null,lang).last,true);
+    const first=guideState(0,null,lang);
+    assert.equal(first.canNext,true);
+    const practice=guideState(1,null,lang);
+    assert.equal(practice.practice,true);
+    assert.equal(practice.canNext,false);
+    assert.equal(guideState(1,'invalid',lang).canNext,false);
+    const buy=guideState(1,'buy',lang),pass=guideState(1,'pass',lang);
+    assert.equal(buy.canNext,true);assert.equal(pass.canNext,true);
+    assert.match(buy.feedback,/13,000/);
+    assert.notEqual(buy.feedback,pass.feedback);
+    assert.equal(guideState(4,'buy',lang).feedback,'');
+  }
+  assert.notEqual(guideState(0,null,'hi').title,guideState(0,null,'en').title);
+  assert.match(routes.recover,/recover=1/);
+  assert.match(routes.offline,/bharatiya_vyapari_FINAL/);
 });

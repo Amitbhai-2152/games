@@ -49,16 +49,42 @@ const endingCss = src('multiplayer/cinematic.css') + '\n.royal-ending-credit{fon
 if (/game-ending\.mp4|downloadCinematicAsset|createCinematicPlayback|YOU ARE NOT READY FOR THIS/.test(ending)) throw new Error('Removed intro or video references remain.');
 if (/src="\.\/multiplayer\/meme-audio\.mjs"|data-open-meme-panel\s+aria/.test(html)) throw new Error('Commerce preview still includes a disabled feature reference.');
 
+// Commercial-only navigation. Keep all invitation, pending-ticket and recovery
+// handlers intact; route hints never start a search or claim a seat.
+let lobby = src('multiplayer/index.html');
+lobby = replaceOnce(lobby, '</section><label for="name">Player name</label>',
+  '</section><section id="privateRoomEntry"><h2>Play with friends / दोस्तों के साथ</h2><label for="name">Player name</label>', 'private room entry');
+lobby = replaceOnce(lobby, '<button class="secondary" id="clearInvite" hidden>Clear invitation / create a new room</button>',
+  '<button class="secondary" id="clearInvite" hidden>Clear invitation / create a new room</button></section>', 'private room boundary');
+lobby = replaceOnce(lobby, '<a id="matchPlaySolo" href="../index.html">Play with AI instead</a>',
+  '<a id="matchPlaySolo" href="../bharatiya_vyapari_FINAL%20(2).html">Play with AI instead / कंप्यूटर के साथ खेलें</a>', 'AI fallback');
+lobby = replaceOnce(lobby, '<a href="../index.html">Return to original game</a>',
+  '<a href="../index.html">Main menu / मुख्य मेनू</a>', 'menu return');
+lobby = replaceOnce(lobby, '<p id="entryHelp">', '<p id="networkNotice" role="status" hidden style="color:#ffdc9b;border:1px solid #786340;border-radius:10px;padding:10px">Your device reports no internet connection. Reconnect and resume the same search or match. / इंटरनेट कनेक्शन नहीं है।</p><p id="entryHelp">', 'offline notice');
+lobby = replaceOnce(lobby, "syncEntryControls();\nfunction status(message,error=false){", `syncEntryControls();
+const updateNetworkNotice=()=>{el('networkNotice').hidden=navigator.onLine!==false;};
+window.addEventListener('online',updateNetworkNotice);
+window.addEventListener('offline',updateNetworkNotice);
+updateNetworkNotice();
+// Visiting via a mode link is only navigation, never consent or matchmaking.
+if(invitationUrl.searchParams.get('recover')!=='1'){
+ const target=invitationMode?'privateRoomEntry':pendingPublicTicket?'publicMatchEntry':invitationUrl.searchParams.get('mode')==='friends'?'privateRoomEntry':invitationUrl.searchParams.get('mode')==='public'?'publicMatchEntry':null;
+ if(target)requestAnimationFrame(()=>el(target).scrollIntoView({block:'start',behavior:'instant'}));
+}
+function status(message,error=false){`, 'mode routing');
+
 // Preserve all production paths so the board, recovery and invite links work.
 // No migration, server module, credential file or media clip is copied.
 const copies = [
-  'index.html', 'multiplayer/index.html', 'multiplayer/board-state.mjs',
+  'publisher/menu.css', 'publisher/menu.mjs', 'multiplayer/board-state.mjs',
   'multiplayer/client.js', 'multiplayer/engine.mjs', 'multiplayer/room-config.mjs',
   'multiplayer/presentation-events.mjs', 'multiplayer/manual-dialogue.mjs',
   'multiplayer/seat-recovery.mjs', 'multiplayer/recovery.css',
   'multiplayer/cinematic-state.mjs'
 ];
 const generated = {
+  'index.html': src('publisher/index.html'),
+  'multiplayer/index.html': lobby,
   'bharatiya_vyapari_FINAL (2).html': html,
   'multiplayer/cinematic.js': ending,
   'multiplayer/cinematic.css': endingCss,
@@ -92,3 +118,4 @@ const actual = walk(out);
 if (actual.length !== known.size || actual.some(file => !known.has(file))) throw new Error('Unexpected publishing files.');
 console.log('Private solo + AI + multiplayer preview created at ' + out + ' (' + actual.length + ' files).');
 console.log('Do not submit until commercial asset and portal-origin review is complete.');
+

@@ -1,7 +1,7 @@
 name: Public matchmaking checks
 on:
   push:
-    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity]
+    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience]
     paths:
       - '.github/workflows/public-matchmaking-tests.yml'
       - 'multiplayer/**'
@@ -14,6 +14,8 @@ on:
       - 'tests/multiplayer-engine.test.mjs'
       - 'tests/publisher-preview.test.mjs'
       - 'scripts/prepare-publisher-preview.mjs'
+      - 'publisher/**'
+      - 'tests/publisher-ui-browser.mjs'
   pull_request:
     branches: [main]
     paths:
@@ -28,6 +30,8 @@ on:
       - 'tests/multiplayer-engine.test.mjs'
       - 'tests/publisher-preview.test.mjs'
       - 'scripts/prepare-publisher-preview.mjs'
+      - 'publisher/**'
+      - 'tests/publisher-ui-browser.mjs'
 permissions:
   contents: read
 concurrency:
@@ -58,6 +62,9 @@ jobs:
         run: node scripts/prepare-release-site.mjs
       - name: Run complete game regression suite
         run: node --test tests/*.test.js tests/*.test.mjs
+      - name: Browser smoke test of the commercial menu and guide
+        if: github.ref == 'refs/heads/feat/public-g3-experience'
+        run: node tests/publisher-ui-browser.mjs
       - name: Apply migrations to disposable database
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -93,3 +100,4 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash tests/smart-matchmaking-concurrency.sh
+
