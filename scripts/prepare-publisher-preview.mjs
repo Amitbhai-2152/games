@@ -29,19 +29,24 @@ html = replaceOnce(html, 'if (dialogueId >= 6) return window.royalMemeAudio?.pla
 let board = src('multiplayer/board.js');
 board = replaceOnce(board, 'isSuppressed: event => window.__royalCinematicActive', 'isSuppressed: event => event.dialogue_id >= 6 || window.__royalCinematicActive', 'remote meme receiver guard');
 
-// Retain the original animated title and thank-you scene. No third-party
+// Go directly to the animated thank-you scene. No third-party
 // video/audio is loaded or distributed in this rehearsal.
 let ending = src('multiplayer/cinematic.js');
 ending = replaceOnce(ending, /function playbackFor\(root, lifecycle\) \{[\s\S]*?\n\}\n\nfunction playVideo\(root, lifecycle\) \{[\s\S]*?\n\}/,
   'function playVideo(root, lifecycle) {\n  if (lifecycle.showVideo()) closeVideo(root, lifecycle);\n}', 'cinematic playback removal');
 ending = replaceOnce(ending, '  const playback = playbackFor(root, lifecycle);\n  playback.prepare();\n', '', 'video preload removal');
 ending = replaceOnce(ending, 'createCinematicLifecycle, createMobileCinematicDisplay, createCinematicPlayback, downloadCinematicAsset', 'createCinematicLifecycle, createMobileCinematicDisplay', 'video imports');
-ending = replaceOnce(ending, '  <button type="button" data-action="replay">Replay Cinematic</button>', '  <button type="button" data-action="replay">Replay Ending</button>', 'replay label');
+// The commercial ending is a single closing scene: no intro, video, timer or redundant replay.
+ending = replaceOnce(ending, /    <div class="royal-ending-scene royal-ending-intro" data-scene="intro"[^>]*>[\s\S]*?\n    <\/div>\n/, '', 'intro removal');
+ending = replaceOnce(ending, /function runIntro\(root, lifecycle\) \{[\s\S]*?\n\}/,
+  'function runIntro(root, lifecycle) {\n  playVideo(root, lifecycle);\n}', 'direct closing');
+ending = replaceOnce(ending, '        <button type="button" data-action="replay">Replay Cinematic</button>\n', '', 'redundant replay button');
+ending = replaceOnce(ending, /  root\.querySelector\('\[data-action="replay"\]'\)\.onclick = \(\) => \{[\s\S]*?\n  \};\n/, '', 'redundant replay handler');
 // The commercial edition credits the creator without adding a second scene or new media.
 ending = replaceOnce(ending, '<p class="royal-ending-tagline">Every empire begins with a decision.</p>',
   '<p class="royal-ending-tagline royal-ending-credit">Created by <strong>Amit Raj</strong></p>', 'creator credit');
 const endingCss = src('multiplayer/cinematic.css') + '\n.royal-ending-credit{font-style:normal;font-size:clamp(1rem,2.6vw,1.4rem);color:#e5ca89}.royal-ending-credit strong{color:#fff0c0;letter-spacing:.06em;font-weight:700}\n';
-if (/game-ending\.mp4|downloadCinematicAsset|createCinematicPlayback/.test(ending)) throw new Error('Video references remain.');
+if (/game-ending\.mp4|downloadCinematicAsset|createCinematicPlayback|YOU ARE NOT READY FOR THIS/.test(ending)) throw new Error('Removed intro or video references remain.');
 if (/src="\.\/multiplayer\/meme-audio\.mjs"|data-open-meme-panel\s+aria/.test(html)) throw new Error('Commerce preview still includes a disabled feature reference.');
 
 // Preserve all production paths so the board, recovery and invite links work.

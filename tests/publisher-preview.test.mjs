@@ -24,7 +24,8 @@ test('publisher preview contains both modes but no unverified clips or server fi
     assert.doesNotMatch(html, /<dialog id="memeAudioPanel"|<button[^>]*data-open-meme-panel|src="\.\/multiplayer\/meme-audio\.mjs"/);
     assert.match(read('multiplayer/board.js'), /isSuppressed: event => event\.dialogue_id >= 6/);
     assert.doesNotMatch(read('multiplayer/cinematic.js'), /game-ending\.mp4|downloadCinematicAsset|createCinematicPlayback/);
-    assert.match(read('multiplayer/cinematic.js'), /YOU ARE NOT READY FOR THIS/);
+    assert.doesNotMatch(read('multiplayer/cinematic.js'), /YOU ARE NOT READY FOR THIS|data-scene="intro"/);
+    assert.match(readFileSync(join(root,'multiplayer/cinematic.js'),'utf8'), /YOU ARE NOT READY FOR THIS/);
     assert.match(read('multiplayer/cinematic.js'), /THE END/);
     assert.match(read('multiplayer/cinematic.js'), /Thank You for Playing/);
     assert.match(read('multiplayer/cinematic.js'), /royal-ending-credit">Created by <strong>Amit Raj<\/strong>/);
@@ -38,7 +39,7 @@ test('publisher preview contains both modes but no unverified clips or server fi
     }
 
     // Exercise the actual generated cinematic with a minimal browser API double.
-    // This proves our no-video path still goes intro -> closing -> results.
+    // This proves our commercial path opens closing immediately, with no intro timer.
     const makeElement = () => ({
       hidden: false, dataset: {}, style: { setProperty() {} },
       classList: { add() {}, remove() {} }, setAttribute() {}, append() {},
@@ -70,9 +71,8 @@ test('publisher preview contains both modes but no unverified clips or server fi
       assert.equal(window.royalPlayEnding({ phase: 'GAME_OVER', multiplayer: true, authoritative: false, key: 'match' }), false);
       assert.equal(window.royalPlayEnding({ phase: 'GAME_OVER', multiplayer: true, authoritative: true, key: 'match' }), true);
       const scene = elements.get('royalEnding');
-      assert.equal(scene.dataset.stage, 'intro');
-      timers.shift()();
       assert.equal(scene.dataset.stage, 'closing');
+      assert.equal(timers.length, 0);
       assert.match(scene.innerHTML, /Created by <strong>Amit Raj<\/strong>/);
       assert.equal(scene.querySelector('[data-scene="video"]').hidden, true);
       assert.equal(scene.querySelector('[data-scene="closing"]').hidden, false);
