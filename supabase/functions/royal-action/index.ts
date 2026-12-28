@@ -449,7 +449,7 @@ Deno.serve(async request => {
 
   const controllerPlayerId = stablePlayerId(member);
   const controlledPlayer = state.players.find((player: { id: string }) => player.id === controllerPlayerId);
-  if (!controlledPlayer || (!aiAdvance && controlledPlayer.isAI)) return respond({ error: 'Seat is AI controlled or unavailable' }, 409);
+  if (!controlledPlayer || (!aiAdvance && controlledPlayer.isAI && actionType !== 'AUCTION_CLOSE')) return respond({ error: 'Seat is AI controlled or unavailable' }, 409);
   const actorId = aiAdvance ? getServerAiActor(state) : controllerPlayerId;
   if (!actorId) return respond({ error: 'No server-authorized AI action is pending' }, 409);
   let transition;

@@ -2118,3 +2118,22 @@ test('finished authoritative view cancels pending dice and suppresses stale auct
   assert.ok(!calls.includes('animate'));
   const before=calls.length;sandbox.applyView({revision:4,view_state:final});assert.equal(calls.length,before);
 });
+
+
+test('temporarily AI-controlled connected seat can close an expired auction but cannot bid or roll', () => {
+  const raw = view({phase:'AUCTION', auction:{mode:'LIVE',stage:'BIDDING',workflowId:'auction:test',
+    activeBidders:['host-id','guest-id'],withdrawn:[],leaderId:null}});
+  raw.players[0].isAI = true;
+  const mapped = mapPlayerView(raw,'host-id');
+  assert.equal(canSubmitBoardAction('AUCTION_CLOSE',mapped,'host-id'), true);
+  assert.equal(canSubmitBoardAction('AUCTION_CLOSE',mapped,'intruder'), false);
+  assert.equal(canSubmitBoardAction('AUCTION_BID',mapped,'host-id'), false);
+  assert.equal(canSubmitBoardAction('AUCTION_WITHDRAW',mapped,'host-id'), false);
+  assert.equal(canSubmitBoardAction('ROLL_DICE',{...mapped,phase:'PRE_ROLL'},'host-id'), false);
+  assert.equal(canSubmitBoardAction('AUCTION_CLOSE',{...mapped,phase:'PRE_ROLL'},'host-id'), false);
+});
+test('auction clock sample does not advance the reply timestamp by request processing latency', () => {
+  assert.match(boardClientSource,/liveClockSample = \{ serverNow, receivedAt \}/);
+  assert.equal(auctionClockEstimate({serverNow:44900,receivedAt:4000},4000),44900);
+  assert.equal(auctionClockEstimate({serverNow:44900,receivedAt:4000},4100),45000);
+});

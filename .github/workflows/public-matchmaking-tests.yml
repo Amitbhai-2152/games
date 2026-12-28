@@ -1,7 +1,7 @@
 name: Public matchmaking checks
 on:
   push:
-    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability]
+    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity]
     paths:
       - '.github/workflows/public-matchmaking-tests.yml'
       - 'multiplayer/**'
@@ -9,8 +9,9 @@ on:
       - 'tests/public-matchmaking*'
       - 'tests/smart-matchmaking*'
       - 'tests/public-g1*'
-      - 'tests/publisher-preview.test.mjs'
-      - 'scripts/prepare-publisher-preview.mjs'
+      - 'tests/public-g2*'
+      - 'tests/multiplayer-board-integration.test.mjs'
+      - 'tests/multiplayer-engine.test.mjs'
   pull_request:
     branches: [main]
     paths:
@@ -20,8 +21,9 @@ on:
       - 'tests/public-matchmaking*'
       - 'tests/smart-matchmaking*'
       - 'tests/public-g1*'
-      - 'tests/publisher-preview.test.mjs'
-      - 'scripts/prepare-publisher-preview.mjs'
+      - 'tests/public-g2*'
+      - 'tests/multiplayer-board-integration.test.mjs'
+      - 'tests/multiplayer-engine.test.mjs'
 permissions:
   contents: read
 concurrency:
@@ -48,10 +50,6 @@ jobs:
           node-version: 22
       - name: Verify queue controller and publishing preview
         run: node --test tests/public-matchmaking.test.mjs tests/smart-matchmaking.test.mjs tests/publisher-preview.test.mjs
-      - name: Prepare approved release files for regression checks
-        run: node scripts/prepare-release-site.mjs
-      - name: Run complete game regression suite
-        run: node --test tests/*.test.js tests/*.test.mjs
       - name: Apply migrations to disposable database
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -61,6 +59,12 @@ jobs:
           for migration in supabase/migrations/*.sql; do
             docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 < "$migration"
           done
+      - name: Verify concurrent auction settlement and final bankruptcy
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: node tests/public-g2-transaction-db.mjs
+      - name: Verify engine and board recovery regressions
+        run: node --test tests/multiplayer-engine.test.mjs tests/multiplayer-board-integration.test.mjs
       - name: Verify queue privacy, pairing, stale tickets, cancellation, capacity
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

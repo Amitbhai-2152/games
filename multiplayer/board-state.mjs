@@ -155,7 +155,7 @@ export function canSubmitBoardAction(actionType, view, userId, pending = false) 
   userId = view.stablePlayerId ?? userId;
   const activePlayer = view.players?.[view.currentPlayerIndex];
   const currentPlayer = view.players?.[view.currentUserIndex];
-  if (!currentPlayer || currentPlayer.isAI || currentPlayer.serverId !== userId || (currentPlayer.bankrupt && actionType !== 'AUCTION_CLOSE')) return false;
+  if (!currentPlayer || (currentPlayer.isAI && actionType !== 'AUCTION_CLOSE') || currentPlayer.serverId !== userId || (currentPlayer.bankrupt && actionType !== 'AUCTION_CLOSE')) return false;
   const ownsTurn = activePlayer?.serverId === userId;
 
   if (['AUCTION_BID', 'AUCTION_WITHDRAW', 'AUCTION_CLOSE'].includes(actionType)) {

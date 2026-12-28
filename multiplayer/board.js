@@ -137,7 +137,9 @@ if (roomId) {
       void withTimeout(readAuctionClock(roomId), 5000, 'Auction clock unavailable').then(serverNow => {
         if (currentView?.auction?.workflowId !== key) return;
         const receivedAt = performance.now();
-        liveClockSample = { serverNow: serverNow + (receivedAt - mono) / 2, receivedAt };
+        // The server stamps its reply after authentication. Request latency is not
+        // symmetric: adding half the RTT can disable bids before the real deadline.
+        liveClockSample = { serverNow, receivedAt };
         if (currentView) { window.renderLiveAuction?.(); updateControls(currentView); }
       }).catch(() => { nextClockSync = performance.now() + 5000; })
         .finally(() => { clockRequestPending = false; });
