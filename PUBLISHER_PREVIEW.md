@@ -19,7 +19,7 @@ directory; choose another directory as an argument for subsequent builds.
 The preview has a real index.html at its root. Only 15 allowlisted frontend
 files are copied. It retains solo/local players, AI and online multiplayer,
 the existing board, rules, manual text dialogues, original synthesized
-effects and an animated intro and thank-you screen. It uses the existing
+effects and an animated intro and thank-you screen. The commercial ending retains YOU ARE NOT READY FOR THIS and displays Created by Amit Raj on the final screen. It uses the existing
 public Supabase client configuration and its authentication protections.
 Use only newly created test rooms when checking it. No meme recordings or
 MP4 are distributed, and incoming meme events are suppressed. The original

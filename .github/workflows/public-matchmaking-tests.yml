@@ -9,6 +9,8 @@ on:
       - 'tests/public-matchmaking*'
       - 'tests/smart-matchmaking*'
       - 'tests/public-g1*'
+      - 'tests/publisher-preview.test.mjs'
+      - 'scripts/prepare-publisher-preview.mjs'
   pull_request:
     branches: [main]
     paths:
@@ -18,6 +20,8 @@ on:
       - 'tests/public-matchmaking*'
       - 'tests/smart-matchmaking*'
       - 'tests/public-g1*'
+      - 'tests/publisher-preview.test.mjs'
+      - 'scripts/prepare-publisher-preview.mjs'
 permissions:
   contents: read
 concurrency:

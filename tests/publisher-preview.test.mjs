@@ -27,6 +27,9 @@ test('publisher preview contains both modes but no unverified clips or server fi
     assert.match(read('multiplayer/cinematic.js'), /YOU ARE NOT READY FOR THIS/);
     assert.match(read('multiplayer/cinematic.js'), /THE END/);
     assert.match(read('multiplayer/cinematic.js'), /Thank You for Playing/);
+    assert.match(read('multiplayer/cinematic.js'), /royal-ending-credit">Created by <strong>Amit Raj<\/strong>/);
+    assert.match(read('multiplayer/cinematic.css'), /\.royal-ending-credit strong/);
+    assert.doesNotMatch(readFileSync(join(root,'multiplayer/cinematic.js'),'utf8'), /royal-ending-credit/);
     assert.equal(read('multiplayer/client.js'), readFileSync(join(root, 'multiplayer/client.js'), 'utf8'));
     assert.equal(readFileSync(join(root, boardName), 'utf8'), originalHtml);
     assert.notEqual(spawnSync(process.execPath, [join(root, 'scripts/prepare-publisher-preview.mjs'), out]).status, 0);
@@ -70,6 +73,7 @@ test('publisher preview contains both modes but no unverified clips or server fi
       assert.equal(scene.dataset.stage, 'intro');
       timers.shift()();
       assert.equal(scene.dataset.stage, 'closing');
+      assert.match(scene.innerHTML, /Created by <strong>Amit Raj<\/strong>/);
       assert.equal(scene.querySelector('[data-scene="video"]').hidden, true);
       assert.equal(scene.querySelector('[data-scene="closing"]').hidden, false);
       assert.equal(window.royalPlayEnding({ phase: 'GAME_OVER', multiplayer: true, authoritative: true, key: 'match' }), false);

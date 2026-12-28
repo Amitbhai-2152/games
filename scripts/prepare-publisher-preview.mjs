@@ -37,6 +37,10 @@ ending = replaceOnce(ending, /function playbackFor\(root, lifecycle\) \{[\s\S]*?
 ending = replaceOnce(ending, '  const playback = playbackFor(root, lifecycle);\n  playback.prepare();\n', '', 'video preload removal');
 ending = replaceOnce(ending, 'createCinematicLifecycle, createMobileCinematicDisplay, createCinematicPlayback, downloadCinematicAsset', 'createCinematicLifecycle, createMobileCinematicDisplay', 'video imports');
 ending = replaceOnce(ending, '  <button type="button" data-action="replay">Replay Cinematic</button>', '  <button type="button" data-action="replay">Replay Ending</button>', 'replay label');
+// The commercial edition credits the creator without adding a second scene or new media.
+ending = replaceOnce(ending, '<p class="royal-ending-tagline">Every empire begins with a decision.</p>',
+  '<p class="royal-ending-tagline royal-ending-credit">Created by <strong>Amit Raj</strong></p>', 'creator credit');
+const endingCss = src('multiplayer/cinematic.css') + '\n.royal-ending-credit{font-style:normal;font-size:clamp(1rem,2.6vw,1.4rem);color:#e5ca89}.royal-ending-credit strong{color:#fff0c0;letter-spacing:.06em;font-weight:700}\n';
 if (/game-ending\.mp4|downloadCinematicAsset|createCinematicPlayback/.test(ending)) throw new Error('Video references remain.');
 if (/src="\.\/multiplayer\/meme-audio\.mjs"|data-open-meme-panel\s+aria/.test(html)) throw new Error('Commerce preview still includes a disabled feature reference.');
 
@@ -47,11 +51,12 @@ const copies = [
   'multiplayer/client.js', 'multiplayer/engine.mjs', 'multiplayer/room-config.mjs',
   'multiplayer/presentation-events.mjs', 'multiplayer/manual-dialogue.mjs',
   'multiplayer/seat-recovery.mjs', 'multiplayer/recovery.css',
-  'multiplayer/cinematic.css', 'multiplayer/cinematic-state.mjs'
+  'multiplayer/cinematic-state.mjs'
 ];
 const generated = {
   'bharatiya_vyapari_FINAL (2).html': html,
   'multiplayer/cinematic.js': ending,
+  'multiplayer/cinematic.css': endingCss,
   'multiplayer/board.js': board
 };
 const files = [...copies, ...Object.keys(generated)];
