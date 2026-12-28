@@ -74,5 +74,5 @@ try{
 }finally{
  ws?.close();child.kill();server.close();
  await Promise.race([once(child,'exit').catch(()=>{}),delay(1500)]);
- rmSync(temp,{recursive:true,force:true});
+ rmSync(temp,{recursive:true,force:true,maxRetries:12,retryDelay:150});
 }
