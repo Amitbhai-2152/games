@@ -104,6 +104,8 @@ export async function verifyTransactions(sql) {
   await sql(statement(bRoom,ids,accepted)); assert.deepEqual(await read(bRoom),finished);
   await verifyViews(bRoom,ids,finished);
   console.log('PASS concurrent final bankruptcy, exactly-once finish, replay on finished match and recovery views');
+  // Do not leave fixture rooms for legacy SQL suites that seed views from all members.
+  await sql('delete from public.royal_rooms where id in ('+q(aRoom)+','+q(bRoom)+');');
 }
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href){
   assert.ok(process.env.PG_CONTAINER,'Requires the disposable CI PostgreSQL service');
