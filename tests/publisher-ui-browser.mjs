@@ -221,6 +221,12 @@ try{
    }
  }
 
+ if(process.env.PUBLISHER_TRAILERS==='1'){
+   assert.ok(reviewDir,'Trailer review output required');
+   const {recordPublisherTrailers}=await import('../scripts/publisher-trailer.mjs');
+   await recordPublisherTrailers({call,evaluate,waitFor,url,temp,reviewDir});
+ }
+
 }finally{
  // Ask Chrome itself to exit, not just the shell launcher. Chrome helper
  // processes can still write the temporary profile during shutdown.

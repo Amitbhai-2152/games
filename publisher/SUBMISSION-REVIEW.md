@@ -111,3 +111,27 @@ https://docs.crazygames.com/requirements/gameplay/
 https://docs.crazygames.com/requirements/multiplayer/
 https://docs.crazygames.com/requirements/game-covers/
 https://docs.crazygames.com/faq/
+
+## G6 — private portal preview and video review
+
+CI records original local gameplay in real time (test-only deterministic dice)
+at 1920×1080 and 1080×1620, with the cover as the opening frame, then rolling,
+buying, ending the turn and rent. Videos are silent H.264 MP4, 15–20 seconds,
+validated with ffprobe. No soundtrack, old ending clip or external service is
+included. Review playback visually: do not claim the video represents online
+play, and do not submit if the UI is clipped or important text is unreadable.
+The trailers and covers are outside the game ZIP.
+
+1. The owner opens https://developer.crazygames.com/ and confirms account and
+   contractual eligibility, including any required parent/guardian involvement.
+2. Create a game draft, upload only the inner approved review ZIP and proposed
+   metadata; do not submit for QA or publish until all gates are satisfied.
+3. Open the actual developer preview, identify the game iframe's origin (not
+   simply the portal's address bar), then explicitly approve narrowly scoped
+   updates to the separate public project and CAPTCHA hostname if needed.
+4. Test both modes in that iframe with two independent browser sessions,
+   recovery, live auction, matchmaking, disconnect/reconnect and ending.
+5. Confirm rights, privacy contact and retention, real usage limits and any
+   QA/SDK requirements before requesting release approval.
+
+No production project change, public deployment or paid service.
