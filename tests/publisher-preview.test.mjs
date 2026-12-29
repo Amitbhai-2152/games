@@ -1,4 +1,5 @@
 import test from 'node:test';
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
@@ -152,4 +153,58 @@ test('English is the default; explicit choice is persistent and existing activit
  assert.equal(englishText('राउंड 5 • मुंबई • पासा फेंकें'),'Round 5 • Mumbai • Roll dice');
  assert.equal(englishText('₹15,000'),'₹15,000');
  assert.equal(englishText('Amit Raj'),'Amit Raj');
+});
+
+test('commercial board presents every public commentary event and all six reactions in selected language', async()=>{
+ const temp=mkdtempSync(join(tmpdir(),'royal-commentary-')),out=join(temp,'site');
+ try{
+  execFileSync(process.execPath,[join(root,'scripts/prepare-publisher-preview.mjs'),out]);
+  const html=readFileSync(join(out,'bharatiya_vyapari_FINAL (2).html'),'utf8');
+  const {englishText}=await import('../publisher/localize.mjs');
+  assert.match(html,/id="publisher-simplified-finance"/);
+  assert.match(html,/button\[onclick="openFairnessModal\(\)"\],button\[onclick="openLedgerModal\(\)"\],#victoryLedgerButton\{display:none!important\}/);
+  for(const id of ['ledgerModal','fairnessModal','rbiAuditModal','rbiWorkoutModal'])assert.ok(html.includes('id="'+id+'"'));
+  assert.match(html,/function recordLedgerEntry\(/);
+  const commentary=html.slice(html.indexOf('window.royalPlayMultiplayerPresentation = function'),html.indexOf('window.royalAnimateMultiplayerMovement = async'));
+  const taunts=html.match(/const HINDI_TAUNTS = \[.*?\n        \];/s)[0];
+  const reaction=html.slice(html.indexOf('function triggerTauntReaction('),html.indexOf('function renderPowerCardsPanel('));
+  const power=html.slice(html.indexOf('function renderPowerCardsPanel('),html.indexOf('function activatePowerCard('));
+  const cardCatalog=html.slice(html.indexOf('const POWER_CARDS_CATALOG ='),html.indexOf('const HINDI_TAUNTS ='));
+  const events=[
+   {type:'roll',d1:2,d2:4},{type:'movement',to:1},{type:'auction-start',spaceId:1},
+   {type:'auction-result',spaceId:1,winnerIndex:0,winningBid:1234},{type:'auction-result',spaceId:1,winnerIndex:null},
+   {type:'jail'},{type:'bankruptcy'},{type:'debt'},{type:'world-event'},{type:'victory'},
+   ...['property-purchase','rent','construction','mortgage','jail','rbi','jackpot','card','cashflow'].map(category=>({type:'ledger',category,delta:-1234,spaceId:1}))
+  ].map((e,id)=>({id,playerIndex:0,...e}));
+  for(const lang of ['en','hi']){
+   const logs=[],bubbles=[],cards=[];
+   const el=()=>({className:'',classList:{add(){},contains(){return false;}},style:{setProperty(){}},appendChild(){},remove(){},innerHTML:'',textContent:''});
+   const container={...el(),appendChild(c){cards.push(c.innerHTML);}};
+   const layer={...el(),appendChild(c){if(c.innerHTML)bubbles.push(c.innerHTML);}};
+   const noop=()=>{},player={name:'Amit & Raj',powerCards:[{type:'RENT_SHIELD',used:false},{type:'IT_RAID',used:true}]};
+   const context=vm.createContext({
+    window:{royalPublisherLanguage:lang},publisherText:lang==='en'?englishText:x=>x,
+    gameState:{currentPlayerIndex:0,players:[player],phase:'PRE_ROLL',activeWorldEvent:{name:'Monsoon'}},
+    BOARD_SPACES:[{}, {name:'मुंबई'}],multiplayerPresentationSeen:new Set(),
+    escapeBroadcastText:x=>String(x).replaceAll('&','&amp;'),formatRupee:x=>'₹'+x,
+    addLog:x=>logs.push(x),triggerAutomaticTaunt:noop,showCenterScreenBanner:noop,sfxBuild:noop,sfxJail:noop,sfxWorldEventAlert:noop,sfxPowerCard:noop,sfxCash:noop,sfxPay:noop,
+    ensureAudio:noop,sfxTaunt:noop,setTimeout:noop,document:{body:el(),createElement:el,getElementById:id=>id==='floatingTauntLayer'?layer:id==='playerPowerCardsContainer'?container:el()}
+   });
+   vm.runInContext(taunts+'\n'+cardCatalog+'\n'+commentary+'\n'+reaction+'\n'+power,context);
+   context.window.royalPlayMultiplayerPresentation(events);
+   assert.equal(logs.length,events.length);
+   if(lang==='en'){
+    assert.match(logs[0],/Amit &amp; Raj rolled 2 \+ 4 = 6/);
+    assert.match(logs[3],/Mumbai for ₹1234/);
+    assert.ok(logs.every(x=>!/[\u0900-\u097f]/u.test(x)),logs.join('\n'));
+   }else assert.match(logs[0],/पासा फेंका/);
+   for(let id=0;id<6;id++)context.triggerTauntReaction(id);
+   assert.equal(bubbles.length,6);
+   if(lang==='en')assert.ok(bubbles.every(x=>!/[\u0900-\u097f]/u.test(x)),bubbles.join('\n'));
+   else assert.match(bubbles[0],/पैसा ही पैसा होगा/);
+   context.renderPowerCardsPanel();
+   assert.equal(cards.length,2);
+   assert.match(cards[0],lang==='en'?/Activate ⚡/:/चलाएं ⚡/);
+  }
+ }finally{rmSync(temp,{recursive:true,force:true});}
 });

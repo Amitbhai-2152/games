@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { commentaryReplacements } from '../publisher/commentary-source.mjs';
 
 // A private Basic Launch rehearsal, not an authorization to publish.
 // Build outside release-site so the established production deploy is unchanged.
@@ -41,6 +42,17 @@ html = replaceOnce(html, 'window.onload = function () {\n            ensureIniti
             ensureInitialBoardShell();`, 'English default local player names');
 html = replaceOnce(html, '<span class="font-extrabold text-xs text-amber-100 truncate">', '<span data-no-translate class="font-extrabold text-xs text-amber-100 truncate">', 'preserve custom player names');
 html = replaceOnce(html, "document.getElementById('selectedPlayerPortfolioLabel').textContent = p.name;", "document.getElementById('selectedPlayerPortfolioLabel').setAttribute('data-no-translate','');document.getElementById('selectedPlayerPortfolioLabel').textContent = p.name;", 'preserve portfolio player name');
+// The optional dice statistics and ledger viewers are redundant during play.
+// Leave their DOM, handlers, audit/ledger records and actual RBI decisions intact.
+html = replaceOnce(html, '</head>', '<style id="publisher-simplified-finance">button[onclick="openFairnessModal()"],button[onclick="openLedgerModal()"],#victoryLedgerButton{display:none!important}</style>\n</head>', 'hide optional finance viewers');
+html = replaceOnce(html, 'function createActionLogEntry(message, tone = \'slate\') {', `function publisherText(value) {
+            return window.royalPublisherText ? window.royalPublisherText(value) : value;
+        }
+
+        function createActionLogEntry(message, tone = 'slate') {`, 'presentation-only translator');
+for (const [before, after] of commentaryReplacements) {
+  html = replaceOnce(html, before, () => after, 'bilingual commentary');
+}
 let board = src('multiplayer/board.js');
 board = replaceOnce(board, 'isSuppressed: event => window.__royalCinematicActive', 'isSuppressed: event => event.dialogue_id >= 6 || window.__royalCinematicActive', 'remote meme receiver guard');
 
