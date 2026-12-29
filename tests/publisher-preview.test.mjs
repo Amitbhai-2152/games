@@ -269,3 +269,19 @@ test('Basic Launch bundle passes file, host, size and commercial-only fullscreen
   assert.throws(()=>auditPublisherBundle(out),/Production reference/);
  }finally{rmSync(temp,{recursive:true,force:true});}
 });
+
+test('local startup does not wait for third-party decorative fonts', () => {
+ const temp=mkdtempSync(join(tmpdir(),'royal-nonblocking-')),out=join(temp,'site');
+ try {
+  execFileSync(process.execPath,[join(root,'scripts/prepare-publisher-preview.mjs'),out]);
+  const html=readFileSync(join(out,'bharatiya_vyapari_FINAL (2).html'),'utf8');
+  const css=readFileSync(join(out,'publisher/board-layout.css'),'utf8');
+  assert.doesNotMatch(html,/<link[^>]+(?:fonts\.googleapis\.com\/css2|cdnjs\.cloudflare\.com\/ajax\/libs\/font-awesome)/);
+  assert.match(html,/requestIdleCallback\(load, \{timeout:1200\}\)/);
+  assert.match(html,/document\.fonts\.load\(/);
+  assert.match(html,/document\.addEventListener\('DOMContentLoaded', function \(\) \{[\s\S]*?ensureInitialBoardShell\(\)/);
+  assert.doesNotMatch(html,/window\.onload = function/);
+  assert.match(css,/html:not\(\.publisher-icons-ready\) i\.fa-solid::before/);
+  assert.match(readFileSync(join(root,'bharatiya_vyapari_FINAL (2).html'),'utf8'),/window\.onload = function/);
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});

@@ -104,3 +104,27 @@ input, textarea, select, [contenteditable="true"], [id*="RecoveryCode"], [id*="r
   #publisherDeedContent { display:flex; flex-direction:column; min-height:0; }
   #deedModalContent { min-height:0; overflow-y:auto; overflow-wrap:anywhere; }
 }
+
+/* Offline/slow-CDN icon fallback. The actual icon font replaces these
+   symbols only once its face has loaded; game controls retain their text. */
+html:not(.publisher-icons-ready) i.fa-solid::before,
+html:not(.publisher-icons-ready) i.fa-regular::before {
+  font-family:system-ui,sans-serif !important;
+  font-weight:700 !important;
+  content:'◆' !important;
+}
+html:not(.publisher-icons-ready) i.fa-xmark::before {content:'×' !important}
+html:not(.publisher-icons-ready) i.fa-dice::before {content:'⚄' !important}
+html:not(.publisher-icons-ready) i.fa-arrow-right::before {content:'→' !important}
+html:not(.publisher-icons-ready) i.fa-arrow-left::before {content:'←' !important}
+html:not(.publisher-icons-ready) i.fa-check::before {content:'✓' !important}
+html:not(.publisher-icons-ready) i.fa-volume-high::before {content:'♪' !important}
+html:not(.publisher-icons-ready) i.fa-volume-xmark::before {content:'×' !important}
+html:not(.publisher-icons-ready) i.fa-cart-shopping::before {content:'+' !important}
+html:not(.publisher-icons-ready) i.fa-user::before {content:'♟' !important}
+html:not(.publisher-icons-ready) i.fa-robot::before {content:'AI' !important}
+html:not(.publisher-icons-ready) i.fa-chess-knight::before {content:'♞' !important}
+html:not(.publisher-icons-ready) i.fa-crown::before {content:'♛' !important}
+html:not(.publisher-icons-ready) i.fa-chess-rook::before {content:'♜' !important}
+html:not(.publisher-icons-ready) i.fa-floppy-disk::before {content:'▣' !important}
+html:not(.publisher-icons-ready) i.fa-book-open::before {content:'?' !important}

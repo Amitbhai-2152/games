@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {spawn,execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
-import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve,extname} from 'node:path';
 import {once} from 'node:events';
@@ -13,7 +13,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 const temp=mkdtempSync(join(tmpdir(),'royal-g3-ui-')),site=join(temp,'site');
 const chrome=process.env.CHROME_BIN || 'google-chrome';
 execFileSync(process.execPath,['scripts/prepare-publisher-preview.mjs',site]);
-const media={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.mjs':'text/javascript; charset=utf-8'};
+const media={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8'};
 // Extract the real generated ticket, modal, original CSS and action renderer.
  // Use deterministic layout utilities instead of requiring external CDN scripts.
 const boardHtml=readFileSync(join(site,'bharatiya_vyapari_FINAL (2).html'),'utf8');
@@ -35,10 +35,17 @@ const rows=Array.from({length:25},(_,i)=>'<p style="height:36px;margin:0">Proper
 for(const id of ['spotlightBody','deedModalContent'])document.getElementById(id).innerHTML=rows;
 for(const id of ['spotlightActionArea','deedModalActions'])document.getElementById(id).innerHTML=${JSON.stringify(purchaseButtons)};
 </script></body></html>`;
+// Serve the actual approved build under a path prefix, as a portal does.
+const bundlePaths = new Set(readdirSync(site,{recursive:true,withFileTypes:true}).filter(d=>d.isFile()).map(d=>resolve(d.parentPath,d.name)));
 const server=createServer((req,res)=>{
  try{
   const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
-  // This smoke test serves only the static landing page and its two assets.
+  if(pathname.startsWith('/play/')){
+   const file=resolve(site,pathname.slice('/play/'.length)||'index.html');
+   if(!bundlePaths.has(file)){res.writeHead(404).end();return;}
+   res.writeHead(200,{'Content-Type':media[extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(readFileSync(file));return;
+  }
+  // Existing menu and property fixtures.
   const allowed={'/':'index.html','/publisher/menu.mjs':'publisher/menu.mjs','/publisher/menu.css':'publisher/menu.css','/publisher/localize.mjs':'publisher/localize.mjs','/publisher/english-catalog.mjs':'publisher/english-catalog.mjs'};
   if(pathname==='/property-layout-fixture'){
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(layoutFixture);return;
@@ -70,7 +77,7 @@ try{
  ws.addEventListener('message',event=>{const response=JSON.parse(event.data),wait=pending.get(response.id);if(!wait)return;pending.delete(response.id);clearTimeout(wait.timer);response.error?wait.reject(Error(response.error.message)):wait.resolve(response.result);});
  const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++serial,timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timed out '+method));},10000);pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));});
  const evaluate=async expression=>{const result=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||'Browser evaluation failed');return result.result.value;};
- async function waitFor(expression){for(let i=0;i<100;i++){if(await evaluate(expression))return;await delay(100);}throw Error('Page failed to initialize: '+expression);}
+ async function waitFor(expression){for(let i=0;i<200;i++){if(await evaluate(expression))return;await delay(100);}throw Error('Page failed to initialize: '+expression);}
  await call('Page.enable');await call('Page.navigate',{url});
  await waitFor('document.readyState==="complete"&&document.querySelector("#guideNext")?.textContent==="Next"');
  assert.equal(await evaluate('document.documentElement.lang'),'en');
@@ -146,6 +153,51 @@ try{
  await call('Emulation.setDeviceMetricsOverride',{width:1366,height:768,deviceScaleFactor:1,mobile:false});
  await evaluate('document.body.classList.remove("laptop-cockpit-mode");document.querySelector("#spotlightActionArea button:first-child").scrollIntoView({block:"center"})');
  assert.equal(await hitTest('#spotlightActionArea button:first-child'),true,'normal desktop purchase unavailable');
+ // Actual generated solo board, not the layout fixture. Block third-party
+ // HTTPS requests to prove setup and purchases do not need CDN or Supabase.
+ await call('Network.enable');
+ await call('Network.setBlockedURLs',{urls:['https://*']});
+ await call('Network.setCacheDisabled',{cacheDisabled:true});
+ await call('Emulation.setCPUThrottlingRate',{rate:4});
+ await call('Network.emulateNetworkConditions',{offline:false,latency:100,downloadThroughput:375000,uploadThroughput:187500});
+ for(const [width,height] of [[1366,768],[800,450],[390,844]]){
+   await call('Page.navigate',{url:'about:blank'});
+   await waitFor('location.href==="about:blank"');
+   await call('Storage.clearDataForOrigin',{origin:new URL(url).origin,storageTypes:'indexeddb,local_storage'});
+   await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<768});
+   await call('Page.navigate',{url:url+'play/bharatiya_vyapari_FINAL%20(2).html?mode=local&lang=en'});
+   // A navigation can briefly expose the previous document; verify the new path.
+   await waitFor('location.pathname.includes("/play/")&&typeof gameState!=="undefined"&&document.querySelector("#setupModal")&&!document.querySelector("#setupModal").classList.contains("hidden")&&!gameState.started');
+   const setupMs=await evaluate('Math.round(performance.now())');
+   assert.equal(await evaluate('document.documentElement.classList.contains("publisher-icons-ready")'),false);
+   assert.equal(await evaluate('getComputedStyle(document.querySelector("#setupModal")).display!=="none"'),true);
+   // Two local humans, choose using actual setup handlers. Mute via button
+   // preference state for CI and avoid background AI turns in this scenario.
+   await evaluate('document.getElementById("playerCountBtn2").click();if(setupConfig.slots[1].isAI)toggleSlotAI(1);if(soundEnabled)toggleSound()');
+   const startAt=await evaluate('performance.now()');
+   await evaluate(`document.querySelector(${JSON.stringify('#setupModal button[onclick="startNewVyapariGame()"]')}).click()`);
+   await waitFor('gameState.started&&gameState.phase==="PRE_ROLL"&&!document.getElementById("rollDiceBtn").disabled');
+   const firstTurnMs=await evaluate('Math.round(performance.now()-'+startAt+')');
+   assert.equal(await evaluate('gameState.players.length'),2);
+   // Deterministic RNG for this browser test only; never part of the build.
+   await evaluate('window.__testDice=[1,3];getUnbiasedCryptoDie=()=>{const die=window.__testDice.shift();return {die,raw:die-1,cryptoSecure:false}};document.getElementById("rollDiceBtn").click()');
+   await waitFor('gameState.phase==="ACTION_DECISION"&&gameState.players[0].position===4');
+   const buy='#spotlightActionArea button[onclick="handleBuyProperty()"]';
+   await evaluate(`document.querySelector(${JSON.stringify(buy)}).scrollIntoView({block:"center",behavior:"instant"})`);
+   // Actual rendered action is reachable, including the small portal view.
+   assert.equal(await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(buy)}),r=e.getBoundingClientRect();const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!hit&&e.contains(hit)})()`),true,'real purchase action covered '+width);
+   await evaluate(`document.querySelector(${JSON.stringify(buy)}).click()`);
+   assert.equal(await evaluate('gameState.ownership[4].ownerId'),0);
+   assert.equal(await evaluate('gameState.players[0].cash'),14300);
+   assert.equal(await evaluate('gameState.phase'),'POST_ROLL');
+   await evaluate('document.getElementById("endTurnBtn").click()');
+   assert.equal(await evaluate('gameState.currentPlayerIndex'),1);
+   assert.equal(await evaluate('gameState.phase'),'PRE_ROLL');
+   console.log('PASS actual solo board '+width+'×'+height+' with blocked CDNs, 4× CPU throttle, simulated 3 Mbps: setup '+setupMs+' ms, click to first turn '+firstTurnMs+' ms; roll, buy, end turn');
+ }
+ await call('Emulation.setCPUThrottlingRate',{rate:1});
+ await call('Network.disable');
+
 }finally{
  // Ask Chrome itself to exit, not just the shell launcher. Chrome helper
  // processes can still write the temporary profile during shutdown.

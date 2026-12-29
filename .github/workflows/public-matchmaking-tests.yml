@@ -1,7 +1,7 @@
 name: Public matchmaking checks
 on:
   push:
-    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience, feat/public-g3-1-localization, feat/public-g3-2-interface, feat/public-g3-3-desktop-purchase, feat/public-g4-release-readiness]
+    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience, feat/public-g3-1-localization, feat/public-g3-2-interface, feat/public-g3-3-desktop-purchase, feat/public-g4-release-readiness, feat/public-g4-1-performance]
     paths:
       - '.github/workflows/public-matchmaking-tests.yml'
       - 'multiplayer/**'
@@ -67,7 +67,7 @@ jobs:
       - name: Run complete game regression suite
         run: node --test tests/*.test.js tests/*.test.mjs
       - name: Browser smoke test of commercial menu, guide and purchase layout
-        if: github.ref == 'refs/heads/feat/public-g3-experience' || github.ref == 'refs/heads/feat/public-g3-1-localization' || github.ref == 'refs/heads/feat/public-g3-2-interface' || github.ref == 'refs/heads/feat/public-g3-3-desktop-purchase' || github.ref == 'refs/heads/feat/public-g4-release-readiness'
+        if: github.ref == 'refs/heads/feat/public-g3-experience' || github.ref == 'refs/heads/feat/public-g3-1-localization' || github.ref == 'refs/heads/feat/public-g3-2-interface' || github.ref == 'refs/heads/feat/public-g3-3-desktop-purchase' || github.ref == 'refs/heads/feat/public-g4-release-readiness' || github.ref == 'refs/heads/feat/public-g4-1-performance'
         run: node tests/publisher-ui-browser.mjs
       - name: Apply migrations to disposable database
         env:

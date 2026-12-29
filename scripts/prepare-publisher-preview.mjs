@@ -27,6 +27,33 @@ html = remove(html, /<button(?=[^>]*\bdata-open-meme-panel\b)[^>]*>[\s\S]*?<\/bu
 html = remove(html, /<dialog id="memeAudioPanel"[^>]*>[\s\S]*?<\/dialog>/g, 1, 'meme soundboard');
 html = replaceOnce(html, '<script type="module" src="./multiplayer/meme-audio.mjs"></script>', '', 'meme audio loader');
 html = replaceOnce(html, 'if (dialogueId >= 6) return window.royalMemeAudio?.play(dialogueId - 6) === true;', 'if (dialogueId >= 6) return false;', 'remote meme suppression');
+// Decorative fonts/icons must never block starting a local game.
+const decorationUrls = [];
+html = replaceOnce(html, /<link href="(https:\/\/fonts\.googleapis\.com\/css2\?[^"]+)" rel="stylesheet">/, (_,url) => { decorationUrls.push(url); return ''; }, 'defer web fonts');
+html = replaceOnce(html, /<link rel="stylesheet" href="(https:\/\/cdnjs\.cloudflare\.com\/ajax\/libs\/font-awesome\/6\.5\.1\/css\/all\.min\.css)">/, (_,url) => { decorationUrls.push(url); return ''; }, 'defer icon font');
+html = replaceOnce(html, '</head>', `<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const load = () => {
+    const urls = ${JSON.stringify(decorationUrls)};
+    for (const [index, url] of urls.entries()) {
+      const css = document.createElement('link');
+      css.rel = 'stylesheet';
+      css.href = url;
+      if (index === 1) css.addEventListener('load', async () => {
+        // Keep readable symbols until the actual icon font is available.
+        try {
+          if (document.fonts && (await document.fonts.load('900 16px "Font Awesome 6 Free"', '\\uf00d')).length)
+            document.documentElement.classList.add('publisher-icons-ready');
+        } catch {}
+      }, {once:true});
+      document.head.append(css);
+    }
+  };
+  if ('requestIdleCallback' in window) requestIdleCallback(load, {timeout:1200});
+  else setTimeout(load, 0);
+}, {once:true});
+</script>
+</head>`, 'background decoration loader');
 // Basic Launch: the host owns fullscreen. Remove the toolbar action and shortcut.
 html = remove(html, /<button id="fullscreenBtn"[^>]*>[\s\S]*?<\/button>/g, 1, 'custom fullscreen control');
 html = replaceOnce(html, /        function toggleLaptopFullscreen\(\) \{[\s\S]*?(?=        function toggleLaptopCockpitMode)/, '', 'custom fullscreen API');
@@ -74,6 +101,8 @@ html = replaceOnce(html, 'window.onload = function () {\n            ensureIniti
                 for (const slot of setupConfig.slots) slot.name = window.royalPublisherText(slot.name);
             }
             ensureInitialBoardShell();`, 'English default local player names');
+html = replaceOnce(html, 'window.onload = function () {', "document.addEventListener('DOMContentLoaded', function () {", 'initialize board without waiting for decorative resources');
+html = replaceOnce(html, '            initializeGamePersistence();\n        };', '            initializeGamePersistence();\n        }, {once:true});', 'single board startup');
 html = replaceOnce(html, '<span class="font-extrabold text-xs text-amber-100 truncate">', '<span data-no-translate class="font-extrabold text-xs text-amber-100 truncate">', 'preserve custom player names');
 html = replaceOnce(html, "document.getElementById('selectedPlayerPortfolioLabel').textContent = p.name;", "document.getElementById('selectedPlayerPortfolioLabel').setAttribute('data-no-translate','');document.getElementById('selectedPlayerPortfolioLabel').textContent = p.name;", 'preserve portfolio player name');
 // The optional dice statistics and ledger viewers are redundant during play.

@@ -34,3 +34,22 @@ Basic Launch is the initial QA and engagement trial, not paid monetization. SDK 
 ### Free-tier capacity (planning, not a live load test)
 Current Supabase documentation lists 200 peak Realtime connections, 2 million Realtime messages, 500,000 Edge invocations, 50,000 MAU, 500 MB database and 5 GB egress on free tier. Limits can change and some usage is shared across projects in an organization. See https://supabase.com/docs/guides/realtime/pricing, https://supabase.com/docs/guides/functions/pricing and https://supabase.com/pricing.
 Monitor actual usage and rate-limit/queue capacity on the isolated public project. Start with a small invite-only rehearsal; never interpret 200 connections as 200 supported concurrent players. Real-time events fan out to multiple players and connections may include several sessions. Set a conservative release go/no-go checkpoint at 70% of any free quota; if reached, stop increasing audience and use existing feature gates with explicit approval rather than upgrading. Project usage, actual cost and sustained capacity have not been measured in this phase.
+
+## G4.1 — performance and rights review
+
+- The commercial generator defers decorative Google Fonts and Font Awesome styles until after DOM initialization. The local board starts at DOMContentLoaded, not after every remote stylesheet has loaded; fallback symbols are visible if the icon font is unavailable. Game rules and remote authentication remain unchanged.
+- CI serves the actual generated solo board at a nested path. It blocks HTTPS third-party resources, simulates a 3 Mbps download and 4× CPU slowdown, and attempts setup, deterministic test-only roll, purchase, cash/ownership verification and next turn on desktop, 800×450 and phone layouts. Record timing results as simulated local measurements, not real-device/portal guarantees.
+- A read-only snapshot of the isolated public project found 12,801,715 database bytes, three matches, six auth users and RLS enabled on all eleven royal tables. This is a point-in-time observation, not a load test or complete security audit. Check live egress, connection, invocation and MAU quotas in the Supabase usage dashboard before public testing.
+- Keep actual portal origins and Turnstile configuration pending until QA provides a preview URL. Do not disable CAPTCHA or change the private project.
+
+### Dependency and asset review
+| Item | Evidence / decision |
+| --- | --- |
+| Tailwind CSS 4.1.10 embedded CSS | MIT; https://github.com/tailwindlabs/tailwindcss/blob/main/LICENSE |
+| Google Fonts (Inter, Noto Sans Devanagari, Rozha One) | Google Fonts supports commercial open-source use; https://developers.google.com/fonts/faq. Review each exact family license if redistributing font files. Currently linked, not packaged. |
+| Font Awesome Free 6.5.1 | Linked CDN stylesheet; check exact Free license and attribution before redistribution: https://fontawesome.com/license/free. No paid icon pack included. |
+| Supabase JS | MIT upstream; https://github.com/supabase/supabase-js/blob/master/LICENSE. Existing remote v2 import is not bundled; pin and review exact release/transitive dependencies before Full Launch. |
+| Turnstile | Hosted service, not a redistributed asset. Confirm service terms and privacy disclosure. |
+| Board art and audio | CSS/DOM board presentation and synthesized effects are present; do not infer ownership from source. Obtain creator confirmation and review any imagery, game name or third-party references. Unverified meme audio/video remain excluded. |
+
+No new paid services, public deployment, SDK, database migration or musical assets were added. The existing bilingual privacy notice is not a complete approved privacy policy; confirm contact and retention information before submission. 
