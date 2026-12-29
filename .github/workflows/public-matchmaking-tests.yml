@@ -1,7 +1,7 @@
 name: Public matchmaking checks
 on:
   push:
-    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience]
+    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience, feat/public-g3-1-localization]
     paths:
       - '.github/workflows/public-matchmaking-tests.yml'
       - 'multiplayer/**'
@@ -63,7 +63,7 @@ jobs:
       - name: Run complete game regression suite
         run: node --test tests/*.test.js tests/*.test.mjs
       - name: Browser smoke test of the commercial menu and guide
-        if: github.ref == 'refs/heads/feat/public-g3-experience'
+        if: github.ref == 'refs/heads/feat/public-g3-experience' || github.ref == 'refs/heads/feat/public-g3-1-localization'
         run: node tests/publisher-ui-browser.mjs
       - name: Apply migrations to disposable database
         env:
@@ -100,4 +100,5 @@ jobs:
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: bash tests/smart-matchmaking-concurrency.sh
+
 

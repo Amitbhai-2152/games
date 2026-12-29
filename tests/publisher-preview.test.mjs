@@ -17,21 +17,28 @@ test('publisher preview contains both modes but no unverified clips or server fi
     execFileSync(process.execPath, [join(root, 'scripts/prepare-publisher-preview.mjs'), out]);
     assert.deepEqual(readdirSync(out).sort(), [boardName, 'index.html', 'multiplayer', 'publisher'].sort());
     assert.equal(readdirSync(join(out, 'multiplayer')).length, 13);
-    assert.deepEqual(readdirSync(join(out, 'publisher')).sort(), ['menu.css','menu.mjs']);
+    assert.deepEqual(readdirSync(join(out, 'publisher')).sort(), ['english-catalog.mjs','localize.mjs','menu.css','menu.mjs']);
     const menu=read('index.html'), lobby=read('multiplayer/index.html');
     assert.doesNotMatch(menu, /http-equiv="refresh"/);
     assert.match(menu,/href="\.\/multiplayer\/index\.html\?mode=public#publicMatchEntry"/);
     assert.match(menu,/href="\.\/multiplayer\/index\.html\?mode=friends#privateRoomEntry"/);
-    assert.match(menu,/href="\.\/bharatiya_vyapari_FINAL%20\(2\)\.html"/);
+    assert.match(menu,/href="\.\/bharatiya_vyapari_FINAL%20\(2\)\.html\?mode=local"/);
     assert.match(menu,/href="\.\/multiplayer\/index\.html\?recover=1"/);
     assert.match(lobby,/id="privateRoomEntry"/);
-    assert.match(lobby,/invitationMode\?'privateRoomEntry':pendingPublicTicket\?'publicMatchEntry'/);
-    assert.match(lobby,/id="matchPlaySolo" href="\.\.\/bharatiya_vyapari_FINAL%20\(2\)\.html"/);
+    assert.match(lobby,/pendingPublicTicket\?'publicMatchEntry':invitationMode\?'privateRoomEntry'/);
+    assert.match(lobby,/id="matchPlaySolo" href="\.\.\/bharatiya_vyapari_FINAL%20\(2\)\.html\?mode=local"/);
     assert.match(lobby,/navigator\.onLine!==false/);
     assert.doesNotMatch(readFileSync(join(root,'index.html'),'utf8'),/id="openGuide"/);
     execFileSync(process.execPath,['--check',join(out,'publisher/menu.mjs')]);
     const html = read(boardName);
     assert.match(html, /id="multiplayerEntryBtn"/);
+    assert.match(html, /src="\.\/publisher\/localize\.mjs"/);
+    assert.match(lobby, /selectedMode!=='public'&&selectedMode!=='all'/);
+    assert.match(lobby, /selectedMode!=='friends'&&selectedMode!=='all'/);
+    assert.match(lobby, /selectedMode!=='recover'&&selectedMode!=='all'/);
+    assert.match(html, /async function initializeGamePersistence\(\) \{[\s\S]*?openSetupModal\(\);/);
+    assert.match(html, /showResumeGamePrompt\(record\)/);
+    assert.equal(read('multiplayer/engine.mjs'),readFileSync(join(root,'multiplayer/engine.mjs'),'utf8'));
     assert.match(html, /import\('\.\/multiplayer\/board\.js'\)/);
     assert.match(read('multiplayer/index.html'), /royal|Royal/i);
     assert.doesNotMatch(html, /<dialog id="memeAudioPanel"|<button[^>]*data-open-meme-panel|src="\.\/multiplayer\/meme-audio\.mjs"/);
@@ -106,12 +113,12 @@ test('publisher preview contains both modes but no unverified clips or server fi
 
 test('beginner tutorial explains both choices without touching match state', async () => {
   const {guideState,supportedLanguage,routes}=await import('../publisher/menu.mjs');
-  assert.equal(supportedLanguage('es'),'hi');
+  assert.equal(supportedLanguage('es'),'en');
   for(const lang of ['hi','en']){
     assert.equal(guideState(-5,null,lang).index,0);
     assert.equal(guideState(900,null,lang).last,true);
     const first=guideState(0,null,lang);
-    assert.equal(first.canNext,true);
+    assert.equal(first.canNext,true);assert.equal(first.total,11);
     const practice=guideState(1,null,lang);
     assert.equal(practice.practice,true);
     assert.equal(practice.canNext,false);
@@ -125,4 +132,24 @@ test('beginner tutorial explains both choices without touching match state', asy
   assert.notEqual(guideState(0,null,'hi').title,guideState(0,null,'en').title);
   assert.match(routes.recover,/recover=1/);
   assert.match(routes.offline,/bharatiya_vyapari_FINAL/);
+});
+
+
+test('English is the default; explicit choice is persistent and existing activity outranks navigation', async()=>{
+ const {readLanguage,LANGUAGE_KEY,lobbyEntryMode,englishText}=await import('../publisher/localize.mjs');
+ assert.equal(readLanguage(null),'en');
+ const storage={getItem:key=>key===LANGUAGE_KEY?'hi':null};
+ assert.equal(readLanguage(storage),'hi');
+ assert.equal(readLanguage(storage,'?lang=en'),'en');
+ assert.equal(readLanguage(storage,'?lang=invalid'),'hi');
+ assert.equal(lobbyEntryMode({requested:'public'}),'public');
+ assert.equal(lobbyEntryMode({requested:'friends'}),'friends');
+ assert.equal(lobbyEntryMode({requested:'public',invited:true}),'friends');
+ assert.equal(lobbyEntryMode({requested:'friends',pending:true}),'public');
+ assert.equal(lobbyEntryMode({recover:true,invited:true}),'friends');
+ assert.equal(lobbyEntryMode({recover:true}),'recover');
+ assert.equal(lobbyEntryMode({}),'all');
+ assert.equal(englishText('राउंड 5 • मुंबई • पासा फेंकें'),'Round 5 • Mumbai • Roll dice');
+ assert.equal(englishText('₹15,000'),'₹15,000');
+ assert.equal(englishText('Amit Raj'),'Amit Raj');
 });

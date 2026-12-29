@@ -17,7 +17,10 @@ const server=createServer((req,res)=>{
  try{
   const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
   // This smoke test serves only the static landing page and its two assets.
-  const allowed={'/':'index.html','/publisher/menu.mjs':'publisher/menu.mjs','/publisher/menu.css':'publisher/menu.css'};
+  const allowed={'/':'index.html','/publisher/menu.mjs':'publisher/menu.mjs','/publisher/menu.css':'publisher/menu.css','/publisher/localize.mjs':'publisher/localize.mjs','/publisher/english-catalog.mjs':'publisher/english-catalog.mjs'};
+  if(pathname==='/localization-fixture'){
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end('<!doctype html><html lang="hi"><script type="module" src="/publisher/localize.mjs"></script><body><p id="roll">पासा फेंकें</p><input id="name" value="मुंबई" placeholder="पासा फेंकें"><select id="options"><option>मुंबई</option></select><div id="dynamic"></div></body></html>');return;
+  }
   const file=allowed[pathname];if(!file){res.writeHead(404).end();return;}
   res.writeHead(200,{'Content-Type':media[extname(file)]});res.end(readFileSync(join(site,file)));
  }catch{res.writeHead(404).end();}
@@ -41,7 +44,10 @@ try{
  const evaluate=async expression=>{const result=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||'Browser evaluation failed');return result.result.value;};
  async function waitFor(expression){for(let i=0;i<100;i++){if(await evaluate(expression))return;await delay(100);}throw Error('Page failed to initialize: '+expression);}
  await call('Page.enable');await call('Page.navigate',{url});
- await waitFor('document.readyState==="complete"&&document.querySelector("#guideNext")?.textContent==="आगे"');
+ await waitFor('document.readyState==="complete"&&document.querySelector("#guideNext")?.textContent==="Next"');
+ assert.equal(await evaluate('document.documentElement.lang'),'en');
+ await evaluate('document.querySelector("[data-language=hi]").click()');
+ assert.equal(await evaluate('document.documentElement.lang'),'hi');
  await evaluate('document.querySelector("[data-language=en]").click()');
  assert.equal(await evaluate('document.documentElement.lang'),'en');
  await call('Page.reload');await waitFor('document.documentElement.lang==="en"&&document.querySelector("h1")?.textContent==="Build your business empire."');
@@ -68,9 +74,18 @@ try{
  }
  await evaluate('document.querySelector("[data-language=hi]").click()');
  assert.equal(await evaluate('document.documentElement.lang'),'hi');
- assert.match(await evaluate('document.querySelector("[data-route=friends]").href'),/mode=friends#privateRoomEntry/);
+ assert.match(await evaluate('document.querySelector("[data-route=friends]").href'),/mode=friends&lang=hi#privateRoomEntry/);
  assert.match(await evaluate('document.querySelector("[data-route=recover]").href'),/recover=1/);
  console.log('PASS language persistence, guide interaction and real game navigation paths');
+ await call('Page.navigate',{url:url+'localization-fixture?lang=en'});
+ await waitFor('document.getElementById("roll")?.textContent==="Roll dice"');
+ assert.equal(await evaluate('document.getElementById("name").value'),'मुंबई');
+ assert.equal(await evaluate('document.getElementById("name").placeholder'),'Roll dice');
+ assert.equal(await evaluate('document.getElementById("options").value'),'मुंबई');
+ assert.equal(await evaluate('document.getElementById("options").selectedOptions[0].textContent'),'Mumbai');
+ await evaluate('document.getElementById("dynamic").textContent="राउंड 5 • मुंबई • पासा फेंकें"');
+ await waitFor('document.getElementById("dynamic")?.textContent==="Round 5 • Mumbai • Roll dice"');
+ console.log('PASS live text localization preserves input and option values');
 }finally{
  // Ask Chrome itself to exit, not just the shell launcher. Chrome helper
  // processes can still write the temporary profile during shutdown.
@@ -92,3 +107,4 @@ try{
  child.stderr?.destroy();
  child.unref();
 }
+

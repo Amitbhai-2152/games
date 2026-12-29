@@ -26,6 +26,21 @@ html = remove(html, /<button(?=[^>]*\bdata-open-meme-panel\b)[^>]*>[\s\S]*?<\/bu
 html = remove(html, /<dialog id="memeAudioPanel"[^>]*>[\s\S]*?<\/dialog>/g, 1, 'meme soundboard');
 html = replaceOnce(html, '<script type="module" src="./multiplayer/meme-audio.mjs"></script>', '', 'meme audio loader');
 html = replaceOnce(html, 'if (dialogueId >= 6) return window.royalMemeAudio?.play(dialogueId - 6) === true;', 'if (dialogueId >= 6) return false;', 'remote meme suppression');
+// Localize presentation in the generated commercial edition only.
+html = replaceOnce(html, '</head>', '<script type="module" src="./publisher/localize.mjs"></script>\n</head>', 'board localization');
+html = replaceOnce(html, /async function initializeGamePersistence\(\) \{[\s\S]*?(?=\n        async function resumeSavedGame)/, match => {
+  if (match.split('initGameFromConfig();').length !== 4) throw new Error('Local setup entry changed');
+  return match.replaceAll('initGameFromConfig();', 'openSetupModal();');
+}, 'local setup before play');
+html = replaceOnce(html, /async function startFreshGameFromResumePrompt\(\) \{[\s\S]*?(?=\n        \/\* INDEXEDDB GAME SAVE END)/, match => replaceOnce(match, 'initGameFromConfig();', 'openSetupModal();', 'fresh game configuration'), 'saved game choice');
+html = replaceOnce(html, 'onclick="closeSetupModal()"', 'onclick="gameState.started ? closeSetupModal() : location.assign(\'./index.html\')"', 'return from local setup');
+html = replaceOnce(html, 'window.onload = function () {\n            ensureInitialBoardShell();', `window.onload = function () {
+            if (!new URLSearchParams(location.search).has('multiplayerRoom') && window.royalPublisherLanguage === 'en') {
+                for (const slot of setupConfig.slots) slot.name = window.royalPublisherText(slot.name);
+            }
+            ensureInitialBoardShell();`, 'English default local player names');
+html = replaceOnce(html, '<span class="font-extrabold text-xs text-amber-100 truncate">', '<span data-no-translate class="font-extrabold text-xs text-amber-100 truncate">', 'preserve custom player names');
+html = replaceOnce(html, "document.getElementById('selectedPlayerPortfolioLabel').textContent = p.name;", "document.getElementById('selectedPlayerPortfolioLabel').setAttribute('data-no-translate','');document.getElementById('selectedPlayerPortfolioLabel').textContent = p.name;", 'preserve portfolio player name');
 let board = src('multiplayer/board.js');
 board = replaceOnce(board, 'isSuppressed: event => window.__royalCinematicActive', 'isSuppressed: event => event.dialogue_id >= 6 || window.__royalCinematicActive', 'remote meme receiver guard');
 
@@ -52,12 +67,26 @@ if (/src="\.\/multiplayer\/meme-audio\.mjs"|data-open-meme-panel\s+aria/.test(ht
 // Commercial-only navigation. Keep all invitation, pending-ticket and recovery
 // handlers intact; route hints never start a search or claim a seat.
 let lobby = src('multiplayer/index.html');
+lobby = replaceOnce(lobby, "name.textContent=m.display_name;", "name.setAttribute('data-no-translate','');name.textContent=m.display_name;", 'preserve lobby display name');
+lobby = replaceOnce(lobby, "el('myRole').textContent=", "el('myRole').setAttribute('data-no-translate','');el('myRole').textContent=", 'preserve local lobby identity');
+lobby = replaceOnce(lobby, '<script type="module">', '<script type="module">\nimport { lobbyEntryMode } from "../publisher/localize.mjs";', 'lobby localization');
+lobby = replaceOnce(lobby, 'current||recoveredRoom||invitationMode||publicSearch.active', 'current||recoveredRoom||(invitationMode&&!pendingPublicTicket)||publicSearch.active', 'resume pending search');
+lobby = replaceOnce(lobby, 'Boolean(current)||invitationMode||publicSearch.active', 'Boolean(current)||(invitationMode&&!pendingPublicTicket)||publicSearch.active', 'resume pending search button');
+lobby = replaceOnce(lobby, "el('publicMatchEntry').hidden=invitationMode&&!publicPending;", `const selectedMode=lobbyEntryMode({requested:invitationUrl.searchParams.get('mode'),invited:invitationMode,pending:publicPending,recover:invitationUrl.searchParams.get('recover')==='1'});
+ el('publicMatchEntry').hidden=selectedMode!=='public'&&selectedMode!=='all';
+ el('privateRoomEntry').hidden=selectedMode!=='friends'&&selectedMode!=='all';
+ el('seatRecoveryEntry').hidden=selectedMode!=='recover'&&selectedMode!=='all';`, 'focused lobby modes');
+lobby = replaceOnce(lobby, /el\('entryHelp'\)\.textContent=invitationMode[\s\S]*?;/, `el('entryHelp').textContent=publicPending?'Resume or cancel your existing search before choosing another mode.':invitationMode
+  ? 'You have an invitation. Enter your name and join your friend’s room. Do not create another room.'
+  : selectedMode==='public'?'Choose a name and find a match.':selectedMode==='recover'?'Enter your saved private recovery code.':'Create a private room, or paste your friend’s invitation to join theirs.';`, 'focused instructions');
+lobby = replaceOnce(lobby, "board.searchParams.set('multiplayerRoom',roomId);", "board.searchParams.set('multiplayerRoom',roomId);\n board.searchParams.set('lang',window.royalPublisherLanguage||'en');", 'retain language on join');
+lobby = replaceOnce(lobby, "url.searchParams.set('room',el('inviteCode').textContent);", "url.searchParams.set('room',el('inviteCode').textContent);url.searchParams.delete('lang');url.searchParams.delete('mode');url.searchParams.delete('recover');url.hash='';", 'neutral invitation links');
 lobby = replaceOnce(lobby, '</section><label for="name">Player name</label>',
   '</section><section id="privateRoomEntry"><h2>Play with friends / दोस्तों के साथ</h2><label for="name">Player name</label>', 'private room entry');
 lobby = replaceOnce(lobby, '<button class="secondary" id="clearInvite" hidden>Clear invitation / create a new room</button>',
   '<button class="secondary" id="clearInvite" hidden>Clear invitation / create a new room</button></section>', 'private room boundary');
 lobby = replaceOnce(lobby, '<a id="matchPlaySolo" href="../index.html">Play with AI instead</a>',
-  '<a id="matchPlaySolo" href="../bharatiya_vyapari_FINAL%20(2).html">Play with AI instead / कंप्यूटर के साथ खेलें</a>', 'AI fallback');
+  '<a id="matchPlaySolo" href="../bharatiya_vyapari_FINAL%20(2).html?mode=local">Play with AI instead / कंप्यूटर के साथ खेलें</a>', 'AI fallback');
 lobby = replaceOnce(lobby, '<a href="../index.html">Return to original game</a>',
   '<a href="../index.html">Main menu / मुख्य मेनू</a>', 'menu return');
 lobby = replaceOnce(lobby, '<p id="entryHelp">', '<p id="networkNotice" role="status" hidden style="color:#ffdc9b;border:1px solid #786340;border-radius:10px;padding:10px">Your device reports no internet connection. Reconnect and resume the same search or match. / इंटरनेट कनेक्शन नहीं है।</p><p id="entryHelp">', 'offline notice');
@@ -68,7 +97,7 @@ window.addEventListener('offline',updateNetworkNotice);
 updateNetworkNotice();
 // Visiting via a mode link is only navigation, never consent or matchmaking.
 if(invitationUrl.searchParams.get('recover')!=='1'){
- const target=invitationMode?'privateRoomEntry':pendingPublicTicket?'publicMatchEntry':invitationUrl.searchParams.get('mode')==='friends'?'privateRoomEntry':invitationUrl.searchParams.get('mode')==='public'?'publicMatchEntry':null;
+ const target=pendingPublicTicket?'publicMatchEntry':invitationMode?'privateRoomEntry':invitationUrl.searchParams.get('mode')==='friends'?'privateRoomEntry':invitationUrl.searchParams.get('mode')==='public'?'publicMatchEntry':null;
  if(target)requestAnimationFrame(()=>el(target).scrollIntoView({block:'start',behavior:'instant'}));
 }
 function status(message,error=false){`, 'mode routing');
@@ -76,7 +105,7 @@ function status(message,error=false){`, 'mode routing');
 // Preserve all production paths so the board, recovery and invite links work.
 // No migration, server module, credential file or media clip is copied.
 const copies = [
-  'publisher/menu.css', 'publisher/menu.mjs', 'multiplayer/board-state.mjs',
+  'publisher/menu.css', 'publisher/menu.mjs', 'publisher/localize.mjs', 'publisher/english-catalog.mjs', 'multiplayer/board-state.mjs',
   'multiplayer/client.js', 'multiplayer/engine.mjs', 'multiplayer/room-config.mjs',
   'multiplayer/presentation-events.mjs', 'multiplayer/manual-dialogue.mjs',
   'multiplayer/seat-recovery.mjs', 'multiplayer/recovery.css',
@@ -118,4 +147,5 @@ const actual = walk(out);
 if (actual.length !== known.size || actual.some(file => !known.has(file))) throw new Error('Unexpected publishing files.');
 console.log('Private solo + AI + multiplayer preview created at ' + out + ' (' + actual.length + ' files).');
 console.log('Do not submit until commercial asset and portal-origin review is complete.');
+
 
