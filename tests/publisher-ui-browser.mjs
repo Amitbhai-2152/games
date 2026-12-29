@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {spawn,execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
-import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
+import {mkdtempSync,readFileSync,readdirSync,rmSync,mkdirSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve,extname} from 'node:path';
 import {once} from 'node:events';
@@ -37,9 +37,14 @@ for(const id of ['spotlightActionArea','deedModalActions'])document.getElementBy
 </script></body></html>`;
 // Serve the actual approved build under a path prefix, as a portal does.
 const bundlePaths = new Set(readdirSync(site,{recursive:true,withFileTypes:true}).filter(d=>d.isFile()).map(d=>resolve(d.parentPath,d.name)));
+const reviewDir=process.env.PUBLISHER_REVIEW_DIR?resolve(process.env.PUBLISHER_REVIEW_DIR):null;
+if(reviewDir) mkdirSync(reviewDir,{recursive:true});
 const server=createServer((req,res)=>{
  try{
   const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
+  if(reviewDir&&pathname==='/cover-art'){
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(readFileSync('publisher/cover-art.html'));return;
+  }
   if(pathname.startsWith('/play/')){
    const file=resolve(site,pathname.slice('/play/'.length)||'index.html');
    if(!bundlePaths.has(file)){res.writeHead(404).end();return;}
@@ -77,6 +82,13 @@ try{
  ws.addEventListener('message',event=>{const response=JSON.parse(event.data),wait=pending.get(response.id);if(!wait)return;pending.delete(response.id);clearTimeout(wait.timer);response.error?wait.reject(Error(response.error.message)):wait.resolve(response.result);});
  const call=(method,params={})=>new Promise((resolve,reject)=>{const id=++serial,timer=setTimeout(()=>{pending.delete(id);reject(Error('CDP timed out '+method));},10000);pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params}));});
  const evaluate=async expression=>{const result=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description||'Browser evaluation failed');return result.result.value;};
+ async function screenshot(name){
+   const result=await call('Page.captureScreenshot',{format:'png',fromSurface:true});
+   const bytes=Buffer.from(result.data,'base64');
+   assert.ok(bytes.length>1000);
+   writeFileSync(join(reviewDir,name),bytes);
+   return [bytes.readUInt32BE(16),bytes.readUInt32BE(20)];
+ }
  async function waitFor(expression){for(let i=0;i<200;i++){if(await evaluate(expression))return;await delay(100);}throw Error('Page failed to initialize: '+expression);}
  await call('Page.enable');await call('Page.navigate',{url});
  await waitFor('document.readyState==="complete"&&document.querySelector("#guideNext")?.textContent==="Next"');
@@ -186,6 +198,7 @@ try{
    await evaluate(`document.querySelector(${JSON.stringify(buy)}).scrollIntoView({block:"center",behavior:"instant"})`);
    // Actual rendered action is reachable, including the small portal view.
    assert.equal(await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(buy)}),r=e.getBoundingClientRect();const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!hit&&e.contains(hit)})()`),true,'real purchase action covered '+width);
+   if(reviewDir)assert.deepEqual(await screenshot('gameplay-'+width+'x'+height+'.png'),[width,height]);
    await evaluate(`document.querySelector(${JSON.stringify(buy)}).click()`);
    assert.equal(await evaluate('gameState.ownership[4].ownerId'),0);
    assert.equal(await evaluate('gameState.players[0].cash'),14300);
@@ -197,6 +210,16 @@ try{
  }
  await call('Emulation.setCPUThrottlingRate',{rate:1});
  await call('Network.disable');
+ if(reviewDir){
+   for(const [width,height] of [[1920,1080],[800,1200],[800,800]]){
+     await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+     await call('Page.navigate',{url:url+'cover-art'});
+     await waitFor('location.pathname==="/cover-art"&&document.readyState==="complete"&&document.querySelectorAll(".tile").length===24');
+     assert.equal(await evaluate('(()=>{const e=document.querySelector("h1"),r=e.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight})()'),true,'cover title outside viewport');
+     assert.deepEqual(await screenshot('cover-'+width+'x'+height+'.png'),[width,height]);
+     console.log('PASS cover draft dimensions '+width+'×'+height);
+   }
+ }
 
 }finally{
  // Ask Chrome itself to exit, not just the shell launcher. Chrome helper

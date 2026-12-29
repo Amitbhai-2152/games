@@ -1,7 +1,7 @@
 name: Public matchmaking checks
 on:
   push:
-    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience, feat/public-g3-1-localization, feat/public-g3-2-interface, feat/public-g3-3-desktop-purchase, feat/public-g4-release-readiness, feat/public-g4-1-performance]
+    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience, feat/public-g3-1-localization, feat/public-g3-2-interface, feat/public-g3-3-desktop-purchase, feat/public-g4-release-readiness, feat/public-g4-1-performance, feat/public-g5-submission]
     paths:
       - '.github/workflows/public-matchmaking-tests.yml'
       - 'multiplayer/**'
@@ -15,6 +15,8 @@ on:
       - 'tests/publisher-preview.test.mjs'
       - 'scripts/prepare-publisher-preview.mjs'
       - 'scripts/check-publisher-release.mjs'
+      - 'scripts/package-publisher-release.py'
+      - 'tests/publisher-package.test.py'
       - 'publisher/**'
       - 'tests/publisher-ui-browser.mjs'
   pull_request:
@@ -32,6 +34,8 @@ on:
       - 'tests/publisher-preview.test.mjs'
       - 'scripts/prepare-publisher-preview.mjs'
       - 'scripts/check-publisher-release.mjs'
+      - 'scripts/package-publisher-release.py'
+      - 'tests/publisher-package.test.py'
       - 'publisher/**'
       - 'tests/publisher-ui-browser.mjs'
 permissions:
@@ -67,8 +71,24 @@ jobs:
       - name: Run complete game regression suite
         run: node --test tests/*.test.js tests/*.test.mjs
       - name: Browser smoke test of commercial menu, guide and purchase layout
-        if: github.ref == 'refs/heads/feat/public-g3-experience' || github.ref == 'refs/heads/feat/public-g3-1-localization' || github.ref == 'refs/heads/feat/public-g3-2-interface' || github.ref == 'refs/heads/feat/public-g3-3-desktop-purchase' || github.ref == 'refs/heads/feat/public-g4-release-readiness' || github.ref == 'refs/heads/feat/public-g4-1-performance'
+        if: github.ref == 'refs/heads/feat/public-g3-experience' || github.ref == 'refs/heads/feat/public-g3-1-localization' || github.ref == 'refs/heads/feat/public-g3-2-interface' || github.ref == 'refs/heads/feat/public-g3-3-desktop-purchase' || github.ref == 'refs/heads/feat/public-g4-release-readiness' || github.ref == 'refs/heads/feat/public-g4-1-performance' || github.ref == 'refs/heads/feat/public-g5-submission'
+        env:
+          PUBLISHER_REVIEW_DIR: ${{ github.ref == 'refs/heads/feat/public-g5-submission' && format('{0}/publisher-review', runner.temp) || '' }}
         run: node tests/publisher-ui-browser.mjs
+      - name: Verify ZIP packaging and generate review artifact
+        if: github.ref == 'refs/heads/feat/public-g5-submission'
+        run: |
+          python3 tests/publisher-package.test.py
+          mkdir -p "$RUNNER_TEMP/publisher-review"
+          python3 scripts/package-publisher-release.py "$RUNNER_TEMP/publisher-review/Bharatiya-Vyapari-review.zip"
+      - name: Upload G5 review files (not a deployment)
+        if: github.ref == 'refs/heads/feat/public-g5-submission'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bharatiya-Vyapari-G5-review
+          path: ${{ runner.temp }}/publisher-review/
+          if-no-files-found: error
+          retention-days: 7
       - name: Apply migrations to disposable database
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}

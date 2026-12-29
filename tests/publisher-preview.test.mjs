@@ -281,6 +281,8 @@ test('local startup does not wait for third-party decorative fonts', () => {
   assert.match(html,/document\.fonts\.load\(/);
   assert.match(html,/document\.addEventListener\('DOMContentLoaded', function \(\) \{[\s\S]*?ensureInitialBoardShell\(\)/);
   assert.doesNotMatch(html,/window\.onload = function/);
+  assert.match(html,/Copyright \(c\) Tailwind Labs, Inc\./);
+  assert.match(html,/THE SOFTWARE IS PROVIDED "AS IS"/);
   assert.match(css,/html:not\(\.publisher-icons-ready\) i\.fa-solid::before/);
   assert.match(readFileSync(join(root,'bharatiya_vyapari_FINAL (2).html'),'utf8'),/window\.onload = function/);
  }finally{rmSync(temp,{recursive:true,force:true});}
