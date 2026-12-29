@@ -12,7 +12,9 @@ import {setTimeout as delay} from 'node:timers/promises';
 
 const temp=mkdtempSync(join(tmpdir(),'royal-g3-ui-')),site=join(temp,'site');
 const chrome=process.env.CHROME_BIN || 'google-chrome';
-execFileSync(process.execPath,['scripts/prepare-publisher-preview.mjs',site]);
+const itch=process.env.PUBLISHER_ITCH==='1';
+execFileSync(process.execPath,['scripts/prepare-publisher-preview.mjs',site,itch?'itch':'crazygames']);
+const itchFixture=itch?await import('./itch-embed-browser.mjs'):null;
 const media={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.js':'text/javascript; charset=utf-8'};
 // Extract the real generated ticket, modal, original CSS and action renderer.
  // Use deterministic layout utilities instead of requiring external CDN scripts.
@@ -45,7 +47,10 @@ const server=createServer((req,res)=>{
   if(reviewDir&&pathname==='/cover-art'){
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(readFileSync('publisher/cover-art.html'));return;
   }
-  if(pathname.startsWith('/play/')){
+  if(itch&&pathname==='/mock/multiplayer/client.js'){
+   res.writeHead(200,{'Content-Type':media['.js']});res.end(itchFixture.mockLobbyClient);return;
+  }
+  if(pathname.startsWith('/play/')||(itch&&pathname.startsWith('/mock/'))){
    const file=resolve(site,pathname.slice('/play/'.length)||'index.html');
    if(!bundlePaths.has(file)){res.writeHead(404).end();return;}
    res.writeHead(200,{'Content-Type':media[extname(file)]||'application/octet-stream','Cache-Control':'no-store'});res.end(readFileSync(file));return;
@@ -221,6 +226,7 @@ try{
    }
  }
 
+ if(itch)await itchFixture.verifyItchEmbed({call,ws,url});
  if(process.env.PUBLISHER_TRAILERS==='1'){
    assert.ok(reviewDir,'Trailer review output required');
    const {recordPublisherTrailers}=await import('../scripts/publisher-trailer.mjs');

@@ -287,3 +287,22 @@ test('local startup does not wait for third-party decorative fonts', () => {
   assert.match(readFileSync(join(root,'bharatiya_vyapari_FINAL (2).html'),'utf8'),/window\.onload = function/);
  }finally{rmSync(temp,{recursive:true,force:true});}
 });
+
+test('itch target changes only sharing UI, not the default publisher or game assets', () => {
+ const temp=mkdtempSync(join(tmpdir(),'royal-itch-')),standard=join(temp,'standard'),itch=join(temp,'itch');
+ try{
+  for(const [out,target] of [[standard,'crazygames'],[itch,'itch']]){
+   execFileSync(process.execPath,[join(root,'scripts/prepare-publisher-preview.mjs'),out,target]);
+   execFileSync(process.execPath,[join(root,'scripts/check-publisher-release.mjs'),out]);
+  }
+  const files=path=>readdirSync(path,{recursive:true,withFileTypes:true}).filter(d=>d.isFile()).map(d=>resolve(d.parentPath,d.name).slice(path.length+1)).sort();
+  assert.deepEqual(files(itch),files(standard));
+  for(const file of files(itch))if(file!==join('multiplayer','index.html'))assert.deepEqual(readFileSync(join(itch,file)),readFileSync(join(standard,file)),file);
+  const lobby=readFileSync(join(itch,'multiplayer/index.html'),'utf8');
+  assert.match(lobby,/id="itchInviteCode" readonly/);
+  assert.match(lobby,/navigator\.clipboard\.writeText\(code\)/);
+  assert.match(lobby,/selectRecoveryCode\(field\)/);
+  assert.match(lobby,/r\.public_match\?'':r\.code\.toUpperCase\(\)/);
+  assert.doesNotMatch(readFileSync(join(standard,'multiplayer/index.html'),'utf8'),/itchInviteCode/);
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});

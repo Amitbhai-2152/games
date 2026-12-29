@@ -74,7 +74,9 @@ def write_archive(site, archive, audit):
     verify_archive(archive, audit)
 
 
-def package(destination):
+def package(destination, target="crazygames"):
+    if target not in ("crazygames", "itch"):
+        raise ValueError("Unknown publisher target")
     destination = Path(destination).expanduser().resolve()
     report_path = destination.with_suffix(".audit.json")
     if destination.suffix.lower() != ".zip":
@@ -89,14 +91,14 @@ def package(destination):
     try:
         with tempfile.TemporaryDirectory(prefix="royal-publisher-") as temp:
             site = Path(temp) / "site"
-            subprocess.run(["node", str(ROOT / "scripts/prepare-publisher-preview.mjs"), str(site)],
+            subprocess.run(["node", str(ROOT / "scripts/prepare-publisher-preview.mjs"), str(site), target],
                            cwd=ROOT, check=True)
             audit = json.loads(subprocess.check_output(
                 ["node", str(ROOT / "scripts/check-publisher-release.mjs"), str(site)], cwd=ROOT, text=True))
             archive = Path(temp) / "build.zip"
             write_archive(site, archive, audit)
             payload = archive.read_bytes()
-            report = dict(audit, archiveBytes=len(payload), archiveSha256=sha256(payload),
+            report = dict(audit, publisherTarget=target, archiveBytes=len(payload), archiveSha256=sha256(payload),
                           archiveName=destination.name, archiveVerified=True,
                           releaseApproval="PENDING: rights, privacy, portal QA and owner approval")
             # Publish local results only after all verification; never replace a file.
@@ -117,8 +119,9 @@ def package(destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", help="New .zip path outside this checkout")
+    parser.add_argument("--target", choices=("crazygames", "itch"), default="crazygames")
     args = parser.parse_args()
-    report = package(args.destination)
+    report = package(args.destination, args.target)
     print(json.dumps({key: value for key, value in report.items() if key != "manifest"}, indent=2))
 
 

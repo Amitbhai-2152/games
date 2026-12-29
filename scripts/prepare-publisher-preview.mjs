@@ -7,6 +7,8 @@ import { commentaryReplacements } from '../publisher/commentary-source.mjs';
 // Build outside release-site so the established production deploy is unchanged.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = resolve(process.argv[2] || join(root, 'publisher-preview'));
+const target = process.argv[3] || 'crazygames';
+if (!['crazygames','itch'].includes(target)) throw new Error('Unknown publisher target');
 if (existsSync(out)) throw new Error('Choose a new output directory; existing directories are never replaced.');
 const src = file => readFileSync(join(root, file), 'utf8').replace(/\r\n/g, '\n');
 const replaceOnce = (source, target, replacement, description) => {
@@ -194,6 +196,31 @@ if(invitationUrl.searchParams.get('recover')!=='1'){
  if(target)requestAnimationFrame(()=>el(target).scrollIntoView({block:'start',behavior:'instant'}));
 }
 function status(message,error=false){`, 'mode routing');
+
+// itch.io embeds the game on a hosted iframe URL, which is not the public
+// project page. A room code is portable; avoid copying the iframe URL.
+if(target==='itch'){
+  lobby=replaceOnce(lobby,'<button id="copy">Copy invitation link</button>',`<label id="itchInviteLabel" for="itchInviteCode" data-no-translate>Room code</label><input id="itchInviteCode" readonly autocomplete="off" spellcheck="false" aria-describedby="itchInviteHelp" data-no-translate><p id="itchInviteHelp" data-no-translate>Share this code privately with friends. They can open the same game page and choose Play with friends.</p><button id="copy" data-no-translate>Copy room code</button>`,'itch room code control');
+  lobby=replaceOnce(lobby,"  el('copy').hidden=r.public_match===true;",`  el('copy').hidden=r.public_match===true;
+  const hi=document.documentElement.lang==='hi';
+  el('itchInviteLabel').textContent=hi?'कमरे का कोड':'Room code';
+  el('itchInviteHelp').textContent=hi?'दोस्तों को यह कोड निजी तौर पर भेजें। वे उसी गेम पेज में दोस्तों के साथ खेलें चुनें।':'Share this code privately with friends. They can open the same game page and choose Play with friends.';
+  el('copy').textContent=hi?'कोड कॉपी करें':'Copy room code';
+  for(const id of ['itchInviteCode','itchInviteLabel','itchInviteHelp'])el(id).hidden=r.public_match===true;
+  el('itchInviteCode').value=r.public_match?'':r.code.toUpperCase();`,'itch room code refresh');
+  lobby=replaceOnce(lobby,/el\('copy'\)\.onclick=async\(\)=>\{if\(lastRoom\?\.public_match\)return;[^\n]+/, `el('copy').onclick=async()=>{
+    if(!lastRoom||lastRoom.public_match)return;
+    const field=el('itchInviteCode'),code=field.value;
+    if(!/^[A-F0-9]{32}$/.test(code))return;
+    const hi=document.documentElement.lang==='hi';
+    try{await navigator.clipboard.writeText(code);status(hi?'कोड कॉपी हो गया।':'Room code copied.');return;}catch{}
+    if(field.value!==code||lastRoom?.public_match)return;
+    if(selectRecoveryCode(field)){
+      try{if(document.execCommand('copy')===true){status(hi?'कोड कॉपी हो गया।':'Room code copied.');return;}}catch{}
+    }
+    status(hi?'कोड चुनें और कॉपी करें।':'Select and copy the room code manually.');
+  };`,'itch clipboard fallbacks');
+}
 
 // Preserve all production paths so the board, recovery and invite links work.
 // No migration, server module, credential file or media clip is copied.

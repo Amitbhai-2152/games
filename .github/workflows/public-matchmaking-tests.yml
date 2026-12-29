@@ -1,7 +1,7 @@
 name: Public matchmaking checks
 on:
   push:
-    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience, feat/public-g3-1-localization, feat/public-g3-2-interface, feat/public-g3-3-desktop-purchase, feat/public-g4-release-readiness, feat/public-g4-1-performance, feat/public-g5-submission, feat/public-g6-preview]
+    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience, feat/public-g3-1-localization, feat/public-g3-2-interface, feat/public-g3-3-desktop-purchase, feat/public-g4-release-readiness, feat/public-g4-1-performance, feat/public-g5-submission, feat/public-g6-preview, feat/public-g7-itch]
     paths:
       - '.github/workflows/public-matchmaking-tests.yml'
       - 'multiplayer/**'
@@ -20,6 +20,7 @@ on:
       - 'tests/publisher-package.test.py'
       - 'publisher/**'
       - 'tests/publisher-ui-browser.mjs'
+      - 'tests/itch-embed-browser.mjs'
   pull_request:
     branches: [main]
     paths:
@@ -40,6 +41,7 @@ on:
       - 'tests/publisher-package.test.py'
       - 'publisher/**'
       - 'tests/publisher-ui-browser.mjs'
+      - 'tests/itch-embed-browser.mjs'
 permissions:
   contents: read
 concurrency:
@@ -82,19 +84,24 @@ jobs:
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
       - name: Browser smoke test of commercial menu, guide and purchase layout
-        if: github.ref == 'refs/heads/feat/public-g3-experience' || github.ref == 'refs/heads/feat/public-g3-1-localization' || github.ref == 'refs/heads/feat/public-g3-2-interface' || github.ref == 'refs/heads/feat/public-g3-3-desktop-purchase' || github.ref == 'refs/heads/feat/public-g4-release-readiness' || github.ref == 'refs/heads/feat/public-g4-1-performance' || (github.ref == 'refs/heads/feat/public-g5-submission' || github.ref == 'refs/heads/feat/public-g6-preview')
+        if: github.ref == 'refs/heads/feat/public-g3-experience' || github.ref == 'refs/heads/feat/public-g3-1-localization' || github.ref == 'refs/heads/feat/public-g3-2-interface' || github.ref == 'refs/heads/feat/public-g3-3-desktop-purchase' || github.ref == 'refs/heads/feat/public-g4-release-readiness' || github.ref == 'refs/heads/feat/public-g4-1-performance' || (github.ref == 'refs/heads/feat/public-g5-submission' || github.ref == 'refs/heads/feat/public-g6-preview' || github.ref == 'refs/heads/feat/public-g7-itch')
         env:
+          PUBLISHER_ITCH: ${{ github.ref == 'refs/heads/feat/public-g7-itch' && '1' || '0' }}
           PUBLISHER_TRAILERS: ${{ github.ref == 'refs/heads/feat/public-g6-preview' && '1' || '0' }}
-          PUBLISHER_REVIEW_DIR: ${{ (github.ref == 'refs/heads/feat/public-g5-submission' || github.ref == 'refs/heads/feat/public-g6-preview') && format('{0}/publisher-review', runner.temp) || '' }}
+          PUBLISHER_REVIEW_DIR: ${{ (github.ref == 'refs/heads/feat/public-g5-submission' || github.ref == 'refs/heads/feat/public-g6-preview' || github.ref == 'refs/heads/feat/public-g7-itch') && format('{0}/publisher-review', runner.temp) || '' }}
         run: node tests/publisher-ui-browser.mjs
       - name: Verify ZIP packaging and generate review artifact
-        if: (github.ref == 'refs/heads/feat/public-g5-submission' || github.ref == 'refs/heads/feat/public-g6-preview')
+        if: (github.ref == 'refs/heads/feat/public-g5-submission' || github.ref == 'refs/heads/feat/public-g6-preview' || github.ref == 'refs/heads/feat/public-g7-itch')
         run: |
           python3 tests/publisher-package.test.py
           mkdir -p "$RUNNER_TEMP/publisher-review"
-          python3 scripts/package-publisher-release.py "$RUNNER_TEMP/publisher-review/Bharatiya-Vyapari-review.zip"
+          if [ "$GITHUB_REF" = "refs/heads/feat/public-g7-itch" ]; then
+            python3 scripts/package-publisher-release.py "$RUNNER_TEMP/publisher-review/Bharatiya-Vyapari-itch-review.zip" --target itch
+          else
+            python3 scripts/package-publisher-release.py "$RUNNER_TEMP/publisher-review/Bharatiya-Vyapari-review.zip"
+          fi
       - name: Upload G5 review files (not a deployment)
-        if: (github.ref == 'refs/heads/feat/public-g5-submission' || github.ref == 'refs/heads/feat/public-g6-preview')
+        if: (github.ref == 'refs/heads/feat/public-g5-submission' || github.ref == 'refs/heads/feat/public-g6-preview' || github.ref == 'refs/heads/feat/public-g7-itch')
         uses: actions/upload-artifact@v4
         with:
           name: Bharatiya-Vyapari-publisher-review
