@@ -89,7 +89,7 @@ export async function verifyItchEmbed({call,ws,url}){
   assert.equal(await frame('document.getElementById("itchInviteCode").selectionStart'),0);
   await frame('document.getElementById("back").click()');
   await wait('!document.getElementById("setup").hidden');
-  await frame('document.getElementById("name").value="Guest";document.getElementById("code").value="0123456789ABCDEF0123456789ABCDEF";document.getElementById("join").click()');
+  await frame('document.getElementById("name").value="Guest";document.getElementById("code").value="0123456789ABCDEF0123456789ABCDEF";document.getElementById("code").dispatchEvent(new Event("input",{bubbles:true}));document.getElementById("join").click()');
   await wait('!document.getElementById("room").hidden&&document.getElementById("myRole").textContent.includes("Guest")');
   assert.deepEqual(await frame('window.__itchFixtureCalls'),[['create','Host'],['join','0123456789ABCDEF0123456789ABCDEF','Guest']]);
   assert.equal(await frame('document.getElementById("hostConfig").hidden'),true);
