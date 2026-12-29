@@ -79,13 +79,16 @@ try{
  await evaluate('document.querySelector("[data-language=en]").click()');
  assert.equal(await evaluate('document.documentElement.lang'),'en');
  await call('Page.reload');await waitFor('document.documentElement.lang==="en"&&document.querySelector("h1")?.textContent==="Build your business empire."');
- for(const [width,height] of [[320,568],[360,640],[390,844],[412,915],[640,360],[768,1024],[1440,900]]){
+ for(const [width,height] of [[320,568],[360,640],[390,844],[412,915],[640,360],[768,1024],[800,450],[1440,900]]){
   await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<768});
   await delay(50);
   // Check no horizontal overflow, cards entirely inside the viewport width,
   // usable touch targets, and no horizontal overflow inside the guide.
   assert.equal(await evaluate('document.documentElement.scrollWidth<=innerWidth'),true,'page overflow at '+width);
   const cards=await evaluate('[...document.querySelectorAll(".mode")].map(e=>({x:e.getBoundingClientRect().x,r:e.getBoundingClientRect().right,h:e.getBoundingClientRect().height}))');
+  if(width===800){
+   assert.equal(await evaluate('[...document.querySelectorAll(".mode")].every(e=>e.getBoundingClientRect().bottom<=innerHeight)'),true,'800×450 launch choices below fold');
+  }
   assert.equal(cards.length,3);assert.ok(cards.every(c=>c.x>=0&&c.r<=width+1&&c.h>=44),'cards do not fit at '+width);
   await evaluate('document.getElementById("openGuide").click()');
   assert.equal(await evaluate('document.getElementById("guide").open'),true);
@@ -132,6 +135,15 @@ try{
   console.log('PASS generated purchase ticket and modal scroll, hit testing and click at '+width+' × '+height);
  }
  assert.equal(await evaluate('window.purchases'),10);
+ await call('Emulation.setDeviceMetricsOverride',{width:800,height:450,deviceScaleFactor:1,mobile:false});
+ await evaluate('document.querySelector("#spotlightActionArea button:first-child").scrollIntoView({block:"center",behavior:"instant"})');
+ assert.equal(await hitTest('#spotlightActionArea button:first-child'),true,'800×450 ticket action clipped');
+ await evaluate('document.querySelector("#deedModal").classList.remove("hidden")');
+ assert.equal(await evaluate('(()=>{const e=document.querySelector("#deedModalContent");e.scrollTop=100;return e.scrollTop>0})()'),true,'800×450 modal not scrollable');
+ assert.equal(await hitTest('#deedModalActions button:first-child'),true,'800×450 modal buy action clipped');
+ await evaluate('closeDeedModal()');
+ console.log('PASS 800×450 portal property ticket and modal');
+ await call('Emulation.setDeviceMetricsOverride',{width:1366,height:768,deviceScaleFactor:1,mobile:false});
  await evaluate('document.body.classList.remove("laptop-cockpit-mode");document.querySelector("#spotlightActionArea button:first-child").scrollIntoView({block:"center"})');
  assert.equal(await hitTest('#spotlightActionArea button:first-child'),true,'normal desktop purchase unavailable');
 }finally{

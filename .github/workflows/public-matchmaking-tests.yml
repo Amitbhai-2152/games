@@ -1,7 +1,7 @@
 name: Public matchmaking checks
 on:
   push:
-    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience, feat/public-g3-1-localization, feat/public-g3-2-interface, feat/public-g3-3-desktop-purchase]
+    branches: [feat/public-matchmaking, feat/smart-matchmaking, feat/public-g1-stability, feat/public-g2-integrity, feat/public-g3-experience, feat/public-g3-1-localization, feat/public-g3-2-interface, feat/public-g3-3-desktop-purchase, feat/public-g4-release-readiness]
     paths:
       - '.github/workflows/public-matchmaking-tests.yml'
       - 'multiplayer/**'
@@ -14,6 +14,7 @@ on:
       - 'tests/multiplayer-engine.test.mjs'
       - 'tests/publisher-preview.test.mjs'
       - 'scripts/prepare-publisher-preview.mjs'
+      - 'scripts/check-publisher-release.mjs'
       - 'publisher/**'
       - 'tests/publisher-ui-browser.mjs'
   pull_request:
@@ -30,6 +31,7 @@ on:
       - 'tests/multiplayer-engine.test.mjs'
       - 'tests/publisher-preview.test.mjs'
       - 'scripts/prepare-publisher-preview.mjs'
+      - 'scripts/check-publisher-release.mjs'
       - 'publisher/**'
       - 'tests/publisher-ui-browser.mjs'
 permissions:
@@ -58,12 +60,14 @@ jobs:
           node-version: 22
       - name: Verify queue controller and publishing preview
         run: node --test tests/public-matchmaking.test.mjs tests/smart-matchmaking.test.mjs tests/publisher-preview.test.mjs
+      - name: Audit commercial Basic Launch bundle
+        run: node scripts/check-publisher-release.mjs
       - name: Prepare approved release files for regression checks
         run: node scripts/prepare-release-site.mjs
       - name: Run complete game regression suite
         run: node --test tests/*.test.js tests/*.test.mjs
       - name: Browser smoke test of commercial menu, guide and purchase layout
-        if: github.ref == 'refs/heads/feat/public-g3-experience' || github.ref == 'refs/heads/feat/public-g3-1-localization' || github.ref == 'refs/heads/feat/public-g3-2-interface' || github.ref == 'refs/heads/feat/public-g3-3-desktop-purchase'
+        if: github.ref == 'refs/heads/feat/public-g3-experience' || github.ref == 'refs/heads/feat/public-g3-1-localization' || github.ref == 'refs/heads/feat/public-g3-2-interface' || github.ref == 'refs/heads/feat/public-g3-3-desktop-purchase' || github.ref == 'refs/heads/feat/public-g4-release-readiness'
         run: node tests/publisher-ui-browser.mjs
       - name: Apply migrations to disposable database
         env:

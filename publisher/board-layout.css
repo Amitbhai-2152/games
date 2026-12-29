@@ -84,3 +84,23 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* Embedded game touch behaviour: avoid unintended text selection while
+   retaining editable names, invite links, and recovery codes. */
+body { -webkit-user-select: none; user-select: none; }
+input, textarea, select, [contenteditable="true"], [id*="RecoveryCode"], [id*="recoveryCode"] {
+  -webkit-user-select: text; user-select: text;
+}
+
+/* Portal landscape viewport below the desktop cockpit breakpoint. The page
+   still scrolls normally, while long property tables and the modal scroll
+   internally instead of extending the action buttons outside the frame. */
+@media (min-width:768px) and (max-width:1023px) and (max-height:600px) {
+  #rightPanelSection > :not(.royal-mobile-drawer-close) { flex-shrink:0; min-width:0; }
+  #spotlightBody { max-height:38dvh; overflow:auto; overflow-wrap:anywhere; }
+  #spotlightActionArea button, #deedModalActions button { min-height:44px; min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+  #deedModal > div:first-child { display:flex; flex-direction:column; max-height:calc(100dvh - 1.5rem); overflow-y:auto; }
+  #deedModalHeader, #deedModalActions { flex:0 0 auto; }
+  #publisherDeedContent { display:flex; flex-direction:column; min-height:0; }
+  #deedModalContent { min-height:0; overflow-y:auto; overflow-wrap:anywhere; }
+}

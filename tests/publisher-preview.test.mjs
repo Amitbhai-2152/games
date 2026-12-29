@@ -1,7 +1,7 @@
 import test from 'node:test';
 import vm from 'node:vm';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, dirname, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -228,5 +228,44 @@ test('commercial purchase ticket keeps original actions and adds keyboard-scroll
   const original=readFileSync(join(root,'bharatiya_vyapari_FINAL (2).html'),'utf8');
   const actions=source=>source.slice(source.indexOf('function getPropertyActionButtonsHTML('),source.indexOf('function renderSpotlightSpace('));
   assert.equal(actions(html),actions(original));
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});
+
+test('Basic Launch bundle passes file, host, size and commercial-only fullscreen checks', async () => {
+ const {auditPublisherBundle}=await import('../scripts/check-publisher-release.mjs');
+ const temp=mkdtempSync(join(tmpdir(),'royal-release-')),out=join(temp,'site');
+ try {
+  execFileSync(process.execPath,[join(root,'scripts/prepare-publisher-preview.mjs'),out]);
+  const report=auditPublisherBundle(out);
+  assert.equal(report.status,'PASS');assert.equal(report.fileCount,20);assert.ok(report.bytes<20_000_000);
+  const html=readFileSync(join(out,'bharatiya_vyapari_FINAL (2).html'),'utf8');
+  assert.doesNotMatch(html,/id="fullscreenBtn"|toggleLaptopFullscreen\(|requestFullscreen\(/);
+  const ending=readFileSync(join(out,'multiplayer/cinematic.js'),'utf8');
+  assert.doesNotMatch(ending,/displayFor\(|data-action="fullscreen"/);
+  const lobby=readFileSync(join(out,'multiplayer/index.html'),'utf8');
+  assert.match(lobby,/id="publisherPrivacy"/);
+  assert.match(lobby,/Supabase anonymous authentication/);
+  assert.match(lobby,/keep your recovery code private/);
+  // Run the generated sound preference implementation, without game mechanics.
+  const audio=html.slice(html.indexOf('let soundEnabled = true;'),html.indexOf('window.royalCanSendMemeAudio'));
+  const toggle=html.match(/function toggleSound\(\) \{[\s\S]*?\n        \}/)[0];
+  const map=new Map([['royal-publisher-muted','1']]);
+  const button={setAttribute(key,value){this[key]=value}},icon={},label={};
+  const context=vm.createContext({window:{},publisherText:x=>x,localStorage:{getItem:key=>map.get(key),setItem:(key,val)=>map.set(key,val)},document:{getElementById:id=>({soundToggleBtn:button,soundIcon:icon,publisherSoundLabel:label})[id]}});
+  vm.runInContext(audio+'\n'+toggle,context);
+  assert.equal(button['aria-pressed'],'true');
+  context.toggleSound();assert.equal(map.get('royal-publisher-muted'),'0');assert.equal(button['aria-pressed'],'false');
+  context.toggleSound();assert.equal(map.get('royal-publisher-muted'),'1');assert.equal(button['aria-pressed'],'true');
+  const english=await import('../publisher/localize.mjs');
+  assert.equal(english.englishText('ध्वनि बंद'),'Sound off');
+  assert.equal(english.englishText('ध्वनि चालू'),'Sound on');
+  writeFileSync(join(out,'unverified.mp3'),'test');
+  assert.throws(()=>auditPublisherBundle(out),/unapproved files/);
+  rmSync(join(out,'unverified.mp3'));
+  const client=join(out,'multiplayer/client.js'),original=readFileSync(client,'utf8');
+  writeFileSync(client,original+'\n// https://unexpected.example/asset');
+  assert.throws(()=>auditPublisherBundle(out),/Unreviewed external host/);
+  writeFileSync(client,original+'\n// rbpplsyftqzojpvloezz');
+  assert.throws(()=>auditPublisherBundle(out),/Production reference/);
  }finally{rmSync(temp,{recursive:true,force:true});}
 });

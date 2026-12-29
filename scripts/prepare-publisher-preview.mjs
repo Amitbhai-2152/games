@@ -27,6 +27,32 @@ html = remove(html, /<button(?=[^>]*\bdata-open-meme-panel\b)[^>]*>[\s\S]*?<\/bu
 html = remove(html, /<dialog id="memeAudioPanel"[^>]*>[\s\S]*?<\/dialog>/g, 1, 'meme soundboard');
 html = replaceOnce(html, '<script type="module" src="./multiplayer/meme-audio.mjs"></script>', '', 'meme audio loader');
 html = replaceOnce(html, 'if (dialogueId >= 6) return window.royalMemeAudio?.play(dialogueId - 6) === true;', 'if (dialogueId >= 6) return false;', 'remote meme suppression');
+// Basic Launch: the host owns fullscreen. Remove the toolbar action and shortcut.
+html = remove(html, /<button id="fullscreenBtn"[^>]*>[\s\S]*?<\/button>/g, 1, 'custom fullscreen control');
+html = replaceOnce(html, /        function toggleLaptopFullscreen\(\) \{[\s\S]*?(?=        function toggleLaptopCockpitMode)/, '', 'custom fullscreen API');
+html = replaceOnce(html, /            if \(e\.key === 'f' \|\| e\.key === 'F'\) \{[\s\S]*?\n            \}\n/, '', 'fullscreen shortcut');
+html = replaceOnce(html, ', [F] फुल-स्क्रीन', '', 'fullscreen shortcut hint');
+// Accessible, persistent sound preference; storage failures do not block play.
+html = replaceOnce(html, 'let soundEnabled = true;', `let soundEnabled = true;
+        try { soundEnabled = localStorage.getItem('royal-publisher-muted') !== '1'; } catch {}
+        function updatePublisherSoundUI() {
+            const button = document.getElementById('soundToggleBtn');
+            const icon = document.getElementById('soundIcon');
+            if (button) button.setAttribute('aria-pressed', String(!soundEnabled));
+            if (icon) icon.className = soundEnabled ? 'fa-solid fa-volume-high' : 'fa-solid fa-volume-xmark text-rose-400';
+            const label = document.getElementById('publisherSoundLabel');
+            if (label) label.textContent = publisherText(soundEnabled ? 'ध्वनि चालू' : 'ध्वनि बंद');
+        }
+        updatePublisherSoundUI();`, 'persistent sound preference');
+html = replaceOnce(html, /        function toggleSound\(\) \{[\s\S]*?\n        \}/, `        function toggleSound() {
+            soundEnabled = !soundEnabled;
+            try { localStorage.setItem('royal-publisher-muted', soundEnabled ? '0' : '1'); } catch {}
+            if (!soundEnabled) window.royalMemeAudio?.stop();
+            updatePublisherSoundUI();
+        }`, 'persist sound toggle');
+html = replaceOnce(html, '<button id="soundToggleBtn"', '<button aria-pressed="false" id="soundToggleBtn"', 'sound toggle state');
+html = replaceOnce(html, '<i id="soundIcon" class="fa-solid fa-volume-high"></i>', '<i id="soundIcon" class="fa-solid fa-volume-high" aria-hidden="true"></i><span id="publisherSoundLabel">ध्वनि चालू</span>', 'visible sound label');
+html = replaceOnce(html, "audioCtx && audioCtx.state === 'suspended'", "audioCtx && ['suspended','interrupted'].includes(audioCtx.state)", 'audio interruption recovery');
 // Fix desktop purchase visibility in the generated edition, not the original board.
 html = replaceOnce(html, '</head>', '<link rel="stylesheet" href="./publisher/board-layout.css">\n</head>', 'commercial purchase layout');
 html = replaceOnce(html, '<section id="rightPanelSection"', '<section tabindex="0" id="rightPanelSection"', 'keyboard-scrollable right column');
@@ -80,6 +106,17 @@ ending = replaceOnce(ending, /  root\.querySelector\('\[data-action="replay"\]'\
 // The commercial edition credits the creator without adding a second scene or new media.
 ending = replaceOnce(ending, '<p class="royal-ending-tagline">Every empire begins with a decision.</p>',
   '<p class="royal-ending-tagline royal-ending-credit">Created by <strong>Amit Raj</strong></p>', 'creator credit');
+// The original ending's mobile fullscreen was for video; the host now owns it.
+ending = replaceOnce(ending, /function displayFor\(root\) \{[\s\S]*?(?=function lifecycleFor)/, '', 'ending fullscreen implementation');
+ending = replaceOnce(ending, 'createCinematicLifecycle, createMobileCinematicDisplay', 'createCinematicLifecycle', 'ending fullscreen import');
+ending = replaceOnce(ending, 'const mobileDisplays = new WeakMap();\n', '', 'ending display state');
+ending = replaceOnce(ending, /    <div class="royal-ending-mobile-guide"[\s\S]*?\n    <\/div>\n/, '', 'ending fullscreen controls');
+ending = replaceOnce(ending, /  root\.querySelector\('\[data-action="fullscreen"\]'\)\.onclick = \(\) => \{[\s\S]*?\n  \};\n/, '', 'ending fullscreen event');
+ending = replaceOnce(ending, '    void displayFor(root).requestFromGesture();\n', '', 'ending play gesture fullscreen');
+ending = replaceOnce(ending, '  if (restoreDisplay) void displayFor(root).restore({ keepFallback: true });\n', '', 'ending skip fullscreen');
+ending = replaceOnce(ending, '    void displayFor(root).restore();\n', '', 'ending results fullscreen');
+ending = replaceOnce(ending, '    void displayFor(root).restore().catch(() => {});\n', '', 'ending menu fullscreen');
+ending = replaceOnce(ending, '  void displayFor(root).enter();\n', '', 'ending automatic fullscreen');
 const endingCss = src('multiplayer/cinematic.css') + '\n.royal-ending-credit{font-style:normal;font-size:clamp(1rem,2.6vw,1.4rem);color:#e5ca89}.royal-ending-credit strong{color:#fff0c0;letter-spacing:.06em;font-weight:700}\n';
 if (/game-ending\.mp4|downloadCinematicAsset|createCinematicPlayback|YOU ARE NOT READY FOR THIS/.test(ending)) throw new Error('Removed intro or video references remain.');
 if (/src="\.\/multiplayer\/meme-audio\.mjs"|data-open-meme-panel\s+aria/.test(html)) throw new Error('Commerce preview still includes a disabled feature reference.');
@@ -87,6 +124,12 @@ if (/src="\.\/multiplayer\/meme-audio\.mjs"|data-open-meme-panel\s+aria/.test(ht
 // Commercial-only navigation. Keep all invitation, pending-ticket and recovery
 // handlers intact; route hints never start a search or claim a seat.
 let lobby = src('multiplayer/index.html');
+// A concise, non-blocking disclosure before the online forms.
+lobby = replaceOnce(lobby, '<p id="entryHelp">', `<details id="publisherPrivacy" data-no-translate style="margin:12px 0;color:#f7e5bd;font-size:13px;line-height:1.5">
+<summary style="cursor:pointer;min-height:32px"><span lang="en">Online privacy</span><span lang="hi">ऑनलाइन गोपनीयता</span></summary>
+<p lang="en">Online play uses Supabase anonymous authentication and stores your nickname, room membership and match activity. Your nickname is visible to other players in your room. Cloudflare Turnstile helps prevent automated abuse. Use a nickname, not personal details, and keep your recovery code private. Solo play does not require signing in.</p>
+<p lang="hi">ऑनलाइन खेल में Supabase गुमनाम प्रमाणीकरण, उपनाम, कमरे की सदस्यता और मैच की गतिविधि सहेजता है। कमरे के अन्य खिलाड़ी आपका उपनाम देख सकते हैं। Cloudflare Turnstile बॉट से सुरक्षा में मदद करता है। निजी जानकारी के बजाय उपनाम दें और रिकवरी कोड गोपनीय रखें। अकेले खेलने के लिए साइन इन आवश्यक नहीं है।</p>
+</details><style>html[lang=en] #publisherPrivacy [lang=hi],html[lang=hi] #publisherPrivacy [lang=en]{display:none}</style><p id="entryHelp">`, 'online data notice');
 lobby = replaceOnce(lobby, "name.textContent=m.display_name;", "name.setAttribute('data-no-translate','');name.textContent=m.display_name;", 'preserve lobby display name');
 lobby = replaceOnce(lobby, "el('myRole').textContent=", "el('myRole').setAttribute('data-no-translate','');el('myRole').textContent=", 'preserve local lobby identity');
 lobby = replaceOnce(lobby, '<script type="module">', '<script type="module">\nimport { lobbyEntryMode } from "../publisher/localize.mjs";', 'lobby localization');
