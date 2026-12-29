@@ -72,6 +72,15 @@ jobs:
         run: node scripts/prepare-release-site.mjs
       - name: Run complete game regression suite
         run: node --test tests/*.test.js tests/*.test.mjs
+      - name: Ensure free video encoder for G6 recording
+        if: github.ref == 'refs/heads/feat/public-g6-preview'
+        run: |
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
       - name: Browser smoke test of commercial menu, guide and purchase layout
         if: github.ref == 'refs/heads/feat/public-g3-experience' || github.ref == 'refs/heads/feat/public-g3-1-localization' || github.ref == 'refs/heads/feat/public-g3-2-interface' || github.ref == 'refs/heads/feat/public-g3-3-desktop-purchase' || github.ref == 'refs/heads/feat/public-g4-release-readiness' || github.ref == 'refs/heads/feat/public-g4-1-performance' || (github.ref == 'refs/heads/feat/public-g5-submission' || github.ref == 'refs/heads/feat/public-g6-preview')
         env:

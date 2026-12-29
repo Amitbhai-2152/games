@@ -71,7 +71,7 @@ const child=spawn(chrome,['--headless=new','--no-sandbox','--disable-dev-shm-usa
 let ws;
 try{
  const endpoint=await new Promise((resolve,reject)=>{
-  let data='';const timeout=setTimeout(()=>reject(Error('Browser did not start: '+data.slice(-500))),20000);
+  let data='';const timeout=setTimeout(()=>reject(Error('Browser did not start: '+data.slice(-500))),60000);
   child.once('error',e=>{clearTimeout(timeout);reject(e);});child.once('exit',code=>{clearTimeout(timeout);reject(Error('Browser exited '+code));});
   child.stderr.on('data',chunk=>{data+=chunk;const m=data.match(/DevTools listening on ws:\/\/([^/]+)/);if(m){clearTimeout(timeout);resolve('http://'+m[1]);}});
  });
