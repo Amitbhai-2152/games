@@ -170,6 +170,10 @@ test('commercial board presents every public commentary event and all six reacti
   const reaction=html.slice(html.indexOf('function triggerTauntReaction('),html.indexOf('function renderPowerCardsPanel('));
   const power=html.slice(html.indexOf('function renderPowerCardsPanel('),html.indexOf('function activatePowerCard('));
   const cardCatalog=html.slice(html.indexOf('const POWER_CARDS_CATALOG ='),html.indexOf('const HINDI_TAUNTS ='));
+  const world=html.slice(html.indexOf('const WORLD_EVENTS_POOL'),html.indexOf('let setupConfig'));
+  for(const [,value] of world.matchAll(/(?:name|desc):\s*'([^']+)'/g)){
+   assert.doesNotMatch(englishText(value),/[\u0900-\u097f]/u,value);
+  }
   const events=[
    {type:'roll',d1:2,d2:4},{type:'movement',to:1},{type:'auction-start',spaceId:1},
    {type:'auction-result',spaceId:1,winnerIndex:0,winningBid:1234},{type:'auction-result',spaceId:1,winnerIndex:null},
