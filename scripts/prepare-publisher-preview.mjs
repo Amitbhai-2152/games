@@ -27,6 +27,14 @@ html = remove(html, /<button(?=[^>]*\bdata-open-meme-panel\b)[^>]*>[\s\S]*?<\/bu
 html = remove(html, /<dialog id="memeAudioPanel"[^>]*>[\s\S]*?<\/dialog>/g, 1, 'meme soundboard');
 html = replaceOnce(html, '<script type="module" src="./multiplayer/meme-audio.mjs"></script>', '', 'meme audio loader');
 html = replaceOnce(html, 'if (dialogueId >= 6) return window.royalMemeAudio?.play(dialogueId - 6) === true;', 'if (dialogueId >= 6) return false;', 'remote meme suppression');
+// Fix desktop purchase visibility in the generated edition, not the original board.
+html = replaceOnce(html, '</head>', '<link rel="stylesheet" href="./publisher/board-layout.css">\n</head>', 'commercial purchase layout');
+html = replaceOnce(html, '<section id="rightPanelSection"', '<section tabindex="0" id="rightPanelSection"', 'keyboard-scrollable right column');
+html = replaceOnce(html, /<div data-royal-drawer="more" class="([^"]+)">\s*(?=<div id="spotlightHeader")/, '<div id="publisherPropertyTicket" data-royal-drawer="more" class="$1">\n', 'property ticket');
+html = replaceOnce(html, /<div class="([^"]+)">\s*(?=<div id="spotlightBody")/, '<div id="publisherPropertyTicketContent" class="$1">\n', 'property ticket content');
+html = replaceOnce(html, '<div id="spotlightBody"', '<div tabindex="0" id="spotlightBody"', 'scrollable ticket information');
+html = replaceOnce(html, /<div class="([^"]+)">\s*(?=<div id="deedModalContent")/, '<div id="publisherDeedContent" class="$1">\n', 'property modal content');
+html = replaceOnce(html, '<div id="deedModalContent"', '<div tabindex="0" id="deedModalContent"', 'scrollable modal information');
 // Localize presentation in the generated commercial edition only.
 html = replaceOnce(html, '</head>', '<script type="module" src="./publisher/localize.mjs"></script>\n</head>', 'board localization');
 html = replaceOnce(html, /async function initializeGamePersistence\(\) \{[\s\S]*?(?=\n        async function resumeSavedGame)/, match => {
@@ -117,7 +125,7 @@ function status(message,error=false){`, 'mode routing');
 // Preserve all production paths so the board, recovery and invite links work.
 // No migration, server module, credential file or media clip is copied.
 const copies = [
-  'publisher/menu.css', 'publisher/menu.mjs', 'publisher/localize.mjs', 'publisher/english-catalog.mjs', 'multiplayer/board-state.mjs',
+  'publisher/board-layout.css', 'publisher/menu.css', 'publisher/menu.mjs', 'publisher/localize.mjs', 'publisher/english-catalog.mjs', 'multiplayer/board-state.mjs',
   'multiplayer/client.js', 'multiplayer/engine.mjs', 'multiplayer/room-config.mjs',
   'multiplayer/presentation-events.mjs', 'multiplayer/manual-dialogue.mjs',
   'multiplayer/seat-recovery.mjs', 'multiplayer/recovery.css',

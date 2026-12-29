@@ -18,7 +18,7 @@ test('publisher preview contains both modes but no unverified clips or server fi
     execFileSync(process.execPath, [join(root, 'scripts/prepare-publisher-preview.mjs'), out]);
     assert.deepEqual(readdirSync(out).sort(), [boardName, 'index.html', 'multiplayer', 'publisher'].sort());
     assert.equal(readdirSync(join(out, 'multiplayer')).length, 13);
-    assert.deepEqual(readdirSync(join(out, 'publisher')).sort(), ['english-catalog.mjs','localize.mjs','menu.css','menu.mjs']);
+    assert.deepEqual(readdirSync(join(out, 'publisher')).sort(), ['board-layout.css','english-catalog.mjs','localize.mjs','menu.css','menu.mjs']);
     const menu=read('index.html'), lobby=read('multiplayer/index.html');
     assert.doesNotMatch(menu, /http-equiv="refresh"/);
     assert.match(menu,/href="\.\/multiplayer\/index\.html\?mode=public#publicMatchEntry"/);
@@ -210,5 +210,23 @@ test('commercial board presents every public commentary event and all six reacti
    assert.equal(cards.length,2);
    assert.match(cards[0],lang==='en'?/Activate ⚡/:/चलाएं ⚡/);
   }
+ }finally{rmSync(temp,{recursive:true,force:true});}
+});
+
+test('commercial purchase ticket keeps original actions and adds keyboard-scrollable content', () => {
+ const temp=mkdtempSync(join(tmpdir(),'royal-purchase-')),out=join(temp,'site');
+ try{
+  execFileSync(process.execPath,[join(root,'scripts/prepare-publisher-preview.mjs'),out]);
+  const html=readFileSync(join(out,'bharatiya_vyapari_FINAL (2).html'),'utf8');
+  const css=readFileSync(join(out,'publisher/board-layout.css'),'utf8');
+  assert.match(html,/href="\.\/publisher\/board-layout\.css"/);
+  for(const id of ['rightPanelSection','spotlightBody','deedModalContent'])assert.ok(html.includes('tabindex="0" id="'+id+'"'));
+  for(const id of ['publisherPropertyTicket','publisherPropertyTicketContent','publisherDeedContent'])assert.equal(html.split('id="'+id+'"').length,2);
+  assert.match(css,/@media \(min-width: 1024px\)/);
+  assert.match(css,/#spotlightBody \{[\s\S]*?overflow-y: auto/);
+  assert.match(css,/#spotlightHeader, #spotlightActionArea \{ flex: 0 0 auto; \}/);
+  const original=readFileSync(join(root,'bharatiya_vyapari_FINAL (2).html'),'utf8');
+  const actions=source=>source.slice(source.indexOf('function getPropertyActionButtonsHTML('),source.indexOf('function renderSpotlightSpace('));
+  assert.equal(actions(html),actions(original));
  }finally{rmSync(temp,{recursive:true,force:true});}
 });

@@ -1,6 +1,7 @@
-// Chromium smoke test against only the generated commercial menu, using Node's
+// Chromium smoke test against the generated commercial menu and property layout, using Node's
 // built-in CDP WebSocket. No npm dependencies, remote auth, or database access.
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import {spawn,execFileSync} from 'node:child_process';
 import {createServer} from 'node:http';
 import {mkdtempSync,readFileSync,rmSync} from 'node:fs';
@@ -13,11 +14,38 @@ const temp=mkdtempSync(join(tmpdir(),'royal-g3-ui-')),site=join(temp,'site');
 const chrome=process.env.CHROME_BIN || 'google-chrome';
 execFileSync(process.execPath,['scripts/prepare-publisher-preview.mjs',site]);
 const media={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.mjs':'text/javascript; charset=utf-8'};
+// Extract the real generated ticket, modal, original CSS and action renderer.
+ // Use deterministic layout utilities instead of requiring external CDN scripts.
+const boardHtml=readFileSync(join(site,'bharatiya_vyapari_FINAL (2).html'),'utf8');
+const rightPanel=boardHtml.match(/<section tabindex="0" id="rightPanelSection"[\s\S]*?<\/section>/)[0];
+const deed=boardHtml.match(/<div id="deedModal"[\s\S]*?(?=\n\s*<!--)/)[0];
+const originalStyles=[...boardHtml.matchAll(/<style[^>]*>[\s\S]*?<\/style>/g)].map(m=>m[0]).join('\n');
+const renderer=boardHtml.slice(boardHtml.indexOf('function getPropertyActionButtonsHTML('),boardHtml.indexOf('function renderSpotlightSpace('));
+const actionContext=vm.createContext({gameState:{phase:'ACTION_DECISION'},formatRupee:n=>'₹'+n});
+vm.runInContext(renderer,actionContext);
+const purchaseButtons=actionContext.getPropertyActionButtonsHTML({id:1,type:'city',price:2000},null,{position:1,cash:15000});
+const layoutFixture=`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;display:flex;flex-direction:column;min-height:100vh}main{display:grid;grid-template-columns:3fr 6fr 3fr;gap:10px;padding:6px}.flex{display:flex}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.flex-1{flex:1 1 0%}.gap-3{gap:12px}.gap-2{gap:8px}.overflow-hidden{overflow:hidden}.p-3{padding:12px}.p-4{padding:16px}.pt-2,.pt-3{padding-top:8px}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.hidden{display:none}.fixed{position:fixed}.inset-0{inset:0}.max-w-md{max-width:448px}.w-full{width:100%}.space-y-2>*+*{margin-top:8px}.space-y-3>*+*{margin-top:12px}.space-y-2\.5>*+*{margin-top:10px}.max-h-60{max-height:240px}.overflow-y-auto{overflow-y:auto}.grid{display:grid}.grid-cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.text-xs{font-size:12px}.font-black{font-weight:900}.z-50{z-index:50}button{font-size:13px;padding:8px}#fixtureHeader{height:120px;background:#331d0a}#deedModal{background:#0009}#deedModal>div{background:#fff;color:#000}#publisherPropertyTicket{background:#3c2910;color:#fff}
+</style>${originalStyles}<link rel="stylesheet" href="/publisher/board-layout.css"></head>
+<body class="laptop-cockpit-mode"><header id="fixtureHeader">Wrapped desktop toolbar</header><main><div id="leftPanelSection"></div><div id="centerBoardSection"></div>${rightPanel}</main>${deed}
+<script>
+window.purchases=0;window.passes=0;function handleBuyProperty(){window.purchases++}function handlePassProperty(){window.passes++}function closeDeedModal(){document.querySelector('#deedModal').classList.add('hidden')}
+const rows=Array.from({length:25},(_,i)=>'<p style="height:36px;margin:0">Property details '+i+'</p>').join('');
+for(const id of ['spotlightBody','deedModalContent'])document.getElementById(id).innerHTML=rows;
+for(const id of ['spotlightActionArea','deedModalActions'])document.getElementById(id).innerHTML=${JSON.stringify(purchaseButtons)};
+</script></body></html>`;
 const server=createServer((req,res)=>{
  try{
   const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
   // This smoke test serves only the static landing page and its two assets.
   const allowed={'/':'index.html','/publisher/menu.mjs':'publisher/menu.mjs','/publisher/menu.css':'publisher/menu.css','/publisher/localize.mjs':'publisher/localize.mjs','/publisher/english-catalog.mjs':'publisher/english-catalog.mjs'};
+  if(pathname==='/property-layout-fixture'){
+   res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(layoutFixture);return;
+  }
+  if(pathname==='/publisher/board-layout.css'){
+   res.writeHead(200,{'Content-Type':'text/css; charset=utf-8'});res.end(readFileSync(join(site,'publisher/board-layout.css')));return;
+  }
   if(pathname==='/localization-fixture'){
    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end('<!doctype html><html lang="hi"><script type="module" src="/publisher/localize.mjs"></script><body><p id="roll">पासा फेंकें</p><input id="name" value="मुंबई" placeholder="पासा फेंकें"><select id="options"><option>मुंबई</option></select><div id="dynamic"></div></body></html>');return;
   }
@@ -86,6 +114,26 @@ try{
  await evaluate('document.getElementById("dynamic").textContent="राउंड 5 • मुंबई • पासा फेंकें"');
  await waitFor('document.getElementById("dynamic")?.textContent==="Round 5 • Mumbai • Roll dice"');
  console.log('PASS live text localization preserves input and option values');
+ await call('Page.navigate',{url:url+'property-layout-fixture'});
+ await waitFor('document.readyState==="complete"&&document.getElementById("publisherPropertyTicket")!==null');
+ const hitTest=selector=>evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)}),r=e.getBoundingClientRect();return r.width>0&&r.height>=44&&r.bottom<=innerHeight+1&&r.right<=innerWidth+1&&e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))})()`);
+ for(const [width,height] of [[1024,600],[1280,720],[1366,768],[1440,900],[1920,1080]]){
+  await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+  await evaluate('document.querySelector("#rightPanelSection").scrollTop=0;document.querySelector("#spotlightBody").scrollTop=0');
+  assert.equal(await evaluate('(()=>{const e=document.querySelector("#spotlightBody");e.scrollTop=100;return e.scrollHeight>e.clientHeight&&e.scrollTop>0})()'),true,'ticket does not scroll '+width);
+  for(const selector of ['#spotlightActionArea button:first-child','#spotlightActionArea button:last-child']){
+   assert.equal(await hitTest(selector),true,'purchase action clipped '+width+' '+selector);
+  }
+  await evaluate('document.querySelector("#spotlightActionArea button:first-child").click()');
+  await evaluate('document.querySelector("#deedModal").classList.remove("hidden")');
+  assert.equal(await evaluate('(()=>{const e=document.querySelector("#deedModalContent");e.scrollTop=100;return e.scrollTop>0})()'),true,'modal content does not scroll '+width);
+  assert.equal(await hitTest('#deedModalActions button:first-child'),true,'modal buy action clipped '+width);
+  await evaluate('document.querySelector("#deedModalActions button:first-child").click();closeDeedModal()');
+  console.log('PASS generated purchase ticket and modal scroll, hit testing and click at '+width+' × '+height);
+ }
+ assert.equal(await evaluate('window.purchases'),10);
+ await evaluate('document.body.classList.remove("laptop-cockpit-mode");document.querySelector("#spotlightActionArea button:first-child").scrollIntoView({block:"center"})');
+ assert.equal(await hitTest('#spotlightActionArea button:first-child'),true,'normal desktop purchase unavailable');
 }finally{
  // Ask Chrome itself to exit, not just the shell launcher. Chrome helper
  // processes can still write the temporary profile during shutdown.

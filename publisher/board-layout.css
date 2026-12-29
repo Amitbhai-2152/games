@@ -1,0 +1,86 @@
+/* Commercial edition only. Keep the authoritative game controls in their original DOM. */
+@media (min-width: 1024px) {
+  body.laptop-cockpit-mode > header { flex: 0 0 auto; }
+  body.laptop-cockpit-mode > main {
+    /* Use the actual header height, not an assumed 54px. */
+    flex: 1 1 0%;
+    height: auto;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  body.laptop-cockpit-mode #rightPanelSection {
+    min-height: 0;
+    min-width: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior-y: contain;
+    scrollbar-gutter: stable;
+    padding-bottom: .75rem;
+  }
+  /* Prevent flex shrinking of the card from clipping its actions. */
+  #rightPanelSection > :not(.royal-mobile-drawer-close) {
+    flex-shrink: 0;
+    min-width: 0;
+  }
+  #publisherPropertyTicket {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  body.laptop-cockpit-mode #publisherPropertyTicket {
+    max-height: max(260px, 100%);
+  }
+  #spotlightHeader, #spotlightActionArea { flex: 0 0 auto; }
+  #publisherPropertyTicketContent {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #spotlightBody {
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: auto;
+    overscroll-behavior-y: contain;
+    padding-right: .2rem;
+    overflow-wrap: anywhere;
+  }
+  #spotlightActionArea, #deedModalActions { gap: .5rem; }
+  #spotlightActionArea button, #deedModalActions button {
+    min-height: 44px;
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    justify-content: center;
+  }
+  #spotlightActionArea button[onclick="handleBuyProperty()"],
+  #spotlightActionArea button[onclick="handlePassProperty()"] {
+    flex: 1 1 100%;
+  }
+  #spotlightBody:focus-visible, #rightPanelSection:focus-visible, #deedModalContent:focus-visible {
+    outline: 2px solid #facc15;
+    outline-offset: -2px;
+  }
+  #rightPanelSection::-webkit-scrollbar, #spotlightBody::-webkit-scrollbar,
+  #deedModalContent::-webkit-scrollbar { width: 9px; }
+
+  /* The full property ticket can also be opened as a dialog. */
+  #deedModal > div:first-child {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+  }
+  #deedModalHeader, #deedModalActions { flex: 0 0 auto; }
+  #publisherDeedContent {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  #deedModalContent {
+    min-height: 0;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+}
